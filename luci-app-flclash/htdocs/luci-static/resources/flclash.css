@@ -131,3 +131,194 @@ table.flclash-table td.flclash-actions .btn {
 	overflow: auto;
 	resize: vertical;
 }
+
+/* Connectivity list: a three-column grid with the URL folded under the site
+ * name, so the wide "URL" column can disappear instead of forcing the table
+ * into a card layout on phones. */
+.flclash-conn {
+	display: block;
+	/* Wide screens: name flexes, status/latency sit at the right edge like a
+	 * normal table; phones use the media query below. */
+	column-gap: 18px;
+}
+
+.flclash-conn-head,
+.flclash-conn-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 6.5rem 4.5rem;
+	gap: 4px 10px;
+	align-items: baseline;
+}
+
+.flclash-conn-head {
+	padding: 0 0 6px;
+	font-size: .82em;
+	opacity: .55;
+}
+
+.flclash-conn-row {
+	padding: 9px 0;
+	border-top: 1px solid rgba(127, 127, 127, .18);
+}
+
+.flclash-conn-name {
+	min-width: 0;
+	font-weight: 500;
+}
+
+.flclash-conn-url {
+	display: block;
+	margin-top: 2px;
+	font-size: .8em;
+	font-weight: 400;
+	opacity: .6;
+	word-break: break-all;
+	text-decoration: none;
+}
+
+.flclash-conn-state,
+.flclash-conn-latency {
+	white-space: nowrap;
+}
+
+/* Environment health: one line per check instead of a two-line table row. */
+.flclash-health-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 0;
+	border-top: 1px solid rgba(127, 127, 127, .18);
+}
+
+.flclash-health-label {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* The theme clamps every help text to one 20px line (overflow:hidden), which
+ * cut our field descriptions mid-sentence. Let them wrap: they explain the
+ * knobs users are about to change. */
+.vt-help-text,
+.cbi-map-descr {
+	height: auto !important;
+	max-height: none !important;
+	overflow: visible !important;
+}
+
+/* ------------------------------------------------------------- narrow */
+@media (max-width: 760px) {
+	/* Page tabs and inner tab menus: one horizontally scrollable row instead
+	 * of a 2x2 / 2x3 grid of oversized pills. */
+	.vt-pagetabs,
+	.cbi-tabmenu {
+		flex-wrap: nowrap !important;
+		overflow-x: auto;
+		overflow-y: hidden;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+
+	.vt-pagetabs::-webkit-scrollbar,
+	.cbi-tabmenu::-webkit-scrollbar {
+		display: none;
+	}
+
+	.vt-pagetabs > *,
+	.cbi-tabmenu > li {
+		flex: 0 0 auto;
+	}
+
+	.vt-pagetabs .vt-tab,
+	.cbi-tabmenu .cbi-tab {
+		padding: 5px 10px;
+		font-size: .95em;
+	}
+
+	/* Toolbars stack; action groups become an even two-column grid so no
+	 * button can be pushed past the card edge. */
+	.flclash-toolbar {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+		align-items: stretch;
+	}
+
+	/* Anything that is not a button (search boxes, tabs, titles, counters)
+	 * takes the full row; buttons pair up two per row. */
+	.flclash-toolbar > h3,
+	.flclash-toolbar > small,
+	.flclash-toolbar > input,
+	.flclash-toolbar > select,
+	.flclash-toolbar > textarea,
+	.flclash-toolbar > .flclash-badges,
+	.flclash-toolbar > .flclash-actions-inner,
+	.flclash-toolbar > .flclash-v {
+		grid-column: 1 / -1;
+	}
+
+	.flclash-toolbar > .btn {
+		width: 100%;
+	}
+
+	.flclash-toolbar > .btn:only-of-type {
+		grid-column: 1 / -1;
+	}
+
+	.flclash-fill {
+		display: none;
+	}
+
+	.flclash-actions-inner {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+		justify-content: stretch;
+		padding: 0;
+	}
+
+	.flclash-actions-inner .btn {
+		width: 100%;
+		margin: 0;
+	}
+
+	/* 3 or 5 buttons: let the odd one out span the row instead of leaving a
+	 * ragged half-width gap. */
+	.flclash-actions-inner > .btn:last-child:nth-child(odd) {
+		grid-column: 1 / -1;
+	}
+
+	/* Two key/value tiles per row is the most a phone can show without
+	 * hyphenating values like the ISP name. */
+	.flclash-kv {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 12px;
+	}
+
+	.flclash-kv > div {
+		min-width: 0;
+	}
+
+	.flclash-logbox {
+		height: 46vh;
+		padding: 8px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		overflow-x: hidden;
+	}
+
+	/* Node / profile cards created by the theme's responsive tables: tighten
+	 * the padding so a node row is two lines, not six. */
+	table.flclash-table td,
+	table.flclash-table th {
+		padding: 3px 6px;
+	}
+
+	table.flclash-table td.flclash-actions {
+		width: auto;
+	}
+
+	.flclash-badges {
+		gap: 6px;
+	}
+}

@@ -174,7 +174,15 @@ jobs:
           else
             echo "warning: release asset has no digest metadata; size check only"
           fi
-          fluxdown add "${fd[@]}" "$url"
+          # Same asset through the CN accelerators when GitHub itself is slow
+          # on the runner; the digest check makes every attempt trustworthy.
+          ok=0
+          for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
+            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
+            rm -f "$dl_file"
+            echo "retrying mihomo asset via ${base:-direct}"
+          done
+          [ "$ok" = 1 ] || { echo "mihomo download failed (direct and mirrors)"; exit 1; }
 
           got=$(stat -c%s "$dl_file")
           if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
@@ -524,7 +532,15 @@ jobs:
             if [ -n "$digest" ] && [ "$digest" != "null" ]; then
               fd+=(--checksum "${digest/:/=}")
             fi
-            fluxdown add "${fd[@]}" "$url"
+            # Same asset through the CN accelerators when GitHub itself is slow
+          # on the runner; the digest check makes every attempt trustworthy.
+          ok=0
+          for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
+            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
+            rm -f "$dl_file"
+            echo "retrying mihomo asset via ${base:-direct}"
+          done
+          [ "$ok" = 1 ] || { echo "mihomo download failed (direct and mirrors)"; exit 1; }
             if [ -n "$size" ] && [ "$size" != "0" ]; then
               got=$(stat -c%s "$dl")
               [ "$got" = "$size" ] || { echo "size mismatch for $name"; exit 1; }

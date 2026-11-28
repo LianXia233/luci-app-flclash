@@ -293,15 +293,17 @@ return view.extend({
 			]);
 		}
 
-		const toolbar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px' }, [
+		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
+			E('div', { 'class': 'flclash-actions-inner' }, [
 			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
 			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
 			E('button', {
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
 			}, _('Update all')),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, _('Refresh')),
-			E('span', { 'style': 'flex:1' }),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, _('Refresh'))
+			]),
+			E('span', { 'class': 'flclash-fill' }),
 			E('small', {}, _('%d profiles').format(state.profiles.length))
 		]);
 

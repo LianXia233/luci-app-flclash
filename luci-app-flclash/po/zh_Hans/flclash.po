@@ -859,8 +859,8 @@ msgstr "kmod-nft-tproxy（TPROXY）"
 msgid "kmod-tun / /dev/net/tun"
 msgstr "kmod-tun / /dev/net/tun"
 #: # htdocs/luci-static/resources/view/flclash/client.js
-msgid "mihomo is the bundled native-IPC core; sing-box must be installed from the status page."
-msgstr "mihomo 为 MetaCubeX 官方版内核；sing-box 需在状态页在线安装。"
+msgid "mihomo ships with the package; sing-box is downloaded from the status page."
+msgstr "mihomo 随包安装；sing-box 需在状态页下载。"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "mihomo: %s"
 msgstr "mihomo：%s"
@@ -942,3 +942,15 @@ msgstr "测试中…"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "Timed out"
 msgstr "超时"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Runtime state of the proxy core, the control API and the transparent takeover."
+msgstr "代理内核、控制 API 与透明接管的实时状态。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "%s %s · mixed %s"
+msgstr "%s %s · 混合端口 %s"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redirect / TPROXY"
+msgstr "重定向 / TPROXY"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "REDIRECT / TPROXY"
+msgstr "重定向 / TPROXY"

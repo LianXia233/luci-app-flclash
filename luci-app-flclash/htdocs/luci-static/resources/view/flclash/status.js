@@ -87,31 +87,33 @@ return view.extend({
 		}
 
 		/* ---------------------------------------------------- connectivity */
+		/* Plain divs, not a <table>: themes switch tables to a card layout
+		 * below ~600px, which turned every site into four stacked label/value
+		 * pairs. With a grid the URL sits under the site name at any width. */
 		const connStatus = {};
 		const connRows = fc.SITES.map((site) => {
-			const state = E('strong', { 'style': 'opacity:.6' }, '-');
-			const latency = E('span', {}, '-');
+			const state = E('strong', { 'class': 'flclash-conn-state' }, '-');
+			const latency = E('span', { 'class': 'flclash-conn-latency' }, '-');
 			connStatus[site.type] = { state, latency };
-			return [
-				site.name,
-				E('a', { 'href': site.url, 'target': '_blank', 'rel': 'noreferrer noopener',
-					'style': 'word-break:break-all' }, site.url),
+			return E('div', { 'class': 'flclash-conn-row' }, [
+				E('div', { 'class': 'flclash-conn-name' }, [
+					site.name,
+					E('a', {
+						'class': 'flclash-conn-url', 'href': site.url,
+						'target': '_blank', 'rel': 'noreferrer noopener'
+					}, site.url)
+				]),
 				state,
 				latency
-			];
+			]);
 		});
-		const connTable = E('table', { 'class': 'table flclash-table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Website')),
-				E('th', { 'class': 'th' }, _('URL')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Connectivity')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Latency'))
+		const connTable = E('div', { 'class': 'flclash-conn' }, [
+			E('div', { 'class': 'flclash-conn-head' }, [
+				E('span', {}, _('Website')),
+				E('span', {}, _('Connectivity')),
+				E('span', {}, _('Latency'))
 			])
-		]);
-		/* cbi_update_table (luci-base) wraps every row in tr/td and keeps the
-		 * live element references intact, so paintConnectivity() can keep
-		 * updating them. */
-		cbi_update_table(connTable, connRows);
+		].concat(connRows));
 
 		function paintOne(result) {
 			const elements = result ? connStatus[result.site] : null;
@@ -247,11 +249,11 @@ return view.extend({
 				[ _('FlClash nft table'), health.nft_table ],
 				[ _('DNS listener :1053'), health.dns_listener ]
 			];
-			dom.content(healthNode, E('table', { 'class': 'table flclash-table' }, rows.map((row) => E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, row[0]),
-				E('td', { 'class': 'td flclash-col-narrow', 'style': 'text-align:right' },
-					chip(row[1], _('OK'), _('Unavailable')))
-			]))));
+			dom.content(healthNode, E('div', { 'class': 'flclash-health' }, rows.map((row) =>
+				E('div', { 'class': 'flclash-health-row' }, [
+					E('span', { 'class': 'flclash-health-label' }, row[0]),
+					chip(row[1], _('OK'), _('Unavailable'))
+				]))));
 		}
 
 		/* ------------------------------------------------------------- runtime */
@@ -277,7 +279,7 @@ return view.extend({
 
 		/* ---------------------------------------------------------------- logs */
 		const logArea = E('textarea', {
-			'class': 'cbi-input-textarea flclash-logbox', 'readonly': true, 'wrap': 'off',
+			'class': 'cbi-input-textarea flclash-logbox', 'readonly': true, 'wrap': 'soft',
 			'spellcheck': 'false'
 		}, _('Loading...'));
 		const logKeyword = E('input', {
@@ -324,13 +326,17 @@ return view.extend({
 				paintService(status);
 				paintOutbound(status);
 				paintRuntime(status);
-			}).then(() => Promise.all([
+				/* Keep the snapshot: paintVersions() needs core_version, and the
+				 * versions RPC does not return it (previous code passed null,
+				 * so "Core release" was stuck on an em dash forever). */
+				return status;
+			}).then((status) => Promise.all([
 				L.resolveDefault(fc.versions(), {}),
 				L.resolveDefault(fc.health(), {})
-			])).then((res) => {
-				paintVersions(res[0], null);
+			]).then((res) => {
+				paintVersions(res[0], status);
 				paintHealth(res[1]);
-			}).catch(() => {});
+			})).catch(() => {});
 		}
 
 		refreshAll();
@@ -375,21 +381,23 @@ return view.extend({
 			block(_('Versions & updates'), E('div', {}, [
 				E('div', { 'class': 'flclash-toolbar' }, [
 					E('span', { 'class': 'flclash-fill' }),
-					E('button', {
-						'class': 'btn cbi-button',
-						'click': ui.createHandlerFn(controller, () => startUpdate('mihomo'))
-					}, [ _('Update mihomo') ]),
-					E('button', {
-						'class': 'btn cbi-button',
-						'click': ui.createHandlerFn(controller, () => startUpdate('sing-box'))
-					}, [ _('Update sing-box') ]),
-					E('button', {
-						'class': 'btn cbi-button',
-						'click': ui.createHandlerFn(controller, () =>
-							fc.run(fc.updateGeo, {}, 300000)
-								.then(() => fc.notifyOk(_('Geo rule sets updated.')))
-								.catch(fc.notifyError))
-					}, [ _('Update Geo/.srs') ])
+					E('div', { 'class': 'flclash-actions-inner' }, [
+						E('button', {
+							'class': 'btn cbi-button',
+							'click': ui.createHandlerFn(controller, () => startUpdate('mihomo'))
+						}, [ _('Update mihomo') ]),
+						E('button', {
+							'class': 'btn cbi-button',
+							'click': ui.createHandlerFn(controller, () => startUpdate('sing-box'))
+						}, [ _('Update sing-box') ]),
+						E('button', {
+							'class': 'btn cbi-button',
+							'click': ui.createHandlerFn(controller, () =>
+								fc.run(fc.updateGeo, {}, 300000)
+									.then(() => fc.notifyOk(_('Geo rule sets updated.')))
+									.catch(fc.notifyError))
+						}, [ _('Update Geo/.srs') ])
+					])
 				]),
 				versionNode
 			])),

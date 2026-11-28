@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.0-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.4-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -177,6 +177,7 @@ sync() ─────┼─ config.tun.enable=true 且 Meta 设备在线 ──
 | `api` | `require_secret` | `1` | 空/短密钥 = 硬启动失败 |
 | `webui` | `webui_path` / `webui_port` | `/flclash/` / `9098` | 静态 WebUI |
 | `update` | `channel` / `mirror` | `stable` / 空 | 在线更新通道与镜像前缀 |
+| `update` | `geo_mirror` | 空 | Geo 规则集镜像前缀（空 = 内置加速镜像链） |
 
 </details>
 
@@ -260,6 +261,19 @@ gitleaks git --config .gitleaks.toml --redact -v --log-opts=--all   # 扫提交�
 gitleaks detect --no-git --config .gitleaks.toml --redact -v        # 扫工作区
 git config core.hooksPath .githooks                                  # 启用提交前拦截
 ```
+
+### 下载源与镜像（默认已开）
+
+内核、规则集和 CI 打包都不再依赖 GitHub 直连，默认顺序是「内置加速镜像 → 直连」，失败自动换下一个，不需要手动配置：
+
+| 资源 | 默认顺序 | 说明 |
+| --- | --- | --- |
+| mihomo / sing-box 版本号 | ghfast.top → gh-proxy.com → ghproxy.net → GitHub | 读 `releases/latest` 的 302 `Location`，不再访问被墙的 `api.github.com` |
+| mihomo / sing-box 资产 | 同上 | 同一个资产 URL 依次加前缀重试，失败先删半截文件 |
+| Geo 规则集 `.srs` | fastly.jsdelivr.net → gcore.jsdelivr.net → ghfast/gh-proxy(raw) → cdn.jsdelivr.net | 设备实测 2 秒下完 CN 对，`sing-box rule-set match` 校验后才替换 |
+| 自建镜像 | `uci set flclash.update.mirror=https://.../` | 前缀拼在完整 URL 前，优先级最高；Geo 另有 `flclash.update.geo_mirror` |
+
+`build-apk.yml` 里 `mihomo` 由 CI 下载并**随包预装**（`root/usr/bin/mihomo`，release 的 `digest` 校验；直连失败会自动换 ghfast / gh-proxy 重试），设备端不需要联网拉内核。
 
 ## 兼容性与限制
 

@@ -45,41 +45,75 @@ echo $$ > "$LOCK/pid"
 trap 'rm -rf "$LOCK"' EXIT INT TERM
 
 # Map kernel arch to the asset tokens used by mihomo / sing-box releases.
+# amd64 uses the "compatible" asset (GOAMD64=v1), so old Atoms without AVX2
+# do not die with SIGILL; armv7/mipsle stay on soft-float builds.
 case "$(uname -m)" in
-	x86_64|amd64)   MIHOMO_ARCH=amd64;  SB_ARCH=amd64;  SB_LIB=musl ;;
-	aarch64|arm64)  MIHOMO_ARCH=arm64;  SB_ARCH=arm64;  SB_LIB=musl ;;
-	armv7l|armv6l|arm) MIHOMO_ARCH=armv7; SB_ARCH=armv7; SB_LIB=musl ;;
-	mipsel|mipsle)  MIHOMO_ARCH=mipsle; SB_ARCH=mipsel; SB_LIB=musl ;;
+	x86_64|amd64)   MIHOMO_ARCH=amd64-compatible; SB_ARCH=amd64;  SB_LIB=musl ;;
+	aarch64|arm64)  MIHOMO_ARCH=arm64;            SB_ARCH=arm64;  SB_LIB=musl ;;
+	armv7l|armv6l|arm) MIHOMO_ARCH=armv7;         SB_ARCH=armv7;  SB_LIB=musl ;;
+	mipsel|mipsle)  MIHOMO_ARCH=mipsle;           SB_ARCH=mipsel; SB_LIB=musl ;;
 	*) fail "unsupported architecture: $(uname -m)" ;;
 esac
 echo "[update] arch: mihomo=$MIHOMO_ARCH sing-box=$SB_ARCH/$SB_LIB"
+
+# --- mirror chain ---------------------------------------------------------
+# Order: user mirror (flclash.update.mirror) -> built-in CN accelerators ->
+# GitHub direct. The version lookup goes through the same chain (reading the
+# 302 Location of releases/latest), because api.github.com is blocked just as
+# often as the asset host.
+USER_MIRROR=$(uci -q get flclash.update.mirror 2>/dev/null)
+case "$USER_MIRROR" in
+	http://*|https://*) ;;
+	*) USER_MIRROR="" ;;
+esac
+BUILTIN_MIRRORS="https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/"
+
+mirror_prefixes() {
+	[ -n "$USER_MIRROR" ] && printf '%s\n' "${USER_MIRROR%/}/"
+	for m in $BUILTIN_MIRRORS; do printf '%s\n' "$m"; done
+	printf '%s\n' ""
+}
+
+# Try every mirror with the same absolute URL; a failed attempt leaves no
+# partial file behind for the next one to trip over.
+fetch_url() {
+	local url="$1" dest="$2" prefix
+	for prefix in $(mirror_prefixes); do
+		echo "[update] GET ${prefix}${url}"
+		if curl -fsSL --connect-timeout 15 -m 300 -o "$dest" "${prefix}${url}" && [ -s "$dest" ]; then
+			return 0
+		fi
+		rm -f "$dest"
+	done
+	return 1
+}
+
+resolve_tag() {
+	local repo="$1" prefix loc
+	for prefix in $(mirror_prefixes); do
+		loc=$(curl -sS -m 25 -o /dev/null -w '%{redirect_url}' \
+			"${prefix}https://github.com/${repo}/releases/latest" 2>/dev/null)
+		case "$loc" in
+			*/releases/tag/*) echo "${loc##*/}"; return 0 ;;
+		esac
+	done
+	return 1
+}
 
 echo "[update] $(date) start core=$CORE"
 case "$CORE" in
 	mihomo)
 		DEST=/usr/bin/mihomo
 		INIT=/etc/init.d/flclash-core
-		API='https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
-		META=$(curl -sS -m 30 -H 'Accept: application/vnd.github+json' "$API") || fail "cannot reach GitHub API"
-		# Prefer the GOAMD64=v1 "compatible" amd64 asset (works on any x86_64).
-		ASSET_URL=$(printf '%s' "$META" \
-			| grep -o '"browser_download_url": *"https://[^"]*mihomo-linux-'"$MIHOMO_ARCH"'-v[0-9][^"]*\.gz"' \
-			| grep -i compatible | head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')
-		[ -n "$ASSET_URL" ] || ASSET_URL=$(printf '%s' "$META" \
-			| grep -o '"browser_download_url": *"https://[^"]*mihomo-linux-'"$MIHOMO_ARCH"'-v[0-9][^"]*\.gz"' \
-			| head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')
-		[ -n "$ASSET_URL" ] || fail "no mihomo-linux-$MIHOMO_ARCH asset in latest release"
+		TAG=$(resolve_tag MetaCubeX/mihomo) || fail "cannot resolve the latest mihomo release"
+		ASSET_URL="https://github.com/MetaCubeX/mihomo/releases/download/$TAG/mihomo-linux-$MIHOMO_ARCH-$TAG.gz"
 		MODE=cli
 		;;
 	sing-box)
 		DEST=/usr/bin/sing-box
 		INIT=/etc/init.d/flclash-core
-		API='https://api.github.com/repos/SagerNet/sing-box/releases/latest'
-		META=$(curl -sS -m 30 -H 'Accept: application/vnd.github+json' "$API") || fail "cannot reach GitHub API"
-		ASSET_URL=$(printf '%s' "$META" \
-			| grep -o '"browser_download_url": *"https://[^"]*sing-box-[0-9][^"]*linux-'"$SB_ARCH"'-'"$SB_LIB"'\.tar\.gz"' \
-			| head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')
-		[ -n "$ASSET_URL" ] || fail "no sing-box linux-$SB_ARCH asset in latest release"
+		TAG=$(resolve_tag SagerNet/sing-box) || fail "cannot resolve the latest sing-box release"
+		ASSET_URL="https://github.com/SagerNet/sing-box/releases/download/$TAG/sing-box-${TAG#v}-linux-$SB_ARCH-$SB_LIB.tar.gz"
 		MODE=singbox
 		;;
 	*)
@@ -87,16 +121,10 @@ case "$CORE" in
 		;;
 esac
 
-# Optional download mirror/prefix (e.g. https://ghproxy.example/). The GitHub
-# API call above is still direct; only the asset (and its .sha256) is proxied.
-MIRROR=$(uci -q get flclash.update.mirror 2>/dev/null)
-case "$MIRROR" in
-	http://*|https://*) ASSET_URL="${MIRROR%/}/$ASSET_URL" ;;
-esac
-
+echo "[update] tag: $TAG"
 echo "[update] asset: $ASSET_URL"
 echo "[update] downloading…"
-curl -sSL -m 300 -o /tmp/flclash-core-new.bin "$ASSET_URL" || fail "download failed"
+fetch_url "$ASSET_URL" /tmp/flclash-core-new.bin || fail "download failed (all mirrors)"
 [ -s /tmp/flclash-core-new.bin ] || fail "downloaded file is empty"
 
 TMP=/tmp/flclash-core-new
@@ -119,7 +147,7 @@ chmod 755 "$TMP"
 # version probe below now only runs on a verified (or explicitly unverified)
 # artifact, never before the check.
 if command -v sha256sum >/dev/null 2>&1; then
-	if curl -fsSL -m 30 -o /tmp/flclash-core.sha256 "${ASSET_URL}.sha256" 2>/dev/null \
+	if fetch_url "${ASSET_URL}.sha256" /tmp/flclash-core.sha256 2>/dev/null \
 		&& [ -s /tmp/flclash-core.sha256 ]; then
 		WANT=$(awk '{print $1}' /tmp/flclash-core.sha256 | head -n1)
 		GOT=$(sha256sum /tmp/flclash-core-new.bin | awk '{print $1}')

@@ -16,8 +16,15 @@ DEST_DIR=${GEO_DIR:-/etc/flclash}
 LOG=/tmp/flclash-geo.log
 STATE=/tmp/flclash-geo.state
 SB=${SING_BOX:-/usr/bin/sing-box}
-GEOIP_URL=${GEOIP_URL:-https://cdn.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs}
-GEOSITE_URL=${GEOSITE_URL:-https://cdn.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set-unstable/geosite-cn.srs}
+
+# 规则集来源：jsDelivr 的 GitHub 加速节点优先，其次 ghfast/gh-proxy 代理的
+# raw.githubusercontent.com，最后才是 jsDelivr 主站。设备在国内时主站经常
+# 超时，前两个节点由 CDN 就近回源，通常几秒内完成。可用
+# `uci set flclash.update.geo_mirror=<前缀>` 换成自建镜像（前缀拼在完整 URL 前）。
+GEOIP_JS='SagerNet/sing-geoip@rule-set/geoip-cn.srs'
+GEOSITE_JS='SagerNet/sing-geosite@rule-set-unstable/geosite-cn.srs'
+GEOIP_RAW='SagerNet/sing-geoip/rule-set/geoip-cn.srs'
+GEOSITE_RAW='SagerNet/sing-geosite/rule-set-unstable/geosite-cn.srs'
 
 umask 077
 
@@ -56,34 +63,36 @@ echo running > "$STATE"
 mkdir -p "$DEST_DIR" || fail "cannot create $DEST_DIR"
 chmod 0700 "$DEST_DIR" 2>/dev/null
 
-# Optional asset mirror prefix, same UCI key as the core updater.
-MIRROR=$(uci -q get flclash.update.mirror 2>/dev/null)
-case "$MIRROR" in
+# 镜像覆盖：`flclash.update.geo_mirror` 若配置成 http(s) 前缀，会优先拼在
+# 每个候选 URL 前（与内核更新共用同一套自建镜像习惯）。
+GEO_MIRROR=$(uci -q get flclash.update.geo_mirror 2>/dev/null)
+case "$GEO_MIRROR" in
 	http://*|https://*) ;;
-	*) MIRROR="" ;;
+	*) GEO_MIRROR="" ;;
 esac
-mirror_url() {
-	if [ -n "$MIRROR" ]; then
-		echo "${MIRROR%/}/$1"
-	else
-		echo "$1"
-	fi
+
+geo_candidates() {
+	# $1 = jsDelivr 路径, $2 = raw.githubusercontent 路径
+	[ -n "$GEO_MIRROR" ] && printf '%s\n' "${GEO_MIRROR%/}/https://fastly.jsdelivr.net/gh/$1"
+	printf '%s\n' \
+		"https://fastly.jsdelivr.net/gh/$1" \
+		"https://gcore.jsdelivr.net/gh/$1" \
+		"https://ghfast.top/https://raw.githubusercontent.com/$2" \
+		"https://gh-proxy.com/https://raw.githubusercontent.com/$2" \
+		"https://cdn.jsdelivr.net/gh/$1"
 }
 
 download() {
-	local url tmp
-	url=$(mirror_url "$1")
-	tmp="$2"
-	say "[geo] fetching $url"
-	if ! curl -fsSL --connect-timeout 10 -m 90 -o "$tmp" "$url" 2>>"$LOG"; then
+	local js="$1" raw="$2" tmp="$3" url
+	for url in $(geo_candidates "$js" "$raw"); do
+		say "[geo] fetching $url"
+		if curl -fsSL --connect-timeout 10 -m 90 -o "$tmp" "$url" 2>>"$LOG" && [ -s "$tmp" ]; then
+			return 0
+		fi
 		rm -f "$tmp"
-		return 1
-	fi
-	[ -s "$tmp" ] || {
-		rm -f "$tmp"
-		return 1
-	}
-	return 0
+	done
+	rm -f "$tmp"
+	return 1
 }
 
 # `rule-set match` fully parses the binary set; an HTML error page or a
@@ -94,10 +103,10 @@ validate() {
 }
 
 install_set() {
-	local name="$1" url="$2"
+	local name="$1" js="$2" raw="$3"
 	local tmp="$DEST_DIR/.$name.srs.$$"
 	local dest="$DEST_DIR/$name.srs"
-	download "$url" "$tmp" || fail "download failed: $name"
+	download "$js" "$raw" "$tmp" || fail "download failed: $name (all mirrors)"
 	validate "$tmp" || {
 		rm -f "$tmp"
 		fail "invalid rule-set: $name"
@@ -111,8 +120,8 @@ install_set() {
 	say "[geo] installed $dest ($(wc -c < "$dest") bytes)"
 }
 
-install_set geoip-cn "$GEOIP_URL"
-install_set geosite-cn "$GEOSITE_URL"
+install_set geoip-cn "$GEOIP_JS" "$GEOIP_RAW"
+install_set geosite-cn "$GEOSITE_JS" "$GEOSITE_RAW"
 
 echo done > "$STATE"
 say "[geo] done"

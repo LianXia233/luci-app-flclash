@@ -103,7 +103,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
-			_('mihomo is the bundled native-IPC core; sing-box must be installed from the status page.'));
+			_('mihomo ships with the package; sing-box is downloaded from the status page.'));
 		o.value('mihomo', 'mihomo');
 		o.value('sing-box', 'sing-box');
 		o.default = 'mihomo';

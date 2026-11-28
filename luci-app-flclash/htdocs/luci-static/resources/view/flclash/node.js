@@ -211,6 +211,7 @@ return view.extend({
 
 		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
 			search,
+			E('div', { 'class': 'flclash-actions-inner' }, [
 			E('button', {
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => {
@@ -229,7 +230,8 @@ return view.extend({
 					return runAction(() => fc.run(fc.testGroup, { group: group.name }, 60000));
 				})
 			}, [ _('Test group') ]),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ]),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ])
+			]),
 			E('span', { 'class': 'flclash-fill' }),
 			summary
 		]);

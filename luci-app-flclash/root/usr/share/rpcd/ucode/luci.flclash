@@ -533,7 +533,7 @@ const methods = {
 				proxy_running: status ? status.running === true : procs.core,
 				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
 				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
-				core_version: (status && status.coreVersion) ? status.coreVersion : '',
+				core_version: (status && status.coreVersion) ? status.coreVersion : core_version(),
 				api_version: (status && status.apiVersion) ? status.apiVersion : '',
 				proxy_mode: proxy_mode,
 				takeover: takeover_state(state),
