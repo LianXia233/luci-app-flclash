@@ -206,6 +206,20 @@ table.flclash-table td.flclash-actions .btn {
 	overflow: visible !important;
 }
 
+/* The theme also truncates with a horizontal clip-path (data-v-end="cut"),
+ * which silently drops the tail of every description even after the height
+ * override above. Neutralize both the clip and the fade variants. */
+.vt-help-text[data-v-end],
+.cbi-map-descr[data-v-end],
+.cbi-value[data-v-help="fold"] > .cbi-value-field > .vt-help-text {
+	clip-path: none !important;
+	-webkit-mask-image: none !important;
+	mask-image: none !important;
+	height: auto !important;
+	max-height: none !important;
+	overflow: visible !important;
+}
+
 /* ------------------------------------------------------------- narrow */
 @media (max-width: 760px) {
 	/* Page tabs and inner tab menus: one horizontally scrollable row instead
