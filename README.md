@@ -385,8 +385,7 @@ cat /lib/upgrade/keep.d/luci-app-flclash                 # config + profiles + a
 │   ├── Makefile
 │   ├── htdocs/luci-static/resources/ # flclash.js 公共模块 + view/flclash/{client,profiles,node,advanced,status}.js
 │   ├── po/{templates,zh_Hans}/       # 281 条 i18n（zh_Hans 全译）
-│   ├── root/                         # etc(config/init.d/uci-defaults/capabilities/hotplug) + usr(libexec/luci/rpcd/ucode) + lib/upgrade
-│   └── webui/                        # 可选 HTML5 面板
+│   └── root/                         # etc(config/init.d/uci-defaults/capabilities/hotplug) + usr(libexec/luci/rpcd/ucode) + lib/upgrade + www/flclash（HTML5 面板）
 └── scripts/                          # build-core.sh（官方内核获取）+ verify-core.sh
 ```
 

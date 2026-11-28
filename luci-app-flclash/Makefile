@@ -62,8 +62,8 @@ endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
-# luci.mk's default install covers htdocs/ + root/; replicate it here so the
-# extra static WebUI (www/flclash) ships in the same package.
+# luci.mk's default install covers htdocs/ + root/ (the static WebUI lives
+# under root/www/flclash, so both apk and ipk carry it).
 define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/www
 	$(CP) $(PKG_BUILD_DIR)/htdocs/* $(1)/www/
@@ -73,21 +73,16 @@ define Package/$(PKG_NAME)/install
 	[ ! -f $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo ] || \
 		$(INSTALL_DATA) $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo \
 			$(1)/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo
-	$(INSTALL_DIR) $(1)/www/flclash
-	$(CP) $(CURDIR)/webui/* $(1)/www/flclash/
 endef
 
 # po2lmo converts po/zh_Hans into an .lmo embedded in the main package. CI
 # also pre-builds the .lmo into root/usr/lib/lua/luci/i18n/ before staging,
 # so a missing host tool here only means the SDK copy is skipped.
 define Build/Compile
-	# The HTML5 WebUI (webui/) is NOT under htdocs/ or root/, and luci.mk's
-	# default install only stages those two trees — the packaged 1.6.2 apk
-	# therefore shipped no /www/flclash at all and "Open WebUI" answered 404.
-	# Mirror it into the build tree so every install path (default luci.mk and
-	# the explicit rule below) carries it.
-	$(INSTALL_DIR) $(PKG_BUILD_DIR)/root/www/flclash
-	$(CP) $(CURDIR)/webui/. $(PKG_BUILD_DIR)/root/www/flclash/
+	# The HTML5 WebUI lives in root/www/flclash so luci.mk's default
+	# htdocs/+root/ install ships it in every package format. (Until 1.6.4 it
+	# sat outside both trees: the apk carried it only via an extra install rule
+	# and the ipk shipped no /www/flclash at all.)
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/lmo
 	po=""; \
 	if [ -x "$(STAGING_DIR_HOST)/bin/po2lmo" ]; then \

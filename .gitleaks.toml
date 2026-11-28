@@ -39,7 +39,7 @@ paths = [
   '''docs/screenshots/.*''',
   # 本地构建产物，CI 里不存在，放行可把扫描时间从十几秒压到一秒级
   '''flclash-api/target/.*''',
-  '''webui/node_modules/.*''',
+  '''root/www/flclash/node_modules/.*''',
   '''.*\.lmo$''',
 ]
 regexes = [
