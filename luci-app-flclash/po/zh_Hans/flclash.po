@@ -954,3 +954,30 @@ msgstr "重定向 / TPROXY"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "REDIRECT / TPROXY"
 msgstr "重定向 / TPROXY"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Manual node selection"
+msgstr "手动指定节点"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Pick a selector group and a node; the choice is applied to the running core immediately. Picking an auto group hands re-selection back to the core."
+msgstr "选择一个可切换组与节点，立即作用于正在运行的内核；选择自动组则交还内核自动挑选。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Proxy group"
+msgstr "代理组"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Current: %s"
+msgstr "当前：%s"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "The core is not running; start it on the status page."
+msgstr "内核未运行，请先在服务状态页启动。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "No selectable group."
+msgstr "没有可切换的组。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "No node in this group."
+msgstr "该组下没有节点。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Pick a proxy group and a node first."
+msgstr "请先选择代理组和节点。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Node switched: %s"
+msgstr "已切换节点：%s"

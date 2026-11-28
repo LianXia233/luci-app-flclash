@@ -69,17 +69,140 @@ function serviceStrip(status, container, controller) {
 	return container;
 }
 
+/* ---------------------------------------------------------------- manual node
+ *
+ * The service tab used to only expose the on/off switch, so choosing a node
+ * meant hopping to the "Proxy Groups" page. This picker keeps the authoritative
+ * state in the core: it lists the selector groups, lists the members of the
+ * selected group, and pushes the choice through the same REST call the group
+ * page uses. Picking an auto group (fallback / load-balance) hands control back
+ * to the core, which is what "undo my manual choice" means.
+ */
+const NODE_GROUP_KEY = 'flclash.nodegroup';
+
+function pickerGroups(state) {
+	return ((state && state.groups) || []).filter((g) =>
+		g.selectable !== false && [ 'selector', 'select' ].includes(String(g.type || '').toLowerCase()));
+}
+
+function pickerMembers(state, group) {
+	if (!group)
+		return [];
+	return ((state && state.nodes) || []).filter((n) =>
+		(n.groups || []).includes(group.name) || n.group === group.name);
+}
+
+function manualNodePicker(state, controller) {
+	const groupSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
+	const nodeSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
+	const note = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:8px' });
+	let current = state || { groups: [], nodes: [] };
+	let groupName = null;
+
+	function groupByName(name) {
+		return pickerGroups(current).find((g) => g.name === name) || null;
+	}
+
+	function preferredGroup() {
+		const groups = pickerGroups(current);
+		const stored = groupName || (window.localStorage ? window.localStorage.getItem(NODE_GROUP_KEY) : null);
+		const hit = groups.find((g) => g.name === stored);
+		if (hit)
+			return hit;
+		const named = groups.find((g) => /节点选择|selector|proxy/i.test(g.name) && g.name !== 'GLOBAL');
+		return named || groups.find((g) => g.name !== 'GLOBAL') || groups[0] || null;
+	}
+
+	function paintGroups() {
+		const groups = pickerGroups(current);
+		dom.content(groupSel, groups.length
+			? groups.map((g) => E('option', { 'value': g.name }, [ g.name ]))
+			: [ E('option', { 'value': '' }, _('No selectable group.')) ]);
+		if (groupName && !groups.some((g) => g.name === groupName))
+			groupName = null;
+		if (groupName)
+			groupSel.value = groupName;
+	}
+
+	function paintNodes() {
+		const group = groupByName(groupName);
+		const members = pickerMembers(current, group);
+		dom.content(nodeSel, members.length
+			? members.map((n) => E('option', { 'value': n.name }, [ (n.isGroup ? '⇢ ' : '') + n.name ]))
+			: [ E('option', { 'value': '' }, _('No node in this group.')) ]);
+		dom.content(note, group
+			? _('Current: %s').format(group.name + ' → ' + (group.now || '—'))
+			: _('The core is not running; start it on the status page.'));
+		if (group && group.now)
+			nodeSel.value = group.now;
+	}
+
+	function update(next) {
+		if (next && Array.isArray(next.groups)) {
+			current = next;
+			if (!groupName) {
+				const group = preferredGroup();
+				groupName = group ? group.name : null;
+			}
+			paintGroups();
+			paintNodes();
+		}
+	}
+
+	groupSel.addEventListener('change', () => {
+		groupName = groupSel.value || null;
+		if (window.localStorage)
+			window.localStorage.setItem(NODE_GROUP_KEY, groupName || '');
+		paintNodes();
+	});
+
+	const applyBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'click': ui.createHandlerFn(controller, () => {
+			const group = groupByName(groupName);
+			const name = nodeSel.value;
+			if (!group || !name) {
+				fc.notifyError(_('Pick a proxy group and a node first.'));
+				return Promise.resolve();
+			}
+			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
+				.then(() => fc.proxies())
+				.then((res) => {
+					update(res);
+					fc.notifyOk(_('Node switched: %s').format(group.name + ' → ' + name));
+				})
+				.catch((error) => fc.notifyError(error));
+		})
+	}, [ _('Apply') ]);
+
+	update(state);
+
+	return {
+		element: E('div', { 'class': 'flclash-toolbar', 'style': 'gap:8px;margin:0' }, [
+			E('span', { 'class': 'cbi-section-descr' }, _('Proxy group')),
+			groupSel,
+			E('span', { 'class': 'cbi-section-descr' }, _('Node')),
+			nodeSel,
+			applyBtn,
+			note
+		]),
+		update: update
+	};
+}
+
 return view.extend({
 	load: function () {
 		return Promise.all([
 			uci.load('flclash'),
-			L.resolveDefault(fc.status(), {})
+			L.resolveDefault(fc.status(), {}),
+			L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false })
 		]);
 	},
 
 	render: function (data) {
 		const status = data[1] || {};
-		let m, s, o, ss, so, enhancedOption;
+		const proxies = data[2] || {};
+		let m, s, o, ss, so, enhancedOption, picker;
 
 		m = new form.Map('flclash', _('FlClash — Client Settings'),
 			_('Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply.'));
@@ -101,6 +224,17 @@ return view.extend({
 			_('Start the proxy core at boot. Turning it off keeps the WebUI backend running but stops the core.'));
 		o.default = '0';
 		o.rmempty = false;
+
+		/* Runtime-only control, deliberately a DummyValue: the selection lives
+		 * in the core, not in UCI, so it must never be stageable for Save &
+		 * Apply. It sits right below the on/off switch because that is where
+		 * "the core is on, but which node is it using?" gets asked. */
+		picker = manualNodePicker(proxies, this);
+		o = s.taboption('service', form.DummyValue, '_manual_node', _('Manual node selection'),
+			_('Pick a selector group and a node; the choice is applied to the running core immediately. Picking an auto group hands re-selection back to the core.'));
+		o.cfgvalue = function () {
+			return picker.element;
+		};
 
 		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
 			_('mihomo ships with the package; sing-box is downloaded from the status page.'));
@@ -305,6 +439,10 @@ return view.extend({
 		}).then((node) => {
 			const refresh = () => L.resolveDefault(fc.status(), {}).then((st) => {
 				serviceStrip(st, strip, stripController);
+				return L.resolveDefault(fc.proxies(), null).then((px) => {
+					if (px && !px.error)
+						picker.update(px);
+				});
 			});
 			poll.add(refresh, 5);
 			refresh();

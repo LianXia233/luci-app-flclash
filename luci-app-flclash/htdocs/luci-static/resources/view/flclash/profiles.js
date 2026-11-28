@@ -13,10 +13,20 @@
 'require poll';
 'require flclash as fc';
 
+/* /profiles reports updatedAt as a human age ("6 分钟前"), not an epoch, so
+ * fmtDate() would turn every subscription into "—". Accept both shapes: a
+ * numeric value is formatted as a date, a string is shown verbatim. */
+function updatedText(value) {
+	const numeric = Number(value);
+	if (isFinite(numeric) && numeric > 0)
+		return fc.fmtDate(numeric);
+	return String(value).trim();
+}
+
 function metaLine(profile) {
 	const parts = [];
 	if (profile.updatedAt)
-		parts.push(_('Updated: %s').format(fc.fmtDate(profile.updatedAt)));
+		parts.push(_('Updated: %s').format(updatedText(profile.updatedAt)));
 	if (profile.expireDays > 0)
 		parts.push(_('%d days left').format(profile.expireDays));
 	if (profile.proxies != null)

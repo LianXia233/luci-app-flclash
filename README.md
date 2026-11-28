@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.4-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.5-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -42,7 +42,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 ## 功能
 
 - **原生 LuCI 应用**（对齐 luci-app-homeproxy 架构，Client-side MVC）：
-  - **客户端设置**：总开关、内核切换（mihomo / sing-box）、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS（domestic / foreign / bootstrap、Fake-IP / Redir-Host / Mixed）。
+  - **客户端设置**：总开关、「手动指定节点」（启用代理内核下方，选组 + 选节点即时切换，选自动组交还内核）、内核切换（mihomo / sing-box）、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS（domestic / foreign / bootstrap、Fake-IP / Redir-Host / Mixed）。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / hy2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与一键应用、原始 YAML 编辑与校验。
   - **代理组与节点**：组切换、节点测速（单节点 / 整组）、按延迟排序、目标组智能判定。
   - **高级设置**：`mixin.yaml` 深合并编辑与校验预览、DNS 进阶（fallback / direct-nameserver / proxy-server-nameserver / nameserver-policy / fallback-filter / fake-ip-filter）、Rule Providers 状态与单条更新、规则列表检索、快照备份（创建 / 恢复 / 删除 / 上传恢复）、运行时调优（GOMEMLIMIT / GOGC / TUN stack）。
