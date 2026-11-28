@@ -152,28 +152,24 @@ jobs:
           api="https://api.github.com/repos/${MIHOMO_REPO}/releases/latest"
           rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
             -H "Authorization: Bearer $GH_TOKEN" "$api")
-          tag=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
-          test -n "$tag" || { echo "cannot resolve latest mihomo release"; exit 1; }
+          # jq, not inline python: the run block preserves indentation and an
+          # indented `python -c` script dies with IndentationError.
+          tag=$(printf '%s' "$rel" | jq -r '.tag_name')
+          test -n "$tag" -a "$tag" != "null" || { echo "cannot resolve latest mihomo release"; exit 1; }
           echo "mihomo release: $tag"
           asset="${ASSET_PREFIX}-${tag}.gz"
-          info=$(printf '%s' "$rel" | python3 -c '
-            import json,sys
-            rel=json.load(sys.stdin)
-            name=sys.argv[1]
-            for a in rel.get("assets", []):
-                if a["name"] == name:
-                    print(a["browser_download_url"], a.get("digest") or "", a.get("size") or "")
-                    break
-          ' "$asset")
-          test -n "$info" || { echo "release asset $asset not found"; exit 1; }
-          read -r url digest size <<<"$info"
+          url=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url')
+          digest=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.digest // "")')
+          size=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.size // 0)')
+          test -n "$url" -a "$url" != "null" || { echo "release asset $asset not found"; exit 1; }
           echo "asset: $asset url=$url digest=$digest size=$size"
 
           dl="$RUNNER_TEMP/mihomo"
           mkdir -p "$dl"
-          fd=(--local -d "$dl" -o "$asset.gz" -s 16)
-          if [ -n "$digest" ] && [ "$digest" != "None" ]; then
-            fd+=(--checksum "$digest")
+          fd=(--local -d "$dl" -o "$asset" -s 16)
+          # GitHub reports `sha256:<hex>`; FluxDown expects `sha256=<hex>`.
+          if [ -n "$digest" ] && [ "$digest" != "null" ]; then
+            fd+=(--checksum "${digest/:/=}")
           else
             echo "warning: release asset has no digest metadata; size check only"
           fi
