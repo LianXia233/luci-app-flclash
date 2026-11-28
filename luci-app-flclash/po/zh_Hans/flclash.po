@@ -1,0 +1,901 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-flclash 1.6.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-29 00:00+0000\n"
+"PO-Revision-Date: 2026-11-29 00:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: none\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d days left"
+msgstr "剩余 %d 天"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d groups"
+msgstr "%d 个组"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "%d ms"
+msgstr "%d ms"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d nodes"
+msgstr "%d 个节点"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d profiles"
+msgstr "%d 个订阅"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d rules"
+msgstr "%d 条规则"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dd %dh"
+msgstr "%d天 %d小时"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dh %dm"
+msgstr "%d小时 %d分"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dm %ds"
+msgstr "%d分 %d秒"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%ds"
+msgstr "%d秒"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%s / %s"
+msgstr "%s / %s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "%s / %s (%d%%)"
+msgstr "%s / %s（%d%%）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API RSS"
+msgstr "API RSS"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API backend"
+msgstr "API 后端"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API running"
+msgstr "API 运行中"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API stopped"
+msgstr "API 已停止"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API: %s"
+msgstr "API：%s"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Access Control"
+msgstr "访问控制"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Actions"
+msgstr "操作"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Active"
+msgstr "当前"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "All"
+msgstr "全部"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "All clients"
+msgstr "全部客户端"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "All subscriptions updated."
+msgstr "全部订阅已更新。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Apply"
+msgstr "启用"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Auto update (minutes, 0 = off)"
+msgstr "自动更新（分钟，0 = 关闭）"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Auto update every %d min"
+msgstr "每 %d 分钟自动更新"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Baidu"
+msgstr "百度"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Base: %s, merged: %s"
+msgstr "原始：%s，合并后：%s"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Behavior"
+msgstr "行为"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Bilibili"
+msgstr "哔哩哔哩"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Blacklist (listed bypass)"
+msgstr "黑名单（名单内绕过）"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Block / filter AAAA"
+msgstr "阻断 / 过滤 AAAA"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Boot disabled"
+msgstr "开机不自启"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Boot enabled"
+msgstr "开机自启"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Bootstrap DNS (plain IPs)"
+msgstr "Bootstrap DNS（明文 IP）"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass"
+msgstr "绕过"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination IPv4 CIDRs"
+msgstr "目标 IPv4 网段绕过"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination IPv6 CIDRs"
+msgstr "目标 IPv6 网段绕过"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination ports"
+msgstr "绕过的目标端口"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "CA certificates"
+msgstr "CA 证书"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Cancel"
+msgstr "取消"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Clear logs"
+msgstr "清空日志"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client IPv4 addresses / CIDRs"
+msgstr "客户端 IPv4 地址 / 网段"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client IPv6 addresses / CIDRs"
+msgstr "客户端 IPv6 地址 / 网段"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client MAC addresses"
+msgstr "客户端 MAC 地址"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Close"
+msgstr "关闭"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Collecting data..."
+msgstr "正在采集数据…"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Connectivity"
+msgstr "连通性"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Content"
+msgstr "内容"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Core"
+msgstr "内核"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core %s (%s)"
+msgstr "内核 %s（%s）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core (mihomo/sing-box)"
+msgstr "内核（mihomo/sing-box）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core RSS"
+msgstr "内核 RSS"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core running"
+msgstr "内核运行中"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core stopped"
+msgstr "内核已停止"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core update finished."
+msgstr "内核更新完成。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Core: %s"
+msgstr "内核：%s"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Create snapshot"
+msgstr "创建快照"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Created"
+msgstr "创建时间"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS Advanced"
+msgstr "DNS 进阶"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS advanced settings saved."
+msgstr "DNS 进阶设置已保存。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "DNS cache flushed."
+msgstr "DNS 缓存已刷新。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "DNS listener :1053"
+msgstr "DNS 监听 :1053"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS resolves AAAA"
+msgstr "DNS 解析 AAAA 记录"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "DNS server URL or IP"
+msgstr "DNS 服务器 URL 或 IP"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Delay"
+msgstr "延迟"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete"
+msgstr "删除"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Delete profile"
+msgstr "删除订阅"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete snapshot"
+msgstr "删除快照"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete “%s”?"
+msgstr "删除「%s」？"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Delete “%s”? The file is removed from the device."
+msgstr "删除「%s」？对应文件将从设备移除。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Details"
+msgstr "详情"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Direct"
+msgstr "直连"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Direct nameserver"
+msgstr "直连专用解析"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Disable hardware offload while active"
+msgstr "接管期间禁用硬件卸载"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Domestic DNS servers"
+msgstr "国内 DNS 服务器"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Domestic and private domains use the domestic resolvers; the rest use the foreign list."
+msgstr "国内与私有域名走国内解析，其余走国外列表。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Download timeout (s)"
+msgstr "下载超时（秒）"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit"
+msgstr "编辑"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit YAML — %s"
+msgstr "编辑 YAML — %s"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit profile"
+msgstr "编辑订阅"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enable proxy core"
+msgstr "启用代理内核"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enable split DNS"
+msgstr "启用分流 DNS"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enhanced mode"
+msgstr "解析增强模式"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Environment"
+msgstr "环境体检"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Expecting: %s"
+msgstr "应为：%s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Failed"
+msgstr "失败"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Failed to mint a jump token."
+msgstr "无法生成跳转令牌。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Fake-IP"
+msgstr "Fake-IP"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP filter"
+msgstr "Fake-IP 过滤"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Fake-IP range, fallback filters and nameserver-policy live on the Advanced page."
+msgstr "Fake-IP 网段、fallback 过滤与 nameserver-policy 在「高级设置」页维护。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fallback filter"
+msgstr "Fallback 过滤"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter foreign results by GeoIP"
+msgstr "按 GeoIP 过滤境外解析结果"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Filter keyword, e.g. error"
+msgstr "过滤关键字，如 error"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Filter nodes"
+msgstr "过滤节点"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter rules"
+msgstr "过滤规则"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "FlClash nft table"
+msgstr "FlClash nft 表"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "FlClash — Advanced Settings"
+msgstr "FlClash — 高级设置"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "FlClash — Client Settings"
+msgstr "FlClash — 客户端设置"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "FlClash — Profiles"
+msgstr "FlClash — 订阅与配置"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "FlClash — Proxy Groups"
+msgstr "FlClash — 代理组与节点"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "FlClash — Service Status"
+msgstr "FlClash — 服务状态"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Flush DNS"
+msgstr "刷新 DNS 缓存"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Force fallback domains"
+msgstr "强制 fallback 域名"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Foreign DNS servers"
+msgstr "国外 DNS 服务器"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign fallback DNS"
+msgstr "国外 fallback DNS"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GOGC"
+msgstr "GOGC"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GOMEMLIMIT"
+msgstr "GOMEMLIMIT"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Geo rule sets updated."
+msgstr "Geo 规则集更新完成。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GeoIP code"
+msgstr "GeoIP 代码"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "GitHub"
+msgstr "GitHub"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Global"
+msgstr "全局"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Go GC target in percent. Lower values trade CPU for RAM on small routers."
+msgstr "Go GC 目标百分比。小内存路由器可调低以省内存换 CPU。"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Google"
+msgstr "Google"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Group"
+msgstr "所在组"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv4"
+msgstr "IPv4"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv6"
+msgstr "IPv6"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "IPv6 policy"
+msgstr "IPv6 策略"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv6 stack"
+msgstr "IPv6 协议栈"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "ISP"
+msgstr "运营商"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import"
+msgstr "导入"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import local"
+msgstr "本地导入"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import local profile"
+msgstr "导入本地配置"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import profile"
+msgstr "导入订阅"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import subscription"
+msgstr "导入订阅"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile."
+msgstr "导入统一转换为 mihomo YAML；切换到 sing-box 时会从当前配置重新生成原生 JSON。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "In use"
+msgstr "使用中"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "JD"
+msgstr "京东"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "LAN client mode"
+msgstr "局域网客户端模式"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Latency"
+msgstr "延迟"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Loading..."
+msgstr "加载中…"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Loading…"
+msgstr "加载中…"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Local"
+msgstr "本地"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Local profile saved."
+msgstr "本地配置已保存。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Log level"
+msgstr "日志级别"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Logs"
+msgstr "日志"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Memory"
+msgstr "内存"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed"
+msgstr "混合"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed port"
+msgstr "混合端口"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed port: %d"
+msgstr "混合端口：%d"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mixin"
+msgstr "混入配置"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mixin saved."
+msgstr "混入配置已保存。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Name"
+msgstr "名称"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "No environment data."
+msgstr "暂无环境数据。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "No matching log lines."
+msgstr "没有匹配的日志。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "No profiles yet. Import a subscription URL or paste share links."
+msgstr "还没有订阅。导入订阅链接或粘贴分享链接。"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "No proxy group available."
+msgstr "没有可用代理组。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No rule providers (sing-box uses local .srs rule sets)."
+msgstr "没有规则提供者（sing-box 使用本地 .srs 规则集）。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No rules."
+msgstr "没有规则。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No snapshots. A snapshot covers config.yaml, profiles and mixin."
+msgstr "暂无快照。快照包含 config.yaml、订阅与混入。"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Node"
+msgstr "节点"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "OK"
+msgstr "正常"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Off"
+msgstr "关闭"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Open WebUI"
+msgstr "打开 WebUI"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Outbound"
+msgstr "出口"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Outbound information is unavailable while flclash-api is stopped."
+msgstr "flclash-api 停止时无法获取出口信息。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Polluted CIDRs"
+msgstr "污染网段（IPCIDR）"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile applied."
+msgstr "配置已启用。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile deleted."
+msgstr "订阅已删除。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile imported."
+msgstr "订阅导入成功。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile saved."
+msgstr "订阅已保存。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile updated."
+msgstr "订阅已更新。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Provider"
+msgstr "提供者"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Proxy"
+msgstr "代理"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply."
+msgstr "代理内核、透明接管、IPv6/QUIC 策略与分流 DNS。更改通过「保存并应用」生效。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Proxy-server nameserver"
+msgstr "节点域名解析"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "QUIC / UDP 443"
+msgstr "QUIC / UDP 443"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Quality"
+msgstr "线路质量"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redir-Host"
+msgstr "Redir-Host"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redirect (TCP)"
+msgstr "Redirect（仅 TCP）"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redirect/TPROXY"
+msgstr "Redirect/TPROXY"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Refresh"
+msgstr "刷新"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Reject (force TCP fallback)"
+msgstr "拒绝（回退 TCP）"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolves domains kept out of Fake-IP."
+msgstr "解析不进入 Fake-IP 的域名。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolves node hostnames without loops."
+msgstr "解析节点服务器域名，避免环路。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Restart service"
+msgstr "重启服务"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Restore"
+msgstr "恢复"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Restore snapshot"
+msgstr "恢复快照"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Retries"
+msgstr "重试次数"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Routing mode"
+msgstr "运行模式"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule"
+msgstr "规则"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rules"
+msgstr "规则"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rules & Providers"
+msgstr "规则与提供者"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Runtime"
+msgstr "运行时"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Runtime on tmpfs"
+msgstr "运行时目录在 tmpfs"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Save"
+msgstr "保存"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Save & Apply"
+msgstr "保存并应用"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Save DNS"
+msgstr "保存 DNS"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Save mixin"
+msgstr "保存混入"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Saved"
+msgstr "已保存"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Send the router’s own outbound TCP through the core."
+msgstr "将路由器自身的出站 TCP 送入内核。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Service"
+msgstr "服务"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Showing %d of %d nodes"
+msgstr "显示 %d / %d 个节点"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Showing the first 200 of %d rules."
+msgstr "仅显示前 200 条（共 %d 条）。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Single HTTP/SOCKS port exposed to the LAN while the core is running."
+msgstr "内核运行时对局域网开放的 HTTP/SOCKS 混合端口。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Size"
+msgstr "大小"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshot restored."
+msgstr "快照已恢复。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshots"
+msgstr "快照备份"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Soft memory cap for the Go core, e.g. 128MiB. Empty = auto-detect from RAM size."
+msgstr "Go 内核内存软上限，如 128MiB。留空 = 按内存大小自动探测。"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Sort by delay"
+msgstr "按延迟排序"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Source"
+msgstr "来源"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Split DNS"
+msgstr "分流 DNS"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Start core"
+msgstr "启动内核"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Start the proxy core at boot. Turning it off keeps the WebUI backend running but stops the core."
+msgstr "开机启动代理内核。关闭后 WebUI 后端仍运行，但内核停止。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Stop core"
+msgstr "停止内核"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription"
+msgstr "订阅"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription URL"
+msgstr "订阅链接"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription URL or share link"
+msgstr "订阅链接或分享链接"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Success"
+msgstr "成功"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Switch"
+msgstr "切换"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core."
+msgstr "切换节点作用于实际包含它的 selector 组；url-test 组由内核重新挑选。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "System clock synced"
+msgstr "系统时间已同步"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TPROXY (TCP + UDP)"
+msgstr "TPROXY（TCP + UDP）"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TUN"
+msgstr "TUN"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TUN (virtual interface)"
+msgstr "TUN（虚拟网卡）"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "TUN stack"
+msgstr "TUN 协议栈"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Take over router traffic"
+msgstr "接管路由器本机流量"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Takeover: %s"
+msgstr "接管状态：%s"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Test"
+msgstr "测速"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Test all"
+msgstr "全部测试"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Test group"
+msgstr "整组测速"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Testing..."
+msgstr "测试中…"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The backend returned no result."
+msgstr "后端没有返回结果。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The current config is snapshotted before restoring “%s”. Continue?"
+msgstr "恢复「%s」前会自动生成当前配置快照。继续吗？"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "The fast path bypasses netfilter and makes REDIRECT fail for LAN TCP; the original value is restored on stop."
+msgstr "硬件快路径绕过 netfilter，会让 LAN TCP 的 REDIRECT 失效；停止时按原值还原。"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "The proxy core is not running. Start it on the status page."
+msgstr "内核未运行。请在「服务状态」页启动。"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The task does not exist."
+msgstr "任务不存在。"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The task failed."
+msgstr "任务失败。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "These fields are merged into the dns: block of the active profile; the split DNS lists on the client page are never overwritten."
+msgstr "这些字段深合并进当前配置的 dns: 块；客户端页的分流 DNS 列表不会被覆盖。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Timed out"
+msgstr "超时"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Timed out waiting for the task."
+msgstr "任务等待超时。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Traffic"
+msgstr "流量"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Transparent proxy mode"
+msgstr "透明代理模式"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Type"
+msgstr "类型"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "URL"
+msgstr "URL"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Unavailable"
+msgstr "不可用"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Unsaved changes"
+msgstr "有未保存修改"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Update"
+msgstr "更新"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update Geo/.srs"
+msgstr "更新 Geo/.srs 规则集"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Update all"
+msgstr "全部更新"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update mihomo"
+msgstr "更新 mihomo"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update sing-box"
+msgstr "更新 sing-box"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Updated"
+msgstr "更新时间"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Updated: %s"
+msgstr "更新于：%s"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upload & restore"
+msgstr "上传并恢复"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Uptime: %s"
+msgstr "运行时长：%s"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "User-Agent"
+msgstr "User-Agent"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "User-Agent (optional)"
+msgstr "User-Agent（可选）"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Validate"
+msgstr "校验"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Validation failed."
+msgstr "校验失败。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Validation passed."
+msgstr "校验通过。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Vehicle"
+msgstr "来源类型"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Versions & updates"
+msgstr "版本与更新"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Website"
+msgstr "网站"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Whitelist (only listed)"
+msgstr "白名单（仅名单内）"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "YAML"
+msgstr "YAML"
+#: # htdocs/luci-static/resources/flclash.js
+msgid "YouTube"
+msgstr "YouTube"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "auto"
+msgstr "自动"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "dnsmasq present"
+msgstr "dnsmasq 可用"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "failed"
+msgstr "失败"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "fw4 / nftables"
+msgstr "fw4 / nftables"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "geoip-cn.srs: %s"
+msgstr "geoip-cn.srs：%s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "geosite-cn.srs: %s"
+msgstr "geosite-cn.srs：%s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-nft-nat (REDIRECT)"
+msgstr "kmod-nft-nat（REDIRECT）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-nft-tproxy (TPROXY)"
+msgstr "kmod-nft-tproxy（TPROXY）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-tun / /dev/net/tun"
+msgstr "kmod-tun / /dev/net/tun"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "mihomo is the bundled native-IPC core; sing-box must be installed from the status page."
+msgstr "mihomo 为 MetaCubeX 官方版内核；sing-box 需在状态页在线安装。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "mihomo: %s"
+msgstr "mihomo：%s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "missing"
+msgstr "缺失"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "mixed balances compatibility and throughput; gvisor is the safest on odd kernels."
+msgstr "mixed 兼顾兼容与性能；gvisor 在特殊内核上最稳。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update."
+msgstr "mixin.yaml 会深合并到每次应用的配置（映射递归合并、规则前置、null 删键），下次应用/更新订阅时生效。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "nameserver-policy"
+msgstr "分域名策略（nameserver-policy）"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "not installed"
+msgstr "未安装"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level."
+msgstr "off 不接管；REDIRECT 兼容性最好；TPROXY 支持 UDP；TUN 为内核级接管。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover."
+msgstr "off 在 DNS 层过滤 AAAA；direct 不接管 IPv6 流量。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "plain IP address"
+msgstr "纯 IP 地址"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "sing-box: %s"
+msgstr "sing-box：%s"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "timeout"
+msgstr "超时"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "untested"
+msgstr "未测速"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "valid MAC address"
+msgstr "合法 MAC 地址"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "valid port or port range"
+msgstr "合法端口或端口段"

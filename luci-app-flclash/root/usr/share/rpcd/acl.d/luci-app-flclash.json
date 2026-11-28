@@ -1,0 +1,46 @@
+{
+	"luci-app-flclash": {
+		"description": "Grant access to FlClash configuration, profiles, runtime status and service control",
+		"read": {
+			"ubus": {
+				"service": [ "list" ],
+				"luci-rpc": [ "getHostHints" ],
+				"flclash": [
+					"get_status", "get_health", "get_runtime", "get_logs",
+					"get_connectivity", "get_outbound", "get_versions",
+					"get_config", "get_system_proxy",
+					"list_profiles", "get_profile_raw",
+					"list_proxies", "list_rules", "list_rule_providers",
+					"get_dns_config", "query_dns", "list_dns_queries",
+					"list_snapshots", "get_mixin", "get_task",
+					"get_update_status", "webui_token"
+				]
+			},
+			"uci": [ "flclash" ],
+			"file": {
+				"/var/run/flclash/*.log": [ "read" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"flclash": [
+					"set_service", "save_client", "save_dns", "apply",
+					"switch_core", "update_core", "update_geo",
+					"import_profile", "import_local_profile", "update_profile",
+					"update_all_profiles", "apply_profile", "patch_profile",
+					"delete_profile", "save_profile_raw",
+					"select_proxy", "test_proxy", "test_group",
+					"update_rule_provider", "update_proxy_provider",
+					"save_acl", "save_mixin", "validate_config", "flush_dns",
+					"close_connection",
+					"create_snapshot", "restore_snapshot", "delete_snapshot",
+					"upload_snapshot", "clean_logs"
+				]
+			},
+			"uci": [ "flclash" ],
+			"file": {
+				"/tmp/flclash-upload.tar.gz": [ "write" ]
+			}
+		}
+	}
+}

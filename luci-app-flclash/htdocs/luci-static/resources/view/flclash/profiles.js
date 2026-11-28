@@ -1,0 +1,323 @@
+/*
+ * FlClash — Profiles.
+ *
+ * Profiles are owned by flclash-api (index.json + profiles/*.yaml), so this
+ * page is API-driven: import / update / apply / edit / delete all go through
+ * the rpcd object, which validates and forwards to the loopback REST API.
+ * Long operations answer with a task id and are awaited by the shared helper.
+ */
+'use strict';
+'require view';
+'require ui';
+'require dom';
+'require poll';
+'require flclash as fc';
+
+function metaLine(profile) {
+	const parts = [];
+	if (profile.updatedAt)
+		parts.push(_('Updated: %s').format(fc.fmtDate(profile.updatedAt)));
+	if (profile.expireDays > 0)
+		parts.push(_('%d days left').format(profile.expireDays));
+	if (profile.proxies != null)
+		parts.push(_('%d nodes').format(profile.proxies));
+	if (profile.groups != null)
+		parts.push(_('%d groups').format(profile.groups));
+	if (profile.rules != null)
+		parts.push(_('%d rules').format(profile.rules));
+	if (profile.interval >= 60)
+		parts.push(_('Auto update every %d min').format(Math.round(profile.interval / 60)));
+	return parts.join(' · ');
+}
+
+function trafficBar(profile) {
+	if (!(profile.total > 0))
+		return E('span', { 'class': 'cbi-section-descr' }, '—');
+	const share = Math.max(0, Math.min(1, Number(profile.usedShare) || 0));
+	return E('div', { 'style': 'min-width:160px' }, [
+		E('div', { 'style': 'height:6px;border-radius:3px;background:rgba(0,0,0,.12);overflow:hidden' }, [
+			E('div', { 'style': 'width:' + (share * 100).toFixed(1) + '%;height:100%;background:#2f7cf6' })
+		]),
+		E('small', {}, _('%s / %s').format(fc.fmtBytes(profile.used), fc.fmtBytes(profile.total)))
+	]);
+}
+
+return view.extend({
+	load: function () {
+		return L.resolveDefault(fc.profiles(), { profiles: [] });
+	},
+
+	render: function (data) {
+		const state = { profiles: (data && data.profiles) || [], busy: false };
+
+		const tbody = E('tbody', {});
+		const table = E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Name')),
+				E('th', { 'class': 'th' }, _('Source')),
+				E('th', { 'class': 'th' }, _('Traffic')),
+				E('th', { 'class': 'th' }, _('Details')),
+				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
+			])
+		]);
+
+		const controller = this;
+
+		function runAction(fn, okMessage) {
+			if (state.busy)
+				return Promise.resolve();
+			state.busy = true;
+			return Promise.resolve(fn()).then(() => {
+				if (okMessage)
+					fc.notifyOk(okMessage);
+				return refresh();
+			}).catch((error) => {
+				fc.notifyError(error);
+			}).finally(() => {
+				state.busy = false;
+			});
+		}
+
+		function button(label, style) {
+			return E('button', {
+				'class': 'btn cbi-button ' + (style || ''),
+				'click': ui.createHandlerFn(controller, (ev) => {
+					ev.preventDefault();
+					return ev.currentTarget._handler();
+				})
+			}, [ label ]);
+		}
+
+		function actionButton(label, style, handler) {
+			const btn = button(label, style);
+			btn._handler = handler;
+			return btn;
+		}
+
+		function paint() {
+			const rows = [];
+			for (const profile of state.profiles) {
+				const active = !!profile.active;
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td' }, [
+						E('strong', {}, profile.name || profile.id),
+						' ',
+						active ? E('span', { 'class': 'label success' }, _('In use')) : ''
+					]),
+					E('td', { 'class': 'td' }, [
+						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
+						profile.url ? E('div', { 'style': 'max-width:28rem;word-break:break-all' },
+							E('small', {}, profile.url)) : ''
+					]),
+					E('td', { 'class': 'td' }, [ trafficBar(profile) ]),
+					E('td', { 'class': 'td' }, E('small', {}, metaLine(profile) || '—')),
+					E('td', { 'class': 'td cbi-section-actions' }, [
+						E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end' }, [
+							profile.type !== 'local' ? actionButton(_('Update'), '', () =>
+								runAction(() => fc.run(fc.updateProfile, { id: profile.id }, 180000))) : '',
+							!active ? actionButton(_('Apply'), 'cbi-button-positive', () =>
+								runAction(() => fc.run(fc.applyProfile, { id: profile.id }, 180000), _('Profile applied.'))) : '',
+							actionButton(_('Edit'), '', () => openEdit(profile)),
+							actionButton(_('YAML'), '', () => openRaw(profile)),
+							actionButton(_('Delete'), 'cbi-button-negative', () => confirmDelete(profile))
+						])
+					])
+				]));
+			}
+			if (!rows.length) {
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': 5 }, _('No profiles yet. Import a subscription URL or paste share links.'))
+				]));
+			}
+			dom.content(tbody, rows);
+		}
+
+		function refresh() {
+			return Promise.resolve(fc.profiles()).then((res) => {
+				if (res && res.error)
+					throw new Error(res.error);
+				state.profiles = (res && res.profiles) || [];
+				paint();
+			}).catch((error) => {
+				fc.notifyError(error);
+			});
+		}
+
+		function openImport() {
+			const urlInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'https://… or ss:// vmess:// trojan:// hysteria2:// …' });
+			const uaInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'clash.meta/v1.19.0' });
+			ui.showModal(_('Import profile'), [
+				E('div', { 'class': 'cbi-section' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Subscription URL or share link')),
+					urlInput,
+					E('label', { 'class': 'cbi-value-title', 'style': 'margin-top:8px' }, _('User-Agent (optional)')),
+					uaInput
+				]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(controller, () => {
+							const url = urlInput.value.trim();
+							if (!url)
+								return;
+							ui.hideModal();
+							runAction(() => fc.run(fc.importProfile, { url: url, user_agent: uaInput.value.trim() }, 240000),
+								_('Profile imported.'));
+						})
+					}, _('Import'))
+				])
+			]);
+		}
+
+		function openImportLocal() {
+			const nameInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'local.yaml' });
+			const textArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 14, 'style': 'width:100%;font-family:monospace', 'placeholder': 'Clash YAML or share links, one per line' });
+			ui.showModal(_('Import local profile'), [
+				E('label', { 'class': 'cbi-value-title' }, _('Name')),
+				nameInput,
+				E('label', { 'class': 'cbi-value-title', 'style': 'margin-top:8px' }, _('Content')),
+				textArea,
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(controller, () => {
+							const text = textArea.value;
+							if (!text.trim())
+								return;
+							ui.hideModal();
+							runAction(() => fc.run(fc.importLocalProfile, { name: nameInput.value.trim() || 'local', text: text }, 240000),
+								_('Local profile saved.'));
+						})
+					}, _('Save'))
+				])
+			]);
+		}
+
+		function openEdit(profile) {
+			const nameInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.name || '' });
+			const urlInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.url || '' });
+			const uaInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.userAgent || '' });
+			const timeoutInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 5, 'max': 300, 'value': profile.timeout || 45 });
+			const retryInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'max': 5, 'value': profile.retry || 0 });
+			const intervalInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'value': Math.round((profile.interval || 0) / 60) });
+			ui.showModal(_('Edit profile'), [
+				E('div', { 'class': 'cbi-section' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Name')), nameInput,
+					E('label', { 'class': 'cbi-value-title' }, _('Subscription URL')), urlInput,
+					E('label', { 'class': 'cbi-value-title' }, _('User-Agent')), uaInput,
+					E('label', { 'class': 'cbi-value-title' }, _('Download timeout (s)')), timeoutInput,
+					E('label', { 'class': 'cbi-value-title' }, _('Retries')), retryInput,
+					E('label', { 'class': 'cbi-value-title' }, _('Auto update (minutes, 0 = off)')), intervalInput
+				]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(controller, () => {
+							ui.hideModal();
+							runAction(() => fc.run(fc.patchProfile, {
+								id: profile.id,
+								patch: {
+									name: nameInput.value.trim(),
+									url: urlInput.value.trim(),
+									userAgent: uaInput.value.trim(),
+									timeout: Number(timeoutInput.value) || 45,
+									retry: Number(retryInput.value) || 0,
+									interval: Math.max(0, Number(intervalInput.value) || 0) * 60
+								}
+							}), _('Profile updated.'));
+						})
+					}, _('Save'))
+				])
+			]);
+		}
+
+		function openRaw(profile) {
+			const area = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 20, 'style': 'width:100%;font-family:monospace' }, _('Loading…'));
+			const result = E('div', { 'class': 'cbi-section-descr' });
+			L.resolveDefault(fc.profileRaw({ id: profile.id }), { text: '' }).then((res) => {
+				area.value = (res && res.text) || '';
+			});
+			ui.showModal(_('Edit YAML — %s').format(profile.name || profile.id), [
+				area,
+				result,
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Close')),
+					' ',
+					E('button', {
+						'class': 'btn',
+						'click': ui.createHandlerFn(controller, () => {
+							const text = area.value;
+							L.resolveDefault(fc.validateConfig({ text: text }), {}).then((res) => {
+								const base = (res && res.base) || {};
+								dom.content(result, E('div', {}, [
+									E('strong', {}, base.ok ? _('Validation passed.') : _('Validation failed.')),
+									(base.errors && base.errors.length) ? E('ul', {}, base.errors.map((e) => E('li', {}, e))) : ''
+								]));
+							});
+						})
+					}, _('Validate')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(controller, () => {
+							const text = area.value;
+							ui.hideModal();
+							runAction(() => fc.run(fc.saveProfileRaw, { id: profile.id, text: text }, 240000),
+								_('Profile saved.'));
+						})
+					}, _('Save & Apply'))
+				])
+			]);
+		}
+
+		function confirmDelete(profile) {
+			ui.showModal(_('Delete profile'), [
+				E('p', {}, _('Delete “%s”? The file is removed from the device.').format(profile.name || profile.id)),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						'click': ui.createHandlerFn(controller, () => {
+							ui.hideModal();
+							runAction(() => fc.run(fc.deleteProfile, { id: profile.id }), _('Profile deleted.'));
+						})
+					}, _('Delete'))
+				])
+			]);
+		}
+
+		const toolbar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px' }, [
+			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
+			E('button', {
+				'class': 'btn cbi-button',
+				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
+			}, _('Update all')),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, _('Refresh')),
+			E('span', { 'style': 'flex:1' }),
+			E('small', {}, _('%d profiles').format(state.profiles.length))
+		]);
+
+		paint();
+		poll.add(refresh, 10);
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('FlClash — Profiles')),
+			E('div', { 'class': 'cbi-section-descr' },
+				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
+			toolbar,
+			E('div', { 'class': 'cbi-section' }, [ table ])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

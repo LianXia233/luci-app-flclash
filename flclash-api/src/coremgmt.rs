@@ -130,10 +130,10 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
     }
 
     uci(&["-q", "set", &format!("flclash.main.core_type={core}")])?;
-    // Bundled mihomo runs in native IPC mode; the standalone CLI installed by
-    // the updater sets core_mode=cli itself. sing-box ignores core_mode.
+    // mihomo is the official MetaCubeX CLI build; it always runs in cli mode
+    // (-d/-f/-ext-ctl). sing-box ignores core_mode.
     if core == "mihomo" {
-        uci(&["-q", "set", "flclash.main.core_mode=ipc"])?;
+        uci(&["-q", "set", "flclash.main.core_mode=cli"])?;
     }
     uci(&["-q", "commit", "flclash"])?;
 
@@ -142,7 +142,7 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
         // core that cannot start on this device.
         let _ = uci(&["-q", "set", &format!("flclash.main.core_type={previous}")]);
         if previous == "mihomo" {
-            let _ = uci(&["-q", "set", "flclash.main.core_mode=ipc"]);
+            let _ = uci(&["-q", "set", "flclash.main.core_mode=cli"]);
         }
         let _ = uci(&["-q", "commit", "flclash"]);
         let _ = crate::profiles::service(st, "restart").await;

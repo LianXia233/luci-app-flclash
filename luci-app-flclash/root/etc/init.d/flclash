@@ -1,0 +1,320 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# FlClash — unified procd service (1.6+).
+#
+# One init script owns every process of the stack:
+#   core     official MetaCubeX/mihomo (CLI) or sing-box
+#   api      flclash-api (REST/WS backend + static WebUI)
+#   converge proxy-rules.sh reconciler (replaces the polling watchdog)
+#
+# Boot policy: flclash-api always starts (the WebUI backend is the control
+# plane); the proxy core starts only when flclash.main.enabled=1, so an
+# upgrade never silently turns a transparent proxy on at boot.
+#
+# Every instance is supervised by procd respawn; the former watchdog.sh
+# polling loop is gone. Any stop path runs the cleanup hooks, so an abnormal
+# exit leaves no nft table, ip rule or TUN device behind.
+
+START=95
+STOP=05
+USE_PROCD=1
+
+CONF=flclash
+RUN_DIR=/var/run/flclash
+DATA_DIR=/etc/flclash
+LOG_DIR=$RUN_DIR
+JUMP_TOKENS=$RUN_DIR/jump.tokens
+CORE_SOCKET=$RUN_DIR/core.sock
+PROXY_RULES=/usr/libexec/flclash/proxy-rules.sh
+
+# Generated configs carry proxy credentials; never publish them 0644.
+umask 077
+
+config_get_default() {
+	local value
+	config_get value "$1" "$2" "$3"
+	printf '%s' "${value:-$3}"
+}
+
+core_ready() {
+	local core_type="$1" core_mode="$2" bin="$3"
+	case "$core_type" in
+		sing-box) [ -x /usr/bin/sing-box ] ;;
+		*) [ -x "$bin" ] ;;
+	esac
+}
+
+# mihomo refuses to start without a config file, which used to leave the
+# service in a permanent respawn loop on first install.
+ensure_config() {
+	local file="$1" port controller mode level
+	[ -s "$file" ] && return 0
+
+	port="$(config_get_default main mixed_port 7892)"
+	controller="$(config_get_default main external_controller 127.0.0.1:9097)"
+	mode="$(config_get_default main mode rule)"
+	level="$(config_get_default main log_level warning)"
+
+	mkdir -p "$(dirname "$file")"
+	cat > "$file" <<EOF
+mixed-port: $port
+redir-port: 7893
+tproxy-port: 7894
+external-controller: $controller
+mode: $mode
+log-level: $level
+allow-lan: false
+ipv6: true
+EOF
+	chmod 0600 "$file" 2>/dev/null
+}
+
+# Compute a conservative Go runtime budget from MemTotal. GOMEMLIMIT is a soft
+# cap: on 128/256 MB routers an unbounded heap is what lets the OOM killer take
+# dnsmasq down with the core.
+memory_env() {
+	local mem_kb mb limit gc user_limit user_gc
+
+	mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+	[ -n "$mem_kb" ] || mem_kb=262144
+	mb=$((mem_kb / 1024))
+
+	config_get user_limit main mem_limit ''
+	config_get user_gc main gc_percent ''
+
+	if [ -n "$user_limit" ]; then
+		limit="$user_limit"
+	else
+		if [ "$mb" -le 160 ]; then
+			limit="64MiB"; gc=40
+		elif [ "$mb" -le 320 ]; then
+			limit="128MiB"; gc=50
+		elif [ "$mb" -le 640 ]; then
+			limit="256MiB"; gc=75
+		else
+			limit="$((mb * 60 / 100))MiB"; gc=100
+		fi
+	fi
+	if [ -n "$user_gc" ]; then
+		gc="$user_gc"
+	else
+		gc="${gc:-100}"
+	fi
+	MEM_ENV="GOMEMLIMIT=$limit GOGC=$gc"
+}
+
+tls_env() {
+	local ca
+	TLS_ENV=""
+	for ca in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem; do
+		if [ -s "$ca" ]; then
+			TLS_ENV="SSL_CERT_FILE=$ca"
+			break
+		fi
+	done
+}
+
+start_service() {
+	config_load "$CONF"
+
+	local core_enabled api_enabled core_type core_mode config_file controller
+	local listen ui data secret_file require_secret legacy secret
+
+	config_get_bool core_enabled main enabled 0
+	config_get_bool api_enabled api enabled 1
+	config_get core_type main core_type mihomo
+	config_get core_mode main core_mode ipc
+	config_get config_file main config_file "$DATA_DIR/config.yaml"
+	config_get controller main external_controller '127.0.0.1:9097'
+	config_get listen api listen '0.0.0.0:9098'
+	config_get ui api ui_dir '/www/flclash'
+	config_get data api data_dir "$DATA_DIR"
+	config_get secret_file api secret_file "$DATA_DIR/api.secret"
+	config_get_bool require_secret api require_secret 1
+	config_get legacy api secret ''
+
+	# --- runtime directories (tmpfs) -------------------------------------
+	mkdir -p "$RUN_DIR" "$LOG_DIR" 2>/dev/null
+	chmod 0700 "$RUN_DIR" "$LOG_DIR" 2>/dev/null
+	[ -x /usr/libexec/flclash/runtime-init.sh ] && /usr/libexec/flclash/runtime-init.sh
+
+	# --- API secret: 0600 file, migrated once from legacy UCI ------------
+	if [ -z "$secret_file" ]; then
+		secret_file="$DATA_DIR/api.secret"
+	fi
+	secret=""
+	[ -r "$secret_file" ] && secret="$(head -n 1 "$secret_file" 2>/dev/null | tr -d '\r\n')"
+	if [ -z "$secret" ] && [ -n "$legacy" ]; then
+		secret="$legacy"
+		umask 077
+		mkdir -p "$(dirname "$secret_file")" 2>/dev/null
+		printf '%s\n' "$secret" > "$secret_file" 2>/dev/null
+		chmod 0600 "$secret_file" 2>/dev/null
+		uci -q delete flclash.api.secret 2>/dev/null
+		uci -q set flclash.api.secret_file="$secret_file" 2>/dev/null
+		uci -q commit flclash 2>/dev/null
+		logger -t flclash "migrated API secret from UCI to $secret_file (0600)"
+	fi
+	if [ -z "$secret" ]; then
+		umask 077
+		mkdir -p "$(dirname "$secret_file")" 2>/dev/null
+		secret="$(head -c 32 /dev/urandom 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)"
+		[ -n "$secret" ] && printf '%s\n' "$secret" > "$secret_file" 2>/dev/null
+		chmod 0600 "$secret_file" 2>/dev/null
+	fi
+
+	# --- environment for the Go runtime ----------------------------------
+	memory_env
+	tls_env
+
+	# --- core instance ---------------------------------------------------
+	if [ "$core_enabled" = "1" ]; then
+		if ! core_ready "$core_type" "$core_mode" /usr/bin/mihomo; then
+			logger -t flclash "core binary missing for core_type=$core_type; core stays stopped"
+		else
+			ensure_config "$config_file"
+			# Environment preflight: kmod/TUN/IPv6/clock/CA. It never refuses to
+			# start a healthy setup; it disables only the mode that cannot work.
+			/usr/libexec/flclash/preflight.sh || logger -t flclash "preflight reported a degraded environment"
+			# A killed core can leave TUN policy routing behind. The old
+			# instance is already stopped on restart, so clean first.
+			[ -x "$PROXY_RULES" ] && "$PROXY_RULES" purge >/dev/null 2>&1
+			# Write the device-critical keys (TUN block, dns.ipv6, ports) into
+			# config.yaml before the process starts, so the core boots straight
+			# into the right takeover mode.
+			[ -x "$PROXY_RULES" ] && "$PROXY_RULES" prepare >/dev/null 2>&1
+
+			procd_open_instance core
+			if [ "$core_type" = "sing-box" ]; then
+				local sb_config=$RUN_DIR/singbox.json
+				local sb_candidate=$RUN_DIR/singbox.json.new
+				local sb_check=$RUN_DIR/singbox-check.log
+				rm -f "$sb_candidate"
+				if [ -x /usr/libexec/flclash/singbox-convert.sh ] \
+					&& /usr/libexec/flclash/singbox-convert.sh "$config_file" "$sb_candidate" >/dev/null 2>&1 \
+					&& [ -s "$sb_candidate" ]; then
+					if ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
+						/usr/bin/sing-box check -c "$sb_candidate" >"$sb_check" 2>&1; then
+						mv -f "$sb_candidate" "$sb_config"
+					else
+						logger -t flclash "sing-box rejected converted config: $(tail -n 3 "$sb_check" 2>/dev/null | tr '\n' ' ')"
+						rm -f "$sb_candidate"
+					fi
+				else
+					logger -t flclash "sing-box conversion failed; reusing the last converted config"
+				fi
+				if [ ! -s "$sb_config" ]; then
+					logger -t flclash "no usable sing-box config; core stays stopped"
+					procd_close_instance 2>/dev/null
+					return 0
+				fi
+				chmod 0600 "$sb_config" 2>/dev/null
+				procd_set_param command /usr/bin/sing-box run -c "$sb_config"
+				procd_set_param env $MEM_ENV $TLS_ENV \
+					ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
+					HTTPS_PROXY=http://127.0.0.1:7892 \
+					HTTP_PROXY=http://127.0.0.1:7892 \
+					NO_PROXY=127.0.0.1,localhost,::1
+			else
+				# Official MetaCubeX/mihomo CLI: one process, no IPC host. It
+				# applies TUN/routing itself at startup and serves the REST
+				# controller on -ext-ctl.
+				procd_set_param command /usr/bin/mihomo \
+					-d "$(dirname "$config_file")" \
+					-f "$config_file" \
+					-ext-ctl "$controller"
+				procd_set_param env $MEM_ENV $TLS_ENV \
+					HTTPS_PROXY=http://127.0.0.1:7892 \
+					HTTP_PROXY=http://127.0.0.1:7892 \
+					NO_PROXY=127.0.0.1,localhost,::1 \
+					GODEBUG=http2client=0
+			fi
+			# The official mihomo CLI (and sing-box under load) needs a large fd
+			# table; the 1024 default is exhausted by a busy LAN.
+			procd_set_param limits nofile="1048576 1048576" core="unlimited"
+			procd_set_param capabilities /etc/capabilities/flclash.json
+			procd_set_param file "$config_file" /etc/config/flclash
+			procd_set_param stdout 1
+			procd_set_param stderr 1
+			procd_set_param term_timeout 10
+			procd_set_param respawn 3600 5 5
+			procd_close_instance
+
+			# Converge after the controller and listeners are ready. Detached so
+			# procd startup is not blocked by DNS/Geo initialization.
+			( sleep 5; [ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1 ) &
+		fi
+	fi
+
+	# --- API instance ----------------------------------------------------
+	if [ "$api_enabled" = "1" ]; then
+		if [ "$require_secret" = "1" ] && { [ -z "$secret" ] || [ "${#secret}" -lt 16 ]; }; then
+			logger -t flclash "ERROR: refusing to start flclash-api: api.secret is empty or shorter than 16 chars (file $secret_file)"
+		elif [ -x /usr/bin/flclash-api ]; then
+			mkdir -p "$data" 2>/dev/null
+			chmod 0700 "$data" 2>/dev/null
+			procd_open_instance api
+			procd_set_param command /usr/bin/flclash-api \
+				-listen "$listen" \
+				-controller "$controller" \
+				-ui "$ui" \
+				-data "$data" \
+				-init /usr/libexec/flclash/service-core
+			procd_set_param env \
+				FLCLASH_API_SECRET="$secret" \
+				FLCLASH_API_REQUIRE_SECRET="$require_secret" \
+				FLCLASH_JUMP_TOKENS="$JUMP_TOKENS" \
+				HTTPS_PROXY=http://127.0.0.1:7892 \
+				HTTP_PROXY=http://127.0.0.1:7892 \
+				NO_PROXY=127.0.0.1,localhost,::1
+			procd_set_param limits nofile="8192 16384"
+			procd_set_param stdout 1
+			procd_set_param stderr 1
+			procd_set_param term_timeout 5
+			procd_set_param respawn 3600 5 0
+			procd_close_instance
+		else
+			logger -t flclash "flclash-api binary missing"
+		fi
+	fi
+
+	# --- convergence loop (replaces the polling watchdog) ----------------
+	procd_open_instance converge
+	procd_set_param command /usr/libexec/flclash/converge.sh
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param respawn 3600 5 3
+	procd_close_instance
+}
+
+stop_service() {
+	# procd has already signalled the instances; tear the live rules down
+	# without clearing the UCI wish so the next boot can restore the takeover.
+	config_load "$CONF"
+	if [ -x "$PROXY_RULES" ]; then
+		"$PROXY_RULES" teardown >/dev/null 2>&1
+		"$PROXY_RULES" purge >/dev/null 2>&1
+	fi
+	rm -f "$RUN_DIR/core.sock" "$RUN_DIR/singbox.json" "$RUN_DIR/singbox.json.new"
+}
+
+service_triggers() {
+	procd_add_reload_trigger "$CONF"
+	# Interface changes are debounced by proxy-rules.sh's flock; a raw trigger
+	# avoids a full stop/start of the core on every WAN re-dial.
+	procd_add_raw_trigger "interface.*" 2000 /usr/libexec/flclash/proxy-sync
+}
+
+reload_service() {
+	# procd replaces the instance table and only restarts instances whose
+	# command/environment changed, so an option tweak restarts the core but
+	# keeps the API/WebUI process (and its WebSocket sessions) alive.
+	start
+	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1
+}
+
+restart() {
+	stop
+	start
+}

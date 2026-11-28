@@ -1453,6 +1453,15 @@ pub fn convert(yaml: &str) -> Result<String, String> {
     convert_with_geo(yaml, Path::new(GEO_DIR))
 }
 
+/// True when the running kernel has IPv6 disabled at runtime. Read failures
+/// keep IPv6 enabled: only an explicit `=1` degrades the conversion.
+fn ipv6_kernel_disabled() -> bool {
+    match std::fs::read_to_string("/proc/sys/net/ipv6/conf/all/disable_ipv6") {
+        Ok(content) => content.trim() == "1",
+        Err(_) => false,
+    }
+}
+
 fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     let doc: Y = serde_yaml::from_str(yaml).map_err(|e| format!("YAML 解析失败: {}", e))?;
     if !doc.is_mapping() {
@@ -1475,7 +1484,15 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     };
     let log_level = ystr(&doc, "log-level").unwrap_or_else(|| "info".into());
     let allow_lan = ybool(&doc, "allow-lan");
-    let ipv6 = ybool_opt(&doc, "ipv6").unwrap_or(false);
+    let mut ipv6 = ybool_opt(&doc, "ipv6").unwrap_or(false);
+
+    // Firmware-level IPv6 tolerance: a kernel booted with
+    // net.ipv6.conf.all.disable_ipv6=1 must not take the whole core down with
+    // "address family not supported by protocol". Degrade to IPv4-only instead
+    // of failing sing-box check / startup.
+    if ipv6 && ipv6_kernel_disabled() {
+        ipv6 = false;
+    }
 
     // 1) proxies -> outbounds. Keep a set of valid tags for group filtering.
     let mut outbounds: Vec<J> = vec![json!({"type": "direct", "tag": "DIRECT"})];

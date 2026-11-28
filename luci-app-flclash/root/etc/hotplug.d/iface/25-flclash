@@ -1,0 +1,20 @@
+#!/bin/sh
+# Debounced convergence after netifd interface events.
+#
+# proxy-sync takes a non-blocking flock, so a WAN re-dial burst collapses into
+# one nft rebuild instead of a queue of them.
+
+[ -x /usr/libexec/flclash/proxy-sync ] || exit 0
+
+case "$ACTION" in
+	ifup|ifupdate|ifdown) ;;
+	*) exit 0 ;;
+esac
+
+case "$INTERFACE" in
+	wan|wan6|lan|lan[0-9]*|*_lan) ;;
+	*) exit 0 ;;
+esac
+
+( sleep 2; /usr/libexec/flclash/proxy-sync >/dev/null 2>&1 ) &
+exit 0

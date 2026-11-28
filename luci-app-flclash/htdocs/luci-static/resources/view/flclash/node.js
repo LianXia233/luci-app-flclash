@@ -1,0 +1,247 @@
+/*
+ * FlClash — Proxy Groups / Nodes.
+ *
+ * Reads the live proxy set from flclash-api through rpcd and switches/testing
+ * via the same object. Selection is optimistic-free: every action re-reads the
+ * authoritative group state, so a URL-test group that re-picks a member is
+ * shown correctly instead of a stale local guess.
+ */
+'use strict';
+'require view';
+'require ui';
+'require dom';
+'require poll';
+'require flclash as fc';
+
+function selectable(group) {
+	if (!group)
+		return false;
+	if (group.selectable === false)
+		return false;
+	if (group.selectable === true)
+		return true;
+	return [ 'selector', 'select' ].includes(String(group.type || '').toLowerCase());
+}
+
+function delayChip(node) {
+	if (!node.tested)
+		return E('span', { 'class': 'label' }, _('untested'));
+	const value = Number(node.delay);
+	if (!(value > 0))
+		return E('span', { 'class': 'label warning' }, _('timeout'));
+	const cls = value < 200 ? 'success' : (value < 500 ? 'warning' : '');
+	return E('span', { 'class': 'label ' + cls }, _('%d ms').format(value));
+}
+
+return view.extend({
+	load: function () {
+		return L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false });
+	},
+
+	render: function (data) {
+		const state = {
+			groups: (data && data.groups) || [],
+			nodes: (data && data.nodes) || [],
+			running: !!(data && data.running),
+			active: null,
+			keyword: '',
+			sortByDelay: false,
+			busy: false
+		};
+
+		const controller = this;
+		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
+		const nodeBody = E('tbody');
+		const summary = E('small');
+
+		const table = E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Node')),
+				E('th', { 'class': 'th' }, _('Type')),
+				E('th', { 'class': 'th' }, _('Delay')),
+				E('th', { 'class': 'th' }, _('Group')),
+				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
+			])
+		]);
+
+		function groupByName(name) {
+			return state.groups.find((g) => g.name === name) || null;
+		}
+
+		function targetGroup(node) {
+			const active = state.active ? groupByName(state.active) : null;
+			if (active && selectable(active) && (node.groups || []).includes(active.name))
+				return active;
+			const candidates = state.groups.filter((g) =>
+				g.name !== 'GLOBAL' && selectable(g) && (node.groups || []).includes(g.name));
+			if (candidates.length)
+				return candidates[0];
+			return state.groups.find((g) =>
+				g.name !== 'GLOBAL' && (node.groups || []).includes(g.name)) || null;
+		}
+
+		function visibleNodes() {
+			let nodes = state.nodes.filter((n) => !n.isGroup);
+			if (state.active) {
+				const group = groupByName(state.active);
+				if (group)
+					nodes = nodes.filter((n) => (n.groups || []).includes(group.name) ||
+						group.nodes && group.nodes.includes(n.name));
+			}
+			if (state.keyword) {
+				const kw = state.keyword.toLowerCase();
+				nodes = nodes.filter((n) =>
+					String(n.name || '').toLowerCase().includes(kw) ||
+					String(n.type || '').toLowerCase().includes(kw) ||
+					(n.groups || []).join(' ').toLowerCase().includes(kw));
+			}
+			if (state.sortByDelay)
+				nodes = nodes.slice().sort((a, b) => {
+					const da = a.tested && a.delay > 0 ? a.delay : 999999;
+					const db = b.tested && b.delay > 0 ? b.delay : 999999;
+					return da - db;
+				});
+			return nodes;
+		}
+
+		function paintGroups() {
+			const chips = [];
+			chips.push(E('button', {
+				'class': 'btn cbi-button ' + (state.active == null ? 'cbi-button-action' : ''),
+				'click': ui.createHandlerFn(controller, () => {
+					state.active = null;
+					paint();
+				})
+			}, [ _('All') ]));
+			for (const group of state.groups) {
+				const now = group.now ? ' → ' + group.now : '';
+				chips.push(E('button', {
+					'class': 'btn cbi-button ' + (state.active === group.name ? 'cbi-button-action' : ''),
+					'click': ui.createHandlerFn(controller, () => {
+						state.active = group.name;
+						paint();
+					})
+				}, [ group.name + now ]));
+			}
+			dom.content(groupBar, chips);
+		}
+
+		function paintNodes() {
+			const nodes = visibleNodes();
+			dom.content(summary, _('Showing %d of %d nodes').format(nodes.length, state.nodes.length));
+			if (!state.running) {
+				dom.content(nodeBody, E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': 5 }, _('The proxy core is not running. Start it on the status page.'))
+				]));
+				return;
+			}
+			dom.content(nodeBody, nodes.map((node) => {
+				const group = targetGroup(node);
+				const canSwitch = group && selectable(group) && group.now !== node.name;
+				return E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td' }, [
+						E('strong', {}, node.name),
+						group && group.now === node.name ? E('span', { 'class': 'label success', 'style': 'margin-left:6px' }, _('Active')) : ''
+					]),
+					E('td', { 'class': 'td' }, node.type || '—'),
+					E('td', { 'class': 'td' }, delayChip(node)),
+					E('td', { 'class': 'td' }, group ? group.name : (node.groups || []).join(', ')),
+					E('td', { 'class': 'td cbi-section-actions' }, [
+						E('div', { 'style': 'display:flex;gap:4px;justify-content:flex-end' }, [
+							canSwitch ? E('button', {
+								'class': 'btn cbi-button cbi-button-positive',
+								'click': ui.createHandlerFn(controller, () => runAction(
+									() => fc.run(fc.selectProxy, { group: group.name, name: node.name })))
+							}, [ _('Switch') ]) : '',
+							E('button', {
+								'class': 'btn cbi-button',
+								'click': ui.createHandlerFn(controller, () => runAction(
+									() => fc.run(fc.testProxy, { name: node.name, group: group ? group.name : undefined })))
+							}, [ _('Test') ])
+						])
+					])
+				]);
+			}));
+		}
+
+		function paint() {
+			paintGroups();
+			paintNodes();
+		}
+
+		function refresh() {
+			return Promise.resolve(fc.proxies()).then((res) => {
+				if (res && res.error)
+					throw new Error(res.error);
+				state.groups = (res && res.groups) || [];
+				state.nodes = (res && res.nodes) || [];
+				state.running = !!(res && res.running);
+				paint();
+			}).catch((error) => {
+				fc.notifyError(error);
+			});
+		}
+
+		function runAction(fn) {
+			if (state.busy)
+				return Promise.resolve();
+			state.busy = true;
+			return Promise.resolve(fn()).then(() => refresh()).catch((error) => {
+				fc.notifyError(error);
+			}).finally(() => {
+				state.busy = false;
+			});
+		}
+
+		const search = E('input', {
+			'class': 'cbi-input-text',
+			'placeholder': _('Filter nodes'),
+			'style': 'min-width:14rem',
+			'input': ui.createHandlerFn(this, (ev) => {
+				state.keyword = ev.target.value.trim();
+				paintNodes();
+			})
+		});
+
+		const toolbar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px' }, [
+			search,
+			E('button', {
+				'class': 'btn cbi-button',
+				'click': ui.createHandlerFn(this, () => {
+					state.sortByDelay = !state.sortByDelay;
+					paintNodes();
+				})
+			}, [ _('Sort by delay') ]),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'click': ui.createHandlerFn(this, () => {
+					const group = state.active ? groupByName(state.active) : state.groups[0];
+					if (!group) {
+						fc.notifyError(_('No proxy group available.'));
+						return;
+					}
+					return runAction(() => fc.run(fc.testGroup, { group: group.name }, 60000));
+				})
+			}, [ _('Test group') ]),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ]),
+			E('span', { 'style': 'flex:1' }),
+			summary
+		]);
+
+		paint();
+		poll.add(refresh, 5);
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('FlClash — Proxy Groups')),
+			E('div', { 'class': 'cbi-section-descr' },
+				_('Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core.')),
+			toolbar,
+			groupBar,
+			E('div', { 'class': 'cbi-section' }, [ table ])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

@@ -1,0 +1,109 @@
+# FlClash for OpenWrt — UCI schema (1.6+)
+#
+# Sections: main / proxy / dns / api / webui / update
+# The schema is a superset of 1.5.x: every new key is optional and has a
+# default in /etc/uci-defaults/luci-flclash, so an in-place upgrade keeps
+# subscriptions, mixin and api.secret untouched.
+
+config flclash 'main'
+	# Master switch for the proxy core instance of /etc/init.d/flclash.
+	# 0 keeps the core stopped at boot (the LuCI/WebUI toggle starts it).
+	option enabled '0'
+	option core_type 'mihomo'
+	# mihomo: cli (official MetaCubeX build, always cli since 1.6). The legacy
+	# 'ipc' value is migrated to cli by uci-defaults on upgrade.
+	option core_mode 'cli'
+	option mode 'rule'
+	option log_level 'warning'
+	option mixed_port '7892'
+	option external_controller '127.0.0.1:9097'
+	# Kept for API/UI compatibility; mirrors external_controller's port.
+	option clash_api_port '9097'
+	option config_file '/etc/flclash/config.yaml'
+	# mihomo listener IPv6 (legacy key, still honoured by the bridge).
+	option ipv6 '0'
+	option tun_enabled '0'
+	option tun_name ''
+	# TUN stack: mixed (gvisor+system) | gvisor | system
+	option tun_stack 'mixed'
+	# Empty = auto-detect from /proc/meminfo (see runtime-init.sh).
+	option mem_limit ''
+	option gc_percent ''
+
+config flclash 'proxy'
+	# Legacy mirror of `mode`; keep in sync for 1.5.x consumers.
+	option enabled '0'
+	# Single source of truth: off | redirect | tproxy | tun.
+	option mode 'off'
+	option backend ''
+	option lan_if ''
+	# IPv6 policy while intercepting: proxy (dual stack) | off (filter AAAA) |
+	# direct (no interception).
+	option ipv6 'proxy'
+	option filter_aaaa '0'
+	# QUIC / UDP 443: proxy | reject | bypass.
+	option quic 'proxy'
+	# LAN ACL: all | allow (only listed clients) | block (listed clients bypass).
+	option acl_mode 'all'
+	# list acl_ip '192.168.1.50'
+	# list acl_ip6 'fd00::2'
+	# list acl_mac 'aa:bb:cc:dd:ee:ff'
+	# Destination CIDRs / ports that always bypass interception.
+	# list bypass_cidr '10.10.0.0/16'
+	# list bypass_cidr6 'fd00:1::/64'
+	# list bypass_port '25'
+	option local_takeover '1'
+	option auto_disable_offload '1'
+	# Runtime knobs consumed by proxy-rules.sh / the core bridge.
+	option dns_port '1053'
+	option redir_port '7893'
+	option tproxy_port '7894'
+	option routing_mark '333'
+	# State recorded while a takeover is active (restored on stop).
+	option saved_offload ''
+	option saved_offload_hw ''
+	option bridger_saved ''
+	option offload_disabled_by_us ''
+
+# Split DNS. The lists are the source of truth for enforce_invariants(): a
+# subscription update can never overwrite the user's choice.
+config flclash 'dns'
+	option split '1'
+	# Enhanced mode of the mihomo dns block: fake-ip | redir-host | mixed.
+	option mode 'fake-ip'
+	list domestic_dns 'https://223.5.5.5/dns-query'
+	list domestic_dns 'https://doh.pub/dns-query'
+	list domestic_dns 'tls://dot.pub'
+	list foreign_dns 'https://1.1.1.1/dns-query'
+	list foreign_dns 'https://1.0.0.1/dns-query'
+	list foreign_dns 'https://8.8.8.8/dns-query'
+	list bootstrap_dns '223.5.5.5'
+	list bootstrap_dns '119.29.29.29'
+	# Optional overrides; unset = fall back to domestic_dns.
+	# list direct_dns 'https://223.5.5.5/dns-query'
+	# list proxy_dns 'https://223.5.5.5/dns-query'
+	option fake_ip_range '198.18.0.1/16'
+	# list fake_ip_filter '*.lan'
+
+config flclash 'api'
+	option enabled '1'
+	option listen '0.0.0.0:9098'
+	option ui_dir '/www/flclash'
+	option data_dir '/etc/flclash'
+	# The API secret is never stored in UCI (world-readable). It lives in a
+	# 0600 root-only file; require_secret=1 makes a missing/short secret a hard
+	# startup failure instead of an unauthenticated root console.
+	option secret_file '/etc/flclash/api.secret'
+	option require_secret '1'
+
+config flclash 'webui'
+	option enabled '1'
+	option webui_path '/flclash/'
+	option webui_port '9098'
+
+config flclash 'update'
+	# stable | alpha (advisory; the updater tracks the latest release).
+	option channel 'stable'
+	# Optional asset mirror prefix, e.g. https://ghproxy.example/
+	option mirror ''
+	option auto_check '0'

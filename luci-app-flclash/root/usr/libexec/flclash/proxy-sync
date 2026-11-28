@@ -1,0 +1,24 @@
+#!/bin/sh
+# Debounced proxy convergence called by the procd interface trigger and by
+# hotplug.d. A single flock serialises concurrent WAN/LAN events; the loser
+# exits immediately instead of queueing a burst of nft rebuilds.
+
+RULES=/usr/libexec/flclash/proxy-rules.sh
+LOCK=/var/lock/flclash-sync.lock
+
+[ -x "$RULES" ] || exit 0
+mkdir -p /var/lock 2>/dev/null
+
+if command -v flock >/dev/null 2>&1; then
+	(
+		flock -n 9 || exit 0
+		"$RULES" sync >/dev/null 2>&1
+	) 9>"$LOCK"
+else
+	# busybox without flock: mkdir is atomic, a stale dir is bounded by age.
+	[ -d "$LOCK.d" ] && [ "$(( $(date +%s) - $(date -r "$LOCK.d" +%s 2>/dev/null || echo 0) ))" -lt 15 ] && exit 0
+	rm -rf "$LOCK.d" 2>/dev/null
+	mkdir "$LOCK.d" 2>/dev/null || exit 0
+	"$RULES" sync >/dev/null 2>&1
+	rmdir "$LOCK.d" 2>/dev/null
+fi

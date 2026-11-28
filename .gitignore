@@ -1,7 +1,7 @@
-# Local build outputs (cloud build compiles the core from source)
+# Local build outputs (CI stages the official mihomo binary + Rust bins here)
 scripts/src/
-luci-app-flclash/files/usr/bin/*
-!luci-app-flclash/files/usr/bin/.gitkeep
+luci-app-flclash/root/usr/bin/*
+!luci-app-flclash/root/usr/bin/.gitkeep
 target/
 *.apk
 *.ipk

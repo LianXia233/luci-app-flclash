@@ -1,0 +1,167 @@
+#!/bin/sh
+# First-boot defaults and 1.5.x → 1.6.x migration for FlClash.
+#
+# Idempotent: every key is only written when it is missing. User data
+# (profiles, config.yaml, mixin.yaml, api.secret) is never touched.
+
+[ -f /etc/config/flclash ] || touch /etc/config/flclash
+umask 077
+
+set_default() {
+	uci -q get "$1" >/dev/null 2>&1 || uci set "$1=$2"
+}
+
+set_default flclash.main flclash
+set_default flclash.main.enabled '0'
+set_default flclash.main.config_file '/etc/flclash/config.yaml'
+set_default flclash.main.external_controller '127.0.0.1:9097'
+set_default flclash.main.clash_api_port '9097'
+set_default flclash.main.mixed_port '7892'
+set_default flclash.main.mode 'rule'
+set_default flclash.main.log_level 'warning'
+set_default flclash.main.core_type 'mihomo'
+set_default flclash.main.core_mode 'cli'
+set_default flclash.main.tun_stack 'mixed'
+set_default flclash.main.mem_limit ''
+set_default flclash.main.gc_percent ''
+
+set_default flclash.proxy flclash
+set_default flclash.proxy.enabled '0'
+set_default flclash.proxy.mode 'off'
+set_default flclash.proxy.acl_mode 'all'
+set_default flclash.proxy.local_takeover '1'
+set_default flclash.proxy.auto_disable_offload '1'
+set_default flclash.proxy.dns_port '1053'
+set_default flclash.proxy.redir_port '7893'
+set_default flclash.proxy.tproxy_port '7894'
+set_default flclash.proxy.routing_mark '333'
+
+set_default flclash.api flclash
+set_default flclash.api.enabled '1'
+set_default flclash.api.listen '0.0.0.0:9098'
+set_default flclash.api.ui_dir '/www/flclash'
+set_default flclash.api.data_dir '/etc/flclash'
+set_default flclash.api.secret_file '/etc/flclash/api.secret'
+set_default flclash.api.require_secret '1'
+
+set_default flclash.webui flclash
+set_default flclash.webui.enabled '1'
+set_default flclash.webui.webui_path '/flclash/'
+set_default flclash.webui.webui_port '9098'
+
+set_default flclash.update flclash
+set_default flclash.update.channel 'stable'
+set_default flclash.update.mirror ''
+set_default flclash.update.auto_check '0'
+
+# Split DNS defaults (the Rust invariant reads these lists).
+if ! uci -q get flclash.dns >/dev/null 2>&1; then
+	uci set flclash.dns=flclash
+	uci set flclash.dns.split='1'
+	uci set flclash.dns.mode='fake-ip'
+	uci add_list flclash.dns.domestic_dns='https://223.5.5.5/dns-query'
+	uci add_list flclash.dns.domestic_dns='https://doh.pub/dns-query'
+	uci add_list flclash.dns.domestic_dns='tls://dot.pub'
+	uci add_list flclash.dns.foreign_dns='https://1.1.1.1/dns-query'
+	uci add_list flclash.dns.foreign_dns='https://1.0.0.1/dns-query'
+	uci add_list flclash.dns.foreign_dns='https://8.8.8.8/dns-query'
+	uci add_list flclash.dns.bootstrap_dns='223.5.5.5'
+	uci add_list flclash.dns.bootstrap_dns='119.29.29.29'
+fi
+uci -q get flclash.dns.mode >/dev/null 2>&1 || uci set flclash.dns.mode='fake-ip'
+uci -q get flclash.dns.fake_ip_range >/dev/null 2>&1 || uci set flclash.dns.fake_ip_range='198.18.0.1/16'
+
+# Mode / IPv6 schema: derive once from the 1.5.x switches.
+if ! uci -q get flclash.proxy.mode >/dev/null 2>&1; then
+	if [ "$(uci -q get flclash.main.tun_enabled)" = "1" ]; then
+		uci set flclash.proxy.mode='tun'
+	elif [ "$(uci -q get flclash.proxy.enabled)" = "1" ]; then
+		uci set flclash.proxy.mode='redirect'
+	else
+		uci set flclash.proxy.mode='off'
+	fi
+fi
+if ! uci -q get flclash.proxy.ipv6 >/dev/null 2>&1; then
+	if [ "$(uci -q get flclash.proxy.filter_aaaa)" = "1" ]; then
+		uci set flclash.proxy.ipv6='off'
+	else
+		uci set flclash.proxy.ipv6='proxy'
+	fi
+fi
+uci -q get flclash.proxy.quic >/dev/null 2>&1 || uci set flclash.proxy.quic='proxy'
+
+# 1.6 boot policy migration: 1.5.x never auto-started the core (the rc.d
+# symlink was removed). Keep that contract on upgrade instead of letting the
+# first boot after the package upgrade arm a transparent proxy by itself.
+if [ "$(uci -q get flclash.main.migrated_1_6)" != "1" ]; then
+	if [ -e /etc/rc.d/S*flclash-core ] 2>/dev/null; then
+		uci set flclash.main.enabled='1'
+	else
+		uci set flclash.main.enabled='0'
+	fi
+	uci set flclash.main.migrated_1_6='1'
+fi
+
+# 1.6 replaces the bundled FlClash IPC core with the official MetaCubeX
+# mihomo CLI build. The package upgrade swaps /usr/bin/mihomo in place, so
+# flipping the runtime mode once is safe here.
+if [ "$(uci -q get flclash.main.core_mode)" = "ipc" ]; then
+	uci set flclash.main.core_mode='cli'
+fi
+
+# API secret: 0600 file, never UCI.
+secret_file="$(uci -q get flclash.api.secret_file)"
+[ -n "$secret_file" ] || secret_file=/etc/flclash/api.secret
+legacy="$(uci -q get flclash.api.secret)"
+mkdir -p "$(dirname "$secret_file")" /etc/flclash 2>/dev/null
+chmod 0700 /etc/flclash 2>/dev/null
+secret=""
+[ -r "$secret_file" ] && secret="$(head -n 1 "$secret_file" 2>/dev/null | tr -d '\r\n')"
+[ -z "$secret" ] && [ -n "$legacy" ] && secret="$legacy"
+[ -z "$secret" ] && secret="$(head -c 32 /dev/urandom 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)"
+if [ -n "$secret" ]; then
+	printf '%s\n' "$secret" > "$secret_file"
+	chmod 0600 "$secret_file" 2>/dev/null
+fi
+uci -q delete flclash.api.secret 2>/dev/null
+uci -q set flclash.api.secret_file="$secret_file"
+uci -q set flclash.api.require_secret='1'
+
+uci commit flclash
+chmod 0600 /etc/config/flclash 2>/dev/null
+
+# Persistent fw4 hook: proxy-rules.sh renders /var/run/flclash/fw4-input.nft
+# and fw4 replays it on every reload, so a firewall restart cannot silently
+# drop the WAN guard or the DNAT/mark accepts.
+if [ -f /etc/config/firewall ]; then
+	if uci -q get firewall.flclash >/dev/null 2>&1; then
+		inc=flclash
+	else
+		uci set firewall.flclash=include
+		inc=flclash
+	fi
+	uci set "firewall.$inc.enabled=1"
+	uci set "firewall.$inc.type=nftables"
+	uci set "firewall.$inc.path=/var/run/flclash/fw4-input.nft"
+	uci set "firewall.$inc.position=chain-prepend"
+	uci set "firewall.$inc.chain=input"
+	uci commit firewall
+	mkdir -p /var/run/flclash 2>/dev/null
+	chmod 0700 /var/run/flclash 2>/dev/null
+	: > /var/run/flclash/fw4-input.nft 2>/dev/null
+	chmod 0600 /var/run/flclash/fw4-input.nft 2>/dev/null
+fi
+
+# Retire the 1.5.x split services. Their rc.d links and scripts must not fire
+# in parallel with the unified service.
+for svc in flclash-core flclash-api flclash-proxy flclash-watchdog; do
+	if [ -x "/etc/init.d/$svc" ]; then
+		"/etc/init.d/$svc" stop >/dev/null 2>&1
+		"/etc/init.d/$svc" disable >/dev/null 2>&1
+	fi
+	rm -f "/etc/rc.d/S"*"$svc" "/etc/rc.d/K"*"$svc" 2>/dev/null
+done
+
+[ -x /etc/init.d/flclash ] && /etc/init.d/flclash enable >/dev/null 2>&1
+
+exit 0

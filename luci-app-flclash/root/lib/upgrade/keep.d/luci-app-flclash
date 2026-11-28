@@ -1,0 +1,9 @@
+# Preserve user profiles, the active config, the mixin and the API secret
+# across sysupgrade. Generated Geo databases / rule sets are deliberately
+# excluded: they are large and can be downloaded again.
+/etc/flclash/config.yaml
+/etc/flclash/index.json
+/etc/flclash/profiles.json
+/etc/flclash/mixin.yaml
+/etc/flclash/profiles/
+/etc/flclash/api.secret

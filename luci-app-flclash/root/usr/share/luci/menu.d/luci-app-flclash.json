@@ -1,0 +1,53 @@
+{
+	"admin/services/flclash": {
+		"title": "FlClash",
+		"order": 35,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-flclash" ],
+			"uci": { "flclash": true }
+		}
+	},
+	"admin/services/flclash/client": {
+		"title": "Client Settings",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "flclash/client"
+		}
+	},
+	"admin/services/flclash/profiles": {
+		"title": "Profiles",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "flclash/profiles"
+		}
+	},
+	"admin/services/flclash/node": {
+		"title": "Proxy Groups",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "flclash/node"
+		}
+	},
+	"admin/services/flclash/advanced": {
+		"title": "Advanced Settings",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "flclash/advanced"
+		}
+	},
+	"admin/services/flclash/status": {
+		"title": "Service Status",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "flclash/status"
+		}
+	}
+}

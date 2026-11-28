@@ -1,12 +1,17 @@
-name: Build single-package APK (ImmortalWrt stable + snapshot)
+name: Build single-package APK/IPK (official mihomo core)
 
 # ---------------------------------------------------------------------------
 # Layout
-#   binaries : Rust + Go are built ONCE per arch with their OWN official SDKs
-#              (rustup / go toolchain). No OpenWrt SDK is involved here.
-#   package  : the OpenWrt SDK only assembles/signs ONE apk per (channel, arch).
-#              Build/Compile is empty, so the SDK never builds Rust.
-#   release  : one release, four single-package apks.
+#   binaries : flclash-api (Rust) is built ONCE per arch with its OWN official
+#              SDK (rustup + rust-std musl). mihomo is NOT compiled here: the
+#              official MetaCubeX/mihomo release asset is downloaded and
+#              digest-verified (amd64 `compatible` = GOAMD64=v1, arm64 =
+#              GOARM64=v8.0). No OpenWrt SDK is involved in this job.
+#   package  : the OpenWrt/ImmortalWrt SDK only assembles/signs ONE package
+#              per (distro, arch) — .apk on 25.x/SNAPSHOT, .ipk on 23.05/24.10.
+#              Build/Compile only turns the zh_Hans po into an .lmo, so the SDK
+#              never builds Rust or Go.
+#   release  : one release with every distro/arch asset.
 # ---------------------------------------------------------------------------
 
 on:
@@ -36,14 +41,16 @@ concurrency:
 env:
   # Version numbers are NOT hard-coded here: every consumer job derives
   # PKG_VERSION / PKG_RELEASE from luci-app-flclash/Makefile so the workflow,
-  # the Cargo crate and the apk can never drift apart.
+  # the Cargo crate and the package can never drift apart.
   PKG_RELEASE: 1
   # Multi-threaded downloader used for the OpenWrt SDK tarballs.
   FLUXDOWN_VERSION: 0.6.8
+  # Proxy core upstream. The package always ships the official release binary.
+  MIHOMO_REPO: MetaCubeX/mihomo
 
 jobs:
   # -------------------------------------------------------------------------
-  # 1) Prebuilt binaries — official toolchains only
+  # 1) flclash-api (Rust, official toolchain) + official mihomo release binary
   # -------------------------------------------------------------------------
   binaries:
     name: Binaries (${{ matrix.platform }})
@@ -56,16 +63,15 @@ jobs:
           - platform: arm64-a53
             rust_target: aarch64-unknown-linux-musl
             rust_arch: aarch64
-            goarch: arm64
-            goenv: GOARM64=v8.0
-            core_bin: mihomo-arm64
+            mihomo_asset_prefix: mihomo-linux-arm64
             expect: 'ARM aarch64'
           - platform: x86-64
             rust_target: x86_64-unknown-linux-musl
             rust_arch: x86-64
-            goarch: amd64
-            goenv: GOAMD64=v1
-            core_bin: mihomo-amd64
+            # `compatible` = GOAMD64=v1: no AVX2 requirement, safe for old Atom
+            # / J1900 soft-routers that crash with `Illegal instruction` on the
+            # default (v3) build.
+            mihomo_asset_prefix: mihomo-linux-amd64-compatible
             expect: 'x86-64'
     steps:
       - uses: actions/checkout@v5
@@ -133,128 +139,175 @@ jobs:
               || { echo "$b: wrong arch"; exit 1; }
           done
 
-      - name: Fetch FlClash core source (FluxDown tarballs)
+      # Official MetaCubeX/mihomo release binary. Verified against the `digest`
+      # field of the release asset (GitHub API), so a tampered/mismatched
+      # download can never be packaged.
+      - name: Fetch official mihomo core (release asset + digest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_PREFIX: ${{ matrix.mihomo_asset_prefix }}
         run: |
           set -euo pipefail
-          src="$RUNNER_TEMP/FlClash"
-          dl="$RUNNER_TEMP/src-dl"
-          mkdir -p "$src" "$dl"
-          # Host repo: main snapshot, fetched by the same downloader as the SDKs.
-          fluxdown add --local -d "$dl" -o flclash.tar.gz -s 16 \
-            "https://codeload.github.com/chen08209/FlClash/tar.gz/refs/heads/main"
-          tar xzf "$dl/flclash.tar.gz" -C "$src" --strip-components=1
-          # Submodule: resolve the gitlink instead of trusting a branch, so the
-          # pin stays exactly what `git submodule update` would have checked out.
-          meta_sha=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/chen08209/FlClash/contents/core/Clash.Meta" | jq -r .sha)
-          test -n "$meta_sha" -a "$meta_sha" != "null" || { echo "cannot resolve core/Clash.Meta pin"; exit 1; }
-          echo "core/Clash.Meta @ $meta_sha"
-          fluxdown add --local -d "$dl" -o meta.tar.gz -s 16 \
-            "https://codeload.github.com/chen08209/Clash.Meta/tar.gz/$meta_sha"
-          mkdir -p "$src/core/Clash.Meta"
-          tar xzf "$dl/meta.tar.gz" -C "$src/core/Clash.Meta" --strip-components=1
-          test -f "$src/core/go.mod"
-          test -f "$src/core/Clash.Meta/go.mod"
-          echo "FLCLASH_CORE=$src/core" >> "$GITHUB_ENV"
+          mkdir -p luci-app-flclash/root/usr/bin
+          api="https://api.github.com/repos/${MIHOMO_REPO}/releases/latest"
+          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" "$api")
+          tag=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+          test -n "$tag" || { echo "cannot resolve latest mihomo release"; exit 1; }
+          echo "mihomo release: $tag"
+          asset="${ASSET_PREFIX}-${tag}.gz"
+          info=$(printf '%s' "$rel" | python3 -c '
+            import json,sys
+            rel=json.load(sys.stdin)
+            name=sys.argv[1]
+            for a in rel.get("assets", []):
+                if a["name"] == name:
+                    print(a["browser_download_url"], a.get("digest") or "", a.get("size") or "")
+                    break
+          ' "$asset")
+          test -n "$info" || { echo "release asset $asset not found"; exit 1; }
+          read -r url digest size <<<"$info"
+          echo "asset: $asset url=$url digest=$digest size=$size"
 
-      - name: Go official toolchain (FluxDown)
-        env:
-          GO_SERIES: '1.27'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/godl"
-          # One downloader for everything: the index is small, but keeping all
-          # fetches on FluxDown means a single place decides retries/segments.
-          fluxdown add --local -d "$RUNNER_TEMP/godl" -o go-index.json -s 4 \
-            "https://go.dev/dl/?mode=json&include=all"
-          index="$RUNNER_TEMP/godl/go-index.json"
-          file=$(jq -r --arg s "$GO_SERIES" \
-            '[ .[] | select(.stable) | select(.version | startswith("go" + $s + ".")) ]
-             | sort_by(.version | ltrimstr("go") | split(".") | map(tonumber))
-             | last
-             | .files[] | select(.os == "linux" and .arch == "amd64" and .kind == "archive")
-             | .filename' "$index")
-          test -n "${file:-}" -a "$file" != "null" || { echo "no Go $GO_SERIES linux-amd64 tarball"; exit 1; }
-          sha=$(jq -r --arg f "$file" '[ .[] | .files[] | select(.filename == $f) ] | first | .sha256' "$index")
-          echo "Go: $file ($sha)"
-          fluxdown add --local -d "$RUNNER_TEMP/godl" -o "$file" -s 16 \
-            --checksum "sha256=$sha" "https://go.dev/dl/$file"
-          tar -xzf "$RUNNER_TEMP/godl/$file" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
-          echo "GOROOT=$RUNNER_TEMP/go" >> "$GITHUB_ENV"
-          "$RUNNER_TEMP/go/bin/go" version
+          dl="$RUNNER_TEMP/mihomo"
+          mkdir -p "$dl"
+          fd=(--local -d "$dl" -o "$asset.gz" -s 16)
+          if [ -n "$digest" ] && [ "$digest" != "None" ]; then
+            fd+=(--checksum "$digest")
+          else
+            echo "warning: release asset has no digest metadata; size check only"
+          fi
+          fluxdown add "${fd[@]}" "$url"
 
-      - name: Build static IPC core (official Go toolchain)
-        run: |
-          set -euo pipefail
-          mkdir -p luci-app-flclash/files/usr/bin
-          cd "$FLCLASH_CORE"
-          env CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} ${{ matrix.goenv }} \
-              GOTOOLCHAIN=local go build -tags with_gvisor -ldflags "-w -s" \
-              -o "$GITHUB_WORKSPACE/luci-app-flclash/files/usr/bin/${{ matrix.core_bin }}" ./cmd/core
-          f="$GITHUB_WORKSPACE/luci-app-flclash/files/usr/bin/${{ matrix.core_bin }}"
+          got=$(stat -c%s "$dl/$asset.gz")
+          if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
+            [ "$got" = "$size" ] || { echo "size mismatch: $got != $size"; exit 1; }
+          fi
+
+          gunzip -c "$dl/$asset.gz" > luci-app-flclash/root/usr/bin/mihomo
+          chmod 0755 luci-app-flclash/root/usr/bin/mihomo
+          f=luci-app-flclash/root/usr/bin/mihomo
           file "$f"
-          file "$f" | grep -q 'statically linked' || { echo "core not static"; exit 1; }
+          file "$f" | grep -q 'ELF' || { echo "mihomo: not ELF"; exit 1; }
+          file "$f" | grep -q '${{ matrix.expect }}' || { echo "mihomo: wrong arch"; exit 1; }
+          if readelf -l "$f" 2>/dev/null | grep -q INTERP; then
+            echo "mihomo has an interpreter (not static)"; exit 1
+          fi
+          echo "MIHOMO_VERSION=$tag" >> "$GITHUB_ENV"
+          sha256sum "$f"
 
       - name: Stage Rust binaries into the single package
         run: |
           set -euo pipefail
           cp "flclash-api/target/${{ matrix.rust_target }}/release/flclash-api" \
-             luci-app-flclash/files/usr/bin/flclash-api
-          cp "flclash-api/target/${{ matrix.rust_target }}/release/flclash-core-bridge" \
-             luci-app-flclash/files/usr/bin/flclash-core-bridge
-          # Normalize the core name: the package always ships /usr/bin/mihomo.
-          mv "luci-app-flclash/files/usr/bin/${{ matrix.core_bin }}" \
-             luci-app-flclash/files/usr/bin/mihomo
-          chmod 0755 luci-app-flclash/files/usr/bin/*
-          ls -lh luci-app-flclash/files/usr/bin/
-          sha256sum luci-app-flclash/files/usr/bin/*
+             luci-app-flclash/root/usr/bin/flclash-api
+          chmod 0755 luci-app-flclash/root/usr/bin/*
+          ls -lh luci-app-flclash/root/usr/bin/
+          sha256sum luci-app-flclash/root/usr/bin/*
 
       - name: Upload binaries
         uses: actions/upload-artifact@v6
         with:
           name: bins-${{ matrix.platform }}
-          path: luci-app-flclash/files/usr/bin/*
+          path: luci-app-flclash/root/usr/bin/*
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
-  # 2) Single apk per (channel, arch) — SDK only assembles, never builds Rust
+  # 2) ONE package per (distro, arch) — SDK only assembles, never builds Rust
   # -------------------------------------------------------------------------
   package:
-    name: APK ${{ matrix.channel }} / ${{ matrix.arch }}
+    name: ${{ matrix.format }} ${{ matrix.distro }} / ${{ matrix.arch }}
     needs: binaries
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        # apk: OpenWrt 25.x (apk-based) + ImmortalWrt stable/snapshot.
+        # ipk: OpenWrt 23.05 / 24.10 (opkg-based).
+        # The SAME package definition builds both: luci.mk adapts to whichever
+        # package manager the SDK ships.
         include:
-          - channel: immortalwrt-25.12.2
+          # --- apk: ImmortalWrt (primary user base) --------------------------
+          - format: apk
+            distro: immortalwrt-25.12.2
             sdk_base: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic
             sdk_glob: 'immortalwrt-sdk-25.12.2-mediatek-filogic_gcc-.*\.Linux-x86_64\.tar\.zst'
             subtarget: mediatek/filogic
             arch: aarch64_cortex-a53
             platform: arm64-a53
             expect_file: 'ARM aarch64'
-          - channel: immortalwrt-25.12.2
+          - format: apk
+            distro: immortalwrt-25.12.2
             sdk_base: https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64
             sdk_glob: 'immortalwrt-sdk-25.12.2-x86-64_gcc-.*\.Linux-x86_64\.tar\.zst'
             subtarget: x86/64
             arch: x86_64
             platform: x86-64
             expect_file: 'x86-64'
-          - channel: immortalwrt-snapshot
+          - format: apk
+            distro: immortalwrt-snapshot
             sdk_base: https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic
             sdk_glob: 'immortalwrt-sdk-mediatek-filogic_gcc-.*\.Linux-x86_64\.tar\.zst'
             subtarget: mediatek/filogic
             arch: aarch64_cortex-a53
             platform: arm64-a53
             expect_file: 'ARM aarch64'
-          - channel: immortalwrt-snapshot
+          - format: apk
+            distro: immortalwrt-snapshot
             sdk_base: https://downloads.immortalwrt.org/snapshots/targets/x86/64
             sdk_glob: 'immortalwrt-sdk-x86-64_gcc-.*\.Linux-x86_64\.tar\.zst'
+            subtarget: x86/64
+            arch: x86_64
+            platform: x86-64
+            expect_file: 'x86-64'
+          # --- apk: OpenWrt 25.x ---------------------------------------------
+          - format: apk
+            distro: openwrt-25.12
+            sdk_base: https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic
+            sdk_glob: 'openwrt-sdk-25\.12\.[0-9]+-mediatek-filogic_gcc-.*\.Linux-x86_64\.tar\.zst'
+            subtarget: mediatek/filogic
+            arch: aarch64_cortex-a53
+            platform: arm64-a53
+            expect_file: 'ARM aarch64'
+          - format: apk
+            distro: openwrt-25.12
+            sdk_base: https://downloads.openwrt.org/releases/25.12.6/targets/x86/64
+            sdk_glob: 'openwrt-sdk-25\.12\.[0-9]+-x86-64_gcc-.*\.Linux-x86_64\.tar\.zst'
+            subtarget: x86/64
+            arch: x86_64
+            platform: x86-64
+            expect_file: 'x86-64'
+          # --- ipk: OpenWrt 24.10 --------------------------------------------
+          - format: ipk
+            distro: openwrt-24.10
+            sdk_base: https://downloads.openwrt.org/releases/24.10.4/targets/mediatek/filogic
+            sdk_glob: 'openwrt-sdk-24\.10\.[0-9]+-mediatek-filogic_gcc-.*\.Linux-x86_64\.tar\.(zst|xz)'
+            subtarget: mediatek/filogic
+            arch: aarch64_cortex-a53
+            platform: arm64-a53
+            expect_file: 'ARM aarch64'
+          - format: ipk
+            distro: openwrt-24.10
+            sdk_base: https://downloads.openwrt.org/releases/24.10.4/targets/x86/64
+            sdk_glob: 'openwrt-sdk-24\.10\.[0-9]+-x86-64_gcc-.*\.Linux-x86_64\.tar\.(zst|xz)'
+            subtarget: x86/64
+            arch: x86_64
+            platform: x86-64
+            expect_file: 'x86-64'
+          # --- ipk: OpenWrt 23.05 --------------------------------------------
+          - format: ipk
+            distro: openwrt-23.05
+            sdk_base: https://downloads.openwrt.org/releases/23.05.5/targets/mediatek/filogic
+            sdk_glob: 'openwrt-sdk-23\.05\.[0-9]+-mediatek-filogic_gcc-.*\.Linux-x86_64\.tar\.(zst|xz)'
+            subtarget: mediatek/filogic
+            arch: aarch64_cortex-a53
+            platform: arm64-a53
+            expect_file: 'ARM aarch64'
+          - format: ipk
+            distro: openwrt-23.05
+            sdk_base: https://downloads.openwrt.org/releases/23.05.5/targets/x86/64
+            sdk_glob: 'openwrt-sdk-23\.05\.[0-9]+-x86-64_gcc-.*\.Linux-x86_64\.tar\.(zst|xz)'
             subtarget: x86/64
             arch: x86_64
             platform: x86-64
@@ -268,7 +321,7 @@ jobs:
       - name: Check preinstalled packaging tools
         run: |
           set -euo pipefail
-          for t in make gcc g++ perl rsync unzip zstd tar file curl git; do
+          for t in make gcc g++ perl rsync unzip zstd tar file curl git xz; do
             command -v "$t" >/dev/null || { echo "missing host tool: $t"; exit 1; }
           done
           make --version | head -1
@@ -287,20 +340,20 @@ jobs:
           test -n "$v" || { echo "PKG_VERSION missing in luci-app-flclash/Makefile"; exit 1; }
           test -n "$r" || r=1
           # The Cargo crate must carry the same version, otherwise --locked
-          # builds and the apk disagree about what is being shipped.
+          # builds and the package disagree about what is being shipped.
           cv=$(sed -n 's/^version = "\(.*\)"/\1/p' flclash-api/Cargo.toml | head -1)
           test "$cv" = "$v" || { echo "version drift: Makefile=$v Cargo.toml=$cv"; exit 1; }
           echo "PKG_VERSION=$v" >> "$GITHUB_ENV"
           echo "PKG_RELEASE=$r" >> "$GITHUB_ENV"
-          echo "package: luci-app-flclash $v-r$r"
+          echo "package: luci-app-flclash $v-r$r (${{ matrix.format }})"
 
-      - name: Cache OpenWrt SDK (${{ matrix.channel }} / ${{ matrix.arch }})
+      - name: Cache OpenWrt SDK (${{ matrix.distro }} / ${{ matrix.arch }})
         uses: actions/cache@v6 # node24
         with:
           path: ${{ runner.temp }}/sdk-cache
-          key: sdk-${{ matrix.channel }}-${{ matrix.arch }}-v3
+          key: sdk-${{ matrix.distro }}-${{ matrix.arch }}-v4
 
-      - name: Download ${{ matrix.channel }} SDK (${{ matrix.subtarget }}) — FluxDown, 16 segments
+      - name: Download ${{ matrix.distro }} SDK (${{ matrix.subtarget }}) — FluxDown, 16 segments
         env:
           SDK_BASE: ${{ matrix.sdk_base }}
           SDK_GLOB: ${{ matrix.sdk_glob }}
@@ -320,7 +373,7 @@ jobs:
           if [ -z "$file" ]; then
             listing=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 "$SDK_BASE/" || true)
             file=$(printf '%s\n' "$listing" \
-                   | grep -oE 'href="[^"]+\.tar\.zst"' | sed -e 's/href="//' -e 's/"$//' \
+                   | grep -oE 'href="[^"]+\.tar\.(zst|xz)"' | sed -e 's/href="//' -e 's/"$//' \
                    | sed -e 's#^\./##' -e 's#^.*/##' \
                    | grep -E "$SDK_GLOB" | sort -u | head -n1 || true)
           fi
@@ -379,21 +432,51 @@ jobs:
           du -h "$sdk_dir/$file"
 
           mkdir -p sdk
-          tar --zstd -xf "$sdk_dir/$file" -C sdk --strip-components=1
+          case "$file" in
+            *.tar.zst) tar --zstd -xf "$sdk_dir/$file" -C sdk --strip-components=1 ;;
+            *.tar.xz)  tar -xJf "$sdk_dir/$file" -C sdk --strip-components=1 ;;
+            *) echo "unknown SDK archive format: $file"; exit 1 ;;
+          esac
           test -f sdk/rules.mk
+
+      - name: Update feeds (luci feed provides luci.mk and po2lmo)
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          # git.openwrt.org is occasionally flaky on CI; the GitHub mirror is
+          # content-identical for the release branches.
+          sed -i 's|https://git.openwrt.org/project/luci.git|https://github.com/openwrt/luci.git|' feeds.conf.default 2>/dev/null || true
+          ./scripts/feeds update luci
+          test -f feeds/luci/luci.mk || { echo "luci.mk missing from luci feed"; exit 1; }
+
+      - name: Bootstrap po2lmo host tool (for zh_Hans .lmo)
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          # luci.mk-based packages want po2lmo on the host to compile po -> lmo.
+          # SDKs ship it prebuilt sometimes; otherwise compile it from the feed
+          # source. Failure is tolerated: the package ships English strings.
+          if [ ! -x staging_dir/host/bin/po2lmo ] && [ -f feeds/luci/modules/luci-base/src/po2lmo.c ]; then
+            mkdir -p staging_dir/host/bin
+            src=feeds/luci/modules/luci-base/src
+            gcc -O2 -o staging_dir/host/bin/po2lmo "$src/po2lmo.c" "$src/lmo.c" 2>/dev/null \
+              || gcc -O2 -o staging_dir/host/bin/po2lmo "$src/po2lmo.c" \
+              || echo "po2lmo bootstrap failed; continuing without translations"
+          fi
+          staging_dir/host/bin/po2lmo 2>/dev/null | head -1 || true
 
       - name: Fetch prebuilt binaries (no compilation here)
         uses: actions/download-artifact@v7 # node24
         with:
           name: bins-${{ matrix.platform }}
-          path: luci-app-flclash/files/usr/bin
+          path: luci-app-flclash/root/usr/bin
 
       - name: Verify binaries and arch gate
         run: |
           set -euo pipefail
-          ls -lh luci-app-flclash/files/usr/bin/
-          for b in mihomo flclash-api flclash-core-bridge; do
-            f="luci-app-flclash/files/usr/bin/$b"
+          ls -lh luci-app-flclash/root/usr/bin/
+          for b in mihomo flclash-api; do
+            f="luci-app-flclash/root/usr/bin/$b"
             test -f "$f" || { echo "missing $b"; exit 1; }
             chmod 0755 "$f"
             file "$f" | grep -q 'ELF' || { echo "$b not ELF"; exit 1; }
@@ -413,51 +496,55 @@ jobs:
           cp -a luci-app-flclash sdk/package/luci-app-flclash
           # Belt and braces: the OP SDK must never see Rust sources.
           rm -rf sdk/package/luci-app-flclash/flclash-api
-          test -x sdk/package/luci-app-flclash/files/usr/bin/mihomo
-          test -x sdk/package/luci-app-flclash/files/usr/bin/flclash-api
-          test -x sdk/package/luci-app-flclash/files/usr/bin/flclash-core-bridge
+          test -f sdk/package/luci-app-flclash/root/usr/bin/mihomo
+          test -f sdk/package/luci-app-flclash/root/usr/bin/flclash-api
+          test -f sdk/package/luci-app-flclash/htdocs/luci-static/resources/flclash.js
+          test -f sdk/package/luci-app-flclash/root/usr/share/rpcd/ucode/luci.flclash
 
-      - name: Build the apk (SDK assemble only)
+      - name: Build the package (SDK assemble only)
+        working-directory: sdk
         run: |
           set -euo pipefail
-          cd sdk
           make defconfig
           make -j"$(nproc)" package/luci-app-flclash/compile V=s
-          echo "=== apk candidates ==="
-          find bin -type f -name 'luci-app-flclash*.apk' -print
+          echo "=== package candidates ==="
+          find bin -type f \( -name 'luci-app-flclash*.apk' -o -name 'luci-app-flclash*.ipk' \) -print
 
-      - name: Collect + validate exactly one apk
+      - name: Collect + validate exactly one package
         run: |
           set -euo pipefail
           mkdir -p dist
-          mapfile -t apks < <(find sdk/bin -type f -name 'luci-app-flclash*.apk' | sort)
-          echo "found ${#apks[@]} apk(s)"
-          [ "${#apks[@]}" -eq 1 ] || { printf '%s\n' "${apks[@]}"; echo "expected exactly ONE apk"; exit 1; }
-          src="${apks[0]}"
-          out="dist/luci-app-flclash_${PKG_VERSION}-r${PKG_RELEASE}_${{ matrix.arch }}_${{ matrix.channel }}.apk"
+          ext='${{ matrix.format }}'
+          mapfile -t pkgs < <(find sdk/bin -type f -name "luci-app-flclash*.${ext}" | sort)
+          echo "found ${#pkgs[@]} ${ext}(s)"
+          [ "${#pkgs[@]}" -eq 1 ] || { printf '%s\n' "${pkgs[@]}"; echo "expected exactly ONE ${ext}"; exit 1; }
+          src="${pkgs[0]}"
+          out="dist/luci-app-flclash_${PKG_VERSION}-r${PKG_RELEASE}_${{ matrix.arch }}_${{ matrix.distro }}.${ext}"
           cp "$src" "$out"
-          echo "== apk metadata =="
+          echo "== ${ext} metadata =="
           ls -lh "$out"
           file "$out"
-          echo "== control section =="
-          tar -tzvf "$out" || true
           echo "== payload sample =="
-          tar -xzOf "$out" ./usr/bin/mihomo 2>/dev/null | head -c 4 | od -An -tx1 || true
+          if [ "$ext" = apk ]; then
+            tar -tzf "$out" 2>/dev/null | head -5 || true
+          else
+            tar -tzf "$out" 2>/dev/null | head -5 || ar t "$out" 2>/dev/null | head -5 || true
+          fi
           sha256sum "$out" | tee "$out.sha256"
-          echo "SINGLE_APK=$out" >> "$GITHUB_ENV"
+          echo "SINGLE_PKG=$out" >> "$GITHUB_ENV"
 
-      - name: Upload the single apk
+      - name: Upload the single package
         uses: actions/upload-artifact@v6
         with:
-          name: apk-${{ matrix.channel }}-${{ matrix.arch }}
-          path: dist/*.apk
+          name: pkg-${{ matrix.distro }}-${{ matrix.arch }}
+          path: dist/*.${{ matrix.format }}
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
-  # 3) One release with exactly four assets
+  # 3) One release with every distro/arch asset
   # -------------------------------------------------------------------------
   release:
-    name: Release (single-package apk)
+    name: Release (single-package apk + ipk)
     needs: package
     if: |
       needs.package.result == 'success' &&
@@ -468,10 +555,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Download all apk artifacts
+      - name: Download all package artifacts
         uses: actions/download-artifact@v7 # node24
         with:
-          pattern: apk-*
+          pattern: pkg-*
           path: release
           merge-multiple: true
 
@@ -482,8 +569,6 @@ jobs:
           r=$(sed -n 's/^PKG_RELEASE:=//p' luci-app-flclash/Makefile | tr -d '[:space:]')
           test -n "$v" || { echo "PKG_VERSION missing in luci-app-flclash/Makefile"; exit 1; }
           test -n "$r" || r=1
-          # The Cargo crate must carry the same version, otherwise --locked
-          # builds and the apk disagree about what is being shipped.
           cv=$(sed -n 's/^version = "\(.*\)"/\1/p' flclash-api/Cargo.toml | head -1)
           test "$cv" = "$v" || { echo "version drift: Makefile=$v Cargo.toml=$cv"; exit 1; }
           echo "PKG_VERSION=$v" >> "$GITHUB_ENV"
@@ -494,9 +579,12 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh release
-          n=$(find release -name '*.apk' | wc -l)
-          test "$n" -eq 4 || { echo "expected 4 apks, got $n"; exit 1; }
-          ( cd release && sha256sum *.apk > sha256sums.txt )
+          napk=$(find release -name '*.apk' | wc -l)
+          nipk=$(find release -name '*.ipk' | wc -l)
+          echo "apk=$napk ipk=$nipk"
+          test "$napk" -eq 6 || { echo "expected 6 apks, got $napk"; exit 1; }
+          test "$nipk" -eq 4 || { echo "expected 4 ipks, got $nipk"; exit 1; }
+          ( cd release && sha256sum *.apk *.ipk > sha256sums.txt )
           cat release/sha256sums.txt
 
       - name: Drop stale assets for this tag
@@ -529,29 +617,41 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.PKG_VERSION }}
-          name: FlClash v${{ env.PKG_VERSION }} — ImmortalWrt single-package APK
+          name: FlClash v${{ env.PKG_VERSION }} — official mihomo core (apk + ipk)
           body: |
-            Single-package **luci-app-flclash** (Go core + Rust bridge + LuCI + WebUI in ONE apk).
+            Single-package **luci-app-flclash**: official **MetaCubeX/mihomo** core + Rust bridge + native LuCI app + WebUI in ONE package.
 
             Build: `${{ github.sha }}` · workflow run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) · ${{ github.ref_name }}
 
-            | File | Arch | Target SDK |
+            | File | Arch | Target |
             | --- | --- | --- |
-            | `luci-app-flclash_${{ env.PKG_VERSION }}-r${{ env.PKG_RELEASE }}_aarch64_cortex-a53_immortalwrt-25.12.2.apk` | ARM64-A53 | ImmortalWrt 25.12.2 (mediatek/filogic) |
-            | `luci-app-flclash_${{ env.PKG_VERSION }}-r${{ env.PKG_RELEASE }}_x86_64_immortalwrt-25.12.2.apk` | x86_64 | ImmortalWrt 25.12.2 (x86/64) |
-            | `luci-app-flclash_${{ env.PKG_VERSION }}-r${{ env.PKG_RELEASE }}_aarch64_cortex-a53_immortalwrt-snapshot.apk` | ARM64-A53 | ImmortalWrt snapshot (mediatek/filogic) |
-            | `luci-app-flclash_${{ env.PKG_VERSION }}-r${{ env.PKG_RELEASE }}_x86_64_immortalwrt-snapshot.apk` | x86_64 | ImmortalWrt snapshot (x86/64) |
+            | `..._aarch64_cortex-a53_immortalwrt-25.12.2.apk` | ARM64-A53 | ImmortalWrt 25.12.2 |
+            | `..._x86_64_immortalwrt-25.12.2.apk` | x86_64 | ImmortalWrt 25.12.2 |
+            | `..._aarch64_cortex-a53_immortalwrt-snapshot.apk` | ARM64-A53 | ImmortalWrt snapshot |
+            | `..._x86_64_immortalwrt-snapshot.apk` | x86_64 | ImmortalWrt snapshot |
+            | `..._aarch64_cortex-a53_openwrt-25.12.apk` | ARM64-A53 | OpenWrt 25.12.x (apk) |
+            | `..._x86_64_openwrt-25.12.apk` | x86_64 | OpenWrt 25.12.x (apk) |
+            | `..._aarch64_cortex-a53_openwrt-24.10.ipk` | ARM64-A53 | OpenWrt 24.10.x (opkg) |
+            | `..._x86_64_openwrt-24.10.ipk` | x86_64 | OpenWrt 24.10.x (opkg) |
+            | `..._aarch64_cortex-a53_openwrt-23.05.ipk` | ARM64-A53 | OpenWrt 23.05.x (opkg) |
+            | `..._x86_64_openwrt-23.05.ipk` | x86_64 | OpenWrt 23.05.x (opkg) |
 
-            Install:
+            Install (apk):
             ```sh
             apk add --allow-untrusted ./luci-app-flclash_*.apk
             ```
 
+            Install (ipk):
+            ```sh
+            opkg install ./luci-app-flclash_*.ipk
+            ```
+
             Build facts:
-            - Rust (`flclash-api`, `flclash-core-bridge`) compiled by the **official Rust SDK** (rustup + rust-std musl), static, rust-lld; the OpenWrt SDK only assembles the package.
-            - Go core (`mihomo`, FlClash native-IPC) compiled by the official Go toolchain: ARM64 `GOARM64=v8.0`, x86_64 `GOAMD64=v1`, CGO disabled, `with_gvisor`.
-            - 4 assets total; every other package stays untouched in the SDK.
+            - mihomo: official MetaCubeX release binary, digest-verified (`compatible` = GOAMD64=v1 for amd64, GOARM64=v8.0 for arm64).
+            - flclash-api: official Rust SDK (rustup + rust-std musl), static, rust-lld; `cargo test --locked` passed.
+            - The OpenWrt/ImmortalWrt SDK only assembles and signs the package; it never builds Rust or Go.
           files: |
             release/*.apk
+            release/*.ipk
             release/sha256sums.txt
           fail_on_unmatched_files: true

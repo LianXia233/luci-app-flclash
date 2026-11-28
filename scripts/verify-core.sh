@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Verify prebuilt cores are compatible with OpenWrt master / SNAPSHOT.
+# Verify prebuilt cores are compatible with OpenWrt.
+# Checks the packaged mihomo (official MetaCubeX build) plus any
+# mihomo-* variants produced by build-core.sh --build.
 # Usage: ./verify-core.sh [binary-dir]
 set -eu
 
-DIR="${1:-./luci-app-flclash/files/usr/bin}"
+DIR="${1:-./luci-app-flclash/root/usr/bin}"
 FAIL=0
 
 check() {
@@ -18,7 +20,7 @@ check() {
 
 echo "== OpenWrt master / SNAPSHOT compatibility =="
 
-for f in "$DIR"/mihomo-*; do
+for f in "$DIR"/mihomo "$DIR"/mihomo-*; do
   [ -e "$f" ] || continue
   echo "-- $(basename "$f") --"
   file "$f"
@@ -28,10 +30,11 @@ for f in "$DIR"/mihomo-*; do
   check "stripped (no symbols)" sh -c "file '$f' | grep -q 'stripped'"
 
   case "$(basename "$f")" in
-    *arm64) check "ARM aarch64" sh -c "file '$f' | grep -q 'ARM aarch64'" ;;
-    *armv7) check "ARM EABI5" sh -c "file '$f' | grep -q 'ARM, EABI5'" ;;
-    *x86_64) check "x86-64" sh -c "file '$f' | grep -q 'x86-64'" ;;
-    *mipsle) check "MIPS little-endian" sh -c "file '$f' | grep -qi 'MIPS.*LSB'" ;;
+    *arm64*) check "ARM aarch64" sh -c "file '$f' | grep -q 'ARM aarch64'" ;;
+    *armv7*) check "ARM EABI5" sh -c "file '$f' | grep -q 'ARM, EABI5'" ;;
+    *x86_64*|*amd64*) check "x86-64" sh -c "file '$f' | grep -q 'x86-64'" ;;
+    *mipsle*) check "MIPS little-endian" sh -c "file '$f' | grep -qi 'MIPS.*LSB'" ;;
+    mihomo) echo "  INFO  arch asserted by the CI matrix gate (single-arch staging)" ;;
   esac
 
   if command -v readelf >/dev/null 2>&1; then

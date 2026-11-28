@@ -1,0 +1,901 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-flclash 1.6.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-29 00:00+0000\n"
+"PO-Revision-Date: 2026-11-29 00:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: none\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d days left"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d groups"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "%d ms"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d nodes"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d profiles"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%d rules"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dd %dh"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dh %dm"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%dm %ds"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "%ds"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "%s / %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "%s / %s (%d%%)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API RSS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API backend"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API running"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API stopped"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "API: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Access Control"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Actions"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Active"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "All"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "All clients"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "All subscriptions updated."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Apply"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Auto update (minutes, 0 = off)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Auto update every %d min"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Baidu"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Base: %s, merged: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Behavior"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Bilibili"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Blacklist (listed bypass)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Block / filter AAAA"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Boot disabled"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Boot enabled"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Bootstrap DNS (plain IPs)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination IPv4 CIDRs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination IPv6 CIDRs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Bypass destination ports"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "CA certificates"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Cancel"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Clear logs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client IPv4 addresses / CIDRs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client IPv6 addresses / CIDRs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Client MAC addresses"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Close"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Collecting data..."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Connectivity"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Content"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Core"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core %s (%s)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core (mihomo/sing-box)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core RSS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core running"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core stopped"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core update finished."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Core: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Create snapshot"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Created"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS Advanced"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS advanced settings saved."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "DNS cache flushed."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "DNS listener :1053"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS resolves AAAA"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "DNS server URL or IP"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Delay"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Delete profile"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete snapshot"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Delete “%s”?"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Delete “%s”? The file is removed from the device."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Details"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Direct"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Direct nameserver"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Disable hardware offload while active"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Domestic DNS servers"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Domestic and private domains use the domestic resolvers; the rest use the foreign list."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Download timeout (s)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit YAML — %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Edit profile"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enable proxy core"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enable split DNS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Enhanced mode"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Environment"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Expecting: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Failed"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Failed to mint a jump token."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Fake-IP"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP filter"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Fake-IP range, fallback filters and nameserver-policy live on the Advanced page."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fallback filter"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter foreign results by GeoIP"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Filter keyword, e.g. error"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Filter nodes"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter rules"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "FlClash nft table"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "FlClash — Advanced Settings"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "FlClash — Client Settings"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "FlClash — Profiles"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "FlClash — Proxy Groups"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "FlClash — Service Status"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Flush DNS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Force fallback domains"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Foreign DNS servers"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign fallback DNS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GOGC"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GOMEMLIMIT"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Geo rule sets updated."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "GeoIP code"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "GitHub"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Global"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Go GC target in percent. Lower values trade CPU for RAM on small routers."
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Google"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Group"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv4"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv6"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "IPv6 policy"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "IPv6 stack"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "ISP"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import local"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import local profile"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import profile"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Import subscription"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "In use"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "JD"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "LAN client mode"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Latency"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Loading..."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Loading…"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Local"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Local profile saved."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Log level"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Logs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Memory"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed port"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Mixed port: %d"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mixin"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mixin saved."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Name"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "No environment data."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "No matching log lines."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "No profiles yet. Import a subscription URL or paste share links."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "No proxy group available."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No rule providers (sing-box uses local .srs rule sets)."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No rules."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No snapshots. A snapshot covers config.yaml, profiles and mixin."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Node"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "OK"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Off"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Open WebUI"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Outbound"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Outbound information is unavailable while flclash-api is stopped."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Polluted CIDRs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile applied."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile deleted."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile imported."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile saved."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Profile updated."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Provider"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Proxy"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Proxy-server nameserver"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "QUIC / UDP 443"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Quality"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redir-Host"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redirect (TCP)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Redirect/TPROXY"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Refresh"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Reject (force TCP fallback)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolves domains kept out of Fake-IP."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolves node hostnames without loops."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Restart service"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Restore"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Restore snapshot"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Retries"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Routing mode"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rules"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rules & Providers"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Runtime"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Runtime on tmpfs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Save"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Save & Apply"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Save DNS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Save mixin"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Saved"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Send the router’s own outbound TCP through the core."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Service"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Showing %d of %d nodes"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Showing the first 200 of %d rules."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Single HTTP/SOCKS port exposed to the LAN while the core is running."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Size"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshot restored."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshots"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Soft memory cap for the Go core, e.g. 128MiB. Empty = auto-detect from RAM size."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Sort by delay"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Source"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Split DNS"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Start core"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Start the proxy core at boot. Turning it off keeps the WebUI backend running but stops the core."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Stop core"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription URL"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Subscription URL or share link"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Success"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Switch"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "System clock synced"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TPROXY (TCP + UDP)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TUN"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "TUN (virtual interface)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "TUN stack"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Take over router traffic"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Takeover: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Test"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Test all"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Test group"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Testing..."
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The backend returned no result."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The current config is snapshotted before restoring “%s”. Continue?"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "The fast path bypasses netfilter and makes REDIRECT fail for LAN TCP; the original value is restored on stop."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "The proxy core is not running. Start it on the status page."
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The task does not exist."
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "The task failed."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "These fields are merged into the dns: block of the active profile; the split DNS lists on the client page are never overwritten."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Timed out"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "Timed out waiting for the task."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Traffic"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Transparent proxy mode"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Type"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "URL"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Unavailable"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Unsaved changes"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Update"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update Geo/.srs"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Update all"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update mihomo"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Update sing-box"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Updated"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Updated: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upload & restore"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Uptime: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "User-Agent"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "User-Agent (optional)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Validate"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Validation failed."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Validation passed."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Vehicle"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Versions & updates"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Website"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Whitelist (only listed)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "YAML"
+msgstr ""
+#: # htdocs/luci-static/resources/flclash.js
+msgid "YouTube"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "auto"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "dnsmasq present"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "failed"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "fw4 / nftables"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "geoip-cn.srs: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "geosite-cn.srs: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-nft-nat (REDIRECT)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-nft-tproxy (TPROXY)"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "kmod-tun / /dev/net/tun"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "mihomo is the bundled native-IPC core; sing-box must be installed from the status page."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "mihomo: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "missing"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "mixed balances compatibility and throughput; gvisor is the safest on odd kernels."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "nameserver-policy"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "not installed"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "plain IP address"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "sing-box: %s"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "timeout"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "untested"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "valid MAC address"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "valid port or port range"
+msgstr ""

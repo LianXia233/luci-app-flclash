@@ -1,0 +1,44 @@
+#!/bin/sh
+# Core-only control plane used by flclash-api (-init flag) and proxy-rules.sh.
+#
+# procd replaces the instance table on every start, and unchanged instances
+# keep running. Adding/removing the core instance therefore needs only
+# `/etc/init.d/flclash start`; a real restart deletes just the `core` instance
+# via ubus, so the API/WebUI process is never interrupted.
+
+CONF=flclash
+RUN_DIR=/var/run/flclash
+RULES=/usr/libexec/flclash/proxy-rules.sh
+
+core_delete() {
+	ubus call service delete "{\"name\":\"$CONF\",\"instance\":\"core\"}" >/dev/null 2>&1
+	sleep 1
+	# procd kills the core after the delete; the delayed sync removes stale
+	# REDIRECT/TUN artifacts without clearing the UCI wish.
+	( sleep 2; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+}
+
+case "$1" in
+	start)
+		uci -q set "$CONF.main.enabled"='1'
+		uci -q commit "$CONF"
+		FLCLASH_LOCK_HELD=1 /etc/init.d/$CONF start >/dev/null 2>&1
+		( sleep 5; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+		;;
+	stop)
+		core_delete
+		;;
+	restart)
+		core_delete
+		uci -q set "$CONF.main.enabled"='1'
+		uci -q commit "$CONF"
+		FLCLASH_LOCK_HELD=1 /etc/init.d/$CONF start >/dev/null 2>&1
+		( sleep 5; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+		;;
+	*)
+		echo "usage: $0 start|stop|restart" >&2
+		exit 1
+		;;
+esac
+
+exit 0

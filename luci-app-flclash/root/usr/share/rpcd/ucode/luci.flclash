@@ -1,0 +1,1344 @@
+#!/usr/bin/ucode
+/*
+ * rpcd ubus object: flclash
+ *
+ * LuCI talks to this object exclusively; every method is gated by the
+ * luci-app-flclash ACL. The object is a thin, validating adapter:
+ *
+ *   - UCI is the source of truth for client, proxy and DNS options;
+ *   - profiles / proxies / rules / snapshots / mixin are owned by flclash-api
+ *     and reached over its loopback REST API (never exposed to the browser);
+ *   - the long-term API secret stays in a 0600 file. Only short-lived jump
+ *     tokens leave this process.
+ *
+ * All shell input is either a fixed string or validated (id / port / CIDR /
+ * MAC / enum / URL scheme) before it is interpolated.
+ */
+'use strict';
+
+import { lstat, popen, readfile, writefile } from 'fs';
+import { cursor } from 'uci';
+
+const RUN_DIR = '/var/run/flclash';
+const DATA_DIR = '/etc/flclash';
+const API_BASE = 'http://127.0.0.1:9098/flclash/api';
+const SECRET_FILE = '/etc/flclash/api.secret';
+const CURL_CONF = '/var/run/flclash/curl-auth.conf';
+const JUMP_TOKENS = '/var/run/flclash/jump.tokens';
+const UPLOAD_FILE = '/tmp/flclash-upload.tar.gz';
+const MAX_JUMP_TOKENS = 64;
+
+const SITES = {
+	baidu: 'https://www.baidu.com/',
+	bilibili: 'https://www.bilibili.com/',
+	jd: 'https://www.jd.com/',
+	google: 'https://www.google.com/',
+	github: 'https://github.com/',
+	youtube: 'https://www.youtube.com/'
+};
+
+const PROXY_MODES = ['off', 'redirect', 'tproxy', 'tun'];
+const IPV6_MODES = ['proxy', 'off', 'direct'];
+const QUIC_MODES = ['proxy', 'reject', 'bypass'];
+const ACL_MODES = ['all', 'allow', 'block'];
+const DNS_MODES = ['fake-ip', 'redir-host', 'mixed'];
+const CORE_TYPES = ['mihomo', 'sing-box'];
+const RUN_MODES = ['rule', 'global', 'direct'];
+
+/* ------------------------------------------------------------------ utils */
+
+function run(cmd) {
+	const fd = popen(cmd);
+	if (fd == null)
+		return '';
+	const data = fd.read('all');
+	fd.close();
+	return (data == null) ? '' : data;
+}
+
+function shquote(value) {
+	return "'" + replace('' + value, /'/g, "'\\''") + "'";
+}
+
+function trim_nl(value) {
+	return (value == null) ? '' : trim(replace(value, /\r/g, ''));
+}
+
+function read_line(path) {
+	const raw = readfile(path);
+	return (raw == null) ? '' : trim(split(raw, '\n')[0] || '');
+}
+
+function valid_id(value) {
+	return type(value) === 'string' && length(value) > 0 && length(value) <= 128 && match(value, /^[A-Za-z0-9_-]+$/);
+}
+
+function valid_name(value) {
+	return type(value) === 'string' && length(value) > 0 && length(value) <= 128 && match(value, /^[A-Za-z0-9_.:-]+$/);
+}
+
+function valid_port(value) {
+	const port = int(value);
+	return port >= 1 && port <= 65535;
+}
+
+function valid_listen(value) {
+	if (type(value) !== 'string')
+		return false;
+	const pair = match(value, /^\[?([0-9A-Fa-f:.]+)\]?:([0-9]+)$/);
+	if (!pair)
+		return false;
+	return valid_port(pair[2]);
+}
+
+function valid_ipv4(value) {
+	const part = match(value, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+	if (!part)
+		return false;
+	for (let i = 1; i <= 4; i++)
+		if (int(part[i]) > 255)
+			return false;
+	return true;
+}
+
+function valid_cidr4(value) {
+	const pair = match(value, /^([0-9.]+)\/([0-9]{1,2})$/);
+	return pair ? (valid_ipv4(pair[1]) && int(pair[2]) <= 32) : false;
+}
+
+function valid_cidr6(value) {
+	if (!match(value, /^[0-9A-Fa-f:.]+\/[0-9]{1,3}$/))
+		return false;
+	const pair = split(value, '/');
+	return int(pair[1]) <= 128;
+}
+
+function valid_mac(value) {
+	return match(value, /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/);
+}
+
+function valid_acl_ip(value) {
+	return valid_ipv4(value) || valid_cidr4(value) || valid_cidr6(value);
+}
+
+function valid_bypass_port(value) {
+	const pair = match(value, /^([0-9]{1,5})(-([0-9]{1,5}))?$/);
+	if (!pair)
+		return false;
+	return valid_port(pair[1]) && (pair[3] == null || valid_port(pair[3]));
+}
+
+function valid_url(value) {
+	if (type(value) !== 'string' || length(value) > 4096)
+		return false;
+	return match(value, /^(https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic|anytls|socks5?):\/\//);
+}
+
+function str_list(value, validator, max) {
+	const out = [];
+	if (value == null)
+		return out;
+	if (type(value) === 'string')
+		value = [value];
+	if (type(value) !== 'array')
+		return null;
+	for (let item in value) {
+		item = trim('' + item);
+		if (length(item) == 0)
+			continue;
+		if (validator && !validator(item))
+			return null;
+		if (length(out) >= max)
+			return null;
+		push(out, item);
+	}
+	return out;
+}
+
+function uci_cursor() {
+	const ctx = cursor();
+	ctx.load('flclash');
+	return ctx;
+}
+
+function uci_get(ctx, section, option) {
+	const value = ctx.get('flclash', section, option);
+	return (value == null) ? '' : value;
+}
+
+function uci_set(ctx, section, option, value) {
+	ctx.set('flclash', section, option, '' + value);
+}
+
+function uci_list(ctx, section, option) {
+	const value = ctx.get('flclash', section, option);
+	if (value == null)
+		return [];
+	return (type(value) === 'array') ? value : [value];
+}
+
+function uci_replace_list(ctx, section, option, values) {
+	ctx.delete('flclash', section, option);
+	for (let value in values)
+		ctx.add_list('flclash', section, option, value);
+}
+
+/* --------------------------------------------------------------- API call */
+
+function auth_conf() {
+	const secret = read_line(SECRET_FILE);
+	if (length(secret) < 16 || !match(secret, /^[A-Za-z0-9._~+\/=-]+$/))
+		return null;
+	if (system('mkdir -p /var/run/flclash') != 0)
+		return null;
+	if (writefile(CURL_CONF, 'header = "X-FlClash-Secret: ' + secret + '"\n') == null)
+		return null;
+	system('chmod 600 ' + CURL_CONF);
+	return CURL_CONF;
+}
+
+function api_request(method, path, body, content_type, body_file) {
+	const conf = auth_conf();
+	if (conf == null)
+		return { status: 401, data: null, error: 'API secret is missing or invalid' };
+
+	let cmd = 'curl -sS --max-time 25 --connect-timeout 5 -K ' + shquote(conf) +
+		' -X ' + method + ' -w "\\n%{http_code}"';
+	if (body_file != null) {
+		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/octet-stream')) +
+			' --data-binary ' + shquote('@' + body_file);
+	} else if (body != null) {
+		const tmp = RUN_DIR + '/.rpcd-body';
+		if (writefile(tmp, body) == null)
+			return { status: 0, data: null, error: 'failed to write the request body' };
+		system('chmod 600 ' + shquote(tmp));
+		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/json')) +
+			' --data-binary ' + shquote('@' + tmp);
+	}
+	cmd += ' --url ' + shquote(API_BASE + path);
+
+	const raw = run(cmd);
+	let lines = split(raw, '\n');
+	let code = '0';
+	if (length(lines) > 0) {
+		code = trim(lines[length(lines) - 1]);
+		if (!match(code, /^[0-9]{3}$/))
+			code = '0';
+		else
+			lines = slice_safe(lines, 0, length(lines) - 1);
+	}
+	const text = join('\n', lines);
+	let data = null;
+	if (length(trim(text)) > 0) {
+		try {
+			data = json(text);
+		} catch (e) {
+			data = text;
+		}
+	}
+	const status = int(code);
+	if (status >= 200 && status < 300)
+		return { status: status, data: data };
+	return {
+		status: status,
+		data: data,
+		error: (type(data) === 'object' && data != null && data.error) ? data.error :
+			(status == 0 ? 'cannot reach flclash-api (service not running?)' : 'HTTP ' + status)
+	};
+}
+
+function slice_safe(arr, start, end) {
+	const out = [];
+	for (let i = start; i < end; i++)
+		push(out, arr[i]);
+	return out;
+}
+
+function api_get(path) {
+	return api_request('GET', path, null, null);
+}
+
+function api_body(path, body, method) {
+	return api_request(method || 'POST', path, json(body), 'application/json');
+}
+
+/* Return a task handle if the backend accepted an async job, else the data. */
+function task_result(res, ok_extra) {
+	if (res.error)
+		return { error: res.error, status: res.status };
+	const data = res.data;
+	if (type(data) === 'object' && data != null && data.taskId != null)
+		return { taskId: data.taskId };
+	const out = { ok: true };
+	if (type(data) === 'object' && data != null)
+		for (let key in keys(data))
+			out[key] = data[key];
+	if (ok_extra)
+		for (let key in keys(ok_extra))
+			out[key] = ok_extra[key];
+	return out;
+}
+
+/* ------------------------------------------------------------- proc state */
+
+function proc_cmdline(pid) {
+	const raw = readfile('/proc/' + pid + '/cmdline');
+	return (raw == null) ? '' : replace(raw, /[^[:print:]]/g, ' ');
+}
+
+function proc_comm(pid) {
+	return read_line('/proc/' + pid + '/comm');
+}
+
+function proc_scan() {
+	const state = { api: false, bridge: false, core: false, core_pid: '', api_pid: '', core_mem_kb: 0, api_mem_kb: 0 };
+	const pids = run('ls /proc 2>/dev/null');
+	for (let pid in split(pids, '\n')) {
+		pid = trim(pid);
+		if (!match(pid, /^[0-9]+$/))
+			continue;
+		const comm = proc_comm(pid);
+		let cmd = '';
+		if (comm == 'flclash-api') {
+			state.api = true;
+			state.api_pid = pid;
+			state.api_mem_kb = proc_rss(pid);
+			continue;
+		}
+		if (match(comm, /^flclash-core-b/)) {
+			state.bridge = true;
+			continue;
+		}
+		if (comm == 'mihomo' || comm == 'sing-box') {
+			cmd = proc_cmdline(pid);
+			/* Only claim cores that belong to this plugin; another proxy addon
+			 * (Nikki etc.) may run the same binaries. */
+			if (index(cmd, '/var/run/flclash/core.sock') >= 0 ||
+			    index(cmd, '/var/run/flclash/singbox.json') >= 0 ||
+			    index(cmd, '-d /etc/flclash') >= 0) {
+				state.core = true;
+				state.core_pid = pid;
+				state.core_mem_kb = proc_rss(pid);
+			}
+		}
+	}
+	return state;
+}
+
+function proc_rss(pid) {
+	const raw = readfile('/proc/' + pid + '/status');
+	if (raw == null)
+		return 0;
+	const m = match(raw, /\nVmRSS:[ \t]+([0-9]+) kB/);
+	return m ? int(m[1]) : 0;
+}
+
+function meminfo(field) {
+	const raw = readfile('/proc/meminfo');
+	if (raw == null)
+		return 0;
+	let m = null;
+	if (field == 'MemTotal')
+		m = match(raw, /\nMemTotal:[[:blank:]]+([0-9]+) kB/);
+	else if (field == 'MemAvailable')
+		m = match(raw, /\nMemAvailable:[[:blank:]]+([0-9]+) kB/);
+	else if (field == 'MemFree')
+		m = match(raw, /\nMemFree:[[:blank:]]+([0-9]+) kB/);
+	return m ? int(m[1]) : 0;
+}
+
+function parse_listen_port(value, fallback) {
+	const parts = split('' + (value || ''), ':');
+	if (length(parts) < 2)
+		return fallback;
+	const port = int(parts[length(parts) - 1]);
+	return valid_port(port) ? port : fallback;
+}
+
+function uptime_seconds() {
+	const raw = readfile('/proc/uptime');
+	if (raw == null)
+		return 0;
+	return int(split(trim(raw), ' ')[0]);
+}
+
+/* --------------------------------------------------------------- snapshots */
+
+function preflight_env() {
+	const raw = readfile(RUN_DIR + '/preflight.env');
+	const out = {};
+	if (raw == null)
+		return out;
+	for (let line in split(raw, '\n')) {
+		const pair = match(line, /^([A-Z0-9_]+)=(.*)$/);
+		if (pair)
+			out[pair[1]] = pair[2];
+	}
+	return out;
+}
+
+function active_profile() {
+	const raw = readfile(DATA_DIR + '/index.json');
+	if (raw == null)
+		return null;
+	let list;
+	try {
+		list = json(raw);
+	} catch (e) {
+		return null;
+	}
+	if (type(list) !== 'array')
+		return null;
+	for (let item in list) {
+		if (item != null && item.active) {
+			return {
+				id: item.id || '',
+				name: item.name || '',
+				type: item.type || '',
+				updated_at: int(item.updated_at) || 0,
+				interval: int(item.interval) || 0
+			};
+		}
+	}
+	return null;
+}
+
+function api_status() {
+	const res = api_get('/status');
+	return (res.error || type(res.data) !== 'object') ? null : res.data;
+}
+
+function core_version() {
+	const res = api_get('/version');
+	if (!res.error && type(res.data) === 'object' && res.data.version)
+		return res.data.version;
+	if (!res.error && type(res.data) === 'string' && length(trim(res.data)) > 0)
+		return trim(res.data);
+	const cached = read_line(RUN_DIR + '/core-version');
+	return cached;
+}
+
+function nft_table_present(table) {
+	return system('nft list table ' + table + ' >/dev/null 2>&1') == 0;
+}
+
+function listener_present(proto, port) {
+	const flag = (proto == 'udp') ? '-lnu' : '-lnt';
+	if (system('netstat ' + flag + ' 2>/dev/null | grep -q ":' + port + ' "') == 0)
+		return true;
+	if (system('ss ' + flag + ' 2>/dev/null | grep -q ":' + port + ' "') == 0)
+		return true;
+	return false;
+}
+
+function health_snapshot() {
+	const env = preflight_env();
+	const ctx = uci_cursor();
+	return {
+		modules: {
+			nft_nat: env.KMOD_NFT_NAT == '1',
+			nft_tproxy: env.KMOD_NFT_TPROXY == '1',
+			tun: env.KMOD_TUN == '1'
+		},
+		tun_dev: env.TUN_DEV == '1',
+		ipv6_disabled: env.IPV6_DISABLED == '1',
+		fw4: env.FW4 == '1',
+		nft: env.NFT == '1',
+		ca: env.CA == '1',
+		clock_ok: env.CLOCK_OK == '1',
+		mem_total_kb: int(env.MEM_TOTAL_KB) || meminfo('MemTotal'),
+		flash_free_kb: int(env.FLASH_FREE_KB),
+		dnsmasq: env.DNSMASQ == '1',
+		tmpfs: env.TMPFS == '1',
+		nft_table: nft_table_present('inet flclash'),
+		core_table: nft_table_present('inet mihomo'),
+		dns_listener: listener_present('udp', 1053),
+		takeover: read_line('/tmp/flclash-proxy.state') || 'off',
+		offload: uci_get(ctx, 'proxy', 'offload_disabled_by_us') == '1' ? 'disabled_by_flclash' : 'user'
+	};
+}
+
+function service_enabled() {
+	const ctx = uci_cursor();
+	return uci_get(ctx, 'main', 'enabled') == '1';
+}
+
+/* --------------------------------------------------------------- jump token */
+
+function mint_jump_token() {
+	let token = trim(run('head -c 32 /dev/urandom | md5sum | cut -d" " -f1'));
+	if (length(token) < 16)
+		return '';
+	let text = '';
+	const raw = readfile(JUMP_TOKENS);
+	if (raw != null) {
+		const lines = [];
+		for (let line in split(raw, '\n')) {
+			line = trim(line);
+			if (length(line) > 0)
+				push(lines, line);
+		}
+		const start = (length(lines) >= MAX_JUMP_TOKENS) ? length(lines) - (MAX_JUMP_TOKENS - 1) : 0;
+		for (let i = start; i < length(lines); i++)
+			text += lines[i] + '\n';
+	}
+	text += token + '\n';
+	system('mkdir -p /var/run/flclash');
+	writefile(JUMP_TOKENS, text);
+	system('chmod 600 ' + JUMP_TOKENS);
+	return token;
+}
+
+/* ----------------------------------------------------------------- methods */
+
+const methods = {
+	get_status: {
+		call: function () {
+			const ctx = uci_cursor();
+			const procs = proc_scan();
+			const status = api_status();
+			const state = read_line('/tmp/flclash-proxy.state') || 'off';
+			let proxy_mode = uci_get(ctx, 'proxy', 'mode');
+			if (index(PROXY_MODES, proxy_mode) < 0)
+				proxy_mode = 'off';
+			return {
+				running: procs.core,
+				enabled: service_enabled(),
+				api_running: procs.api,
+				bridge_running: procs.bridge,
+				proxy_running: status ? status.running === true : procs.core,
+				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_mode: uci_get(ctx, 'main', 'core_mode') || 'ipc',
+				core_version: (status && status.coreVersion) ? status.coreVersion : '',
+				api_version: (status && status.apiVersion) ? status.apiVersion : '',
+				proxy_mode: proxy_mode,
+				takeover: state,
+				ipv6: uci_get(ctx, 'proxy', 'ipv6') || 'proxy',
+				quic: uci_get(ctx, 'proxy', 'quic') || 'proxy',
+				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
+				api_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
+				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				webui_path: uci_get(ctx, 'webui', 'webui_path') || '/flclash/',
+				profile: (status && status.profile) ? status.profile : active_profile(),
+				outbound: status ? {
+					ip: status.outboundIp || '',
+					ip6: status.outboundIp6 || '',
+					country: status.countryCode || '',
+					org: status.organization || '',
+					quality: status.quality || null,
+					ipinfo: status.ipInfo || null
+				} : null,
+				memory: {
+					total_kb: meminfo('MemTotal'),
+					available_kb: meminfo('MemAvailable'),
+					core_kb: procs.core_mem_kb,
+					api_kb: procs.api_mem_kb
+				},
+				uptime: uptime_seconds(),
+				health: health_snapshot()
+			};
+		}
+	},
+
+	get_health: {
+		call: function () {
+			return health_snapshot();
+		}
+	},
+
+	get_runtime: {
+		call: function () {
+			const procs = proc_scan();
+			return {
+				mem: {
+					total_kb: meminfo('MemTotal'),
+					available_kb: meminfo('MemAvailable'),
+					free_kb: meminfo('MemFree'),
+					core_kb: procs.core_mem_kb,
+					api_kb: procs.api_mem_kb
+				},
+				uptime: uptime_seconds(),
+				load: trim(readfile('/proc/loadavg') || ''),
+				flash: trim(run('df -k /overlay 2>/dev/null | tail -n 1')),
+				tmpfs: trim(run('df -k /tmp 2>/dev/null | tail -n 1'))
+			};
+		}
+	},
+
+	get_versions: {
+		call: function () {
+			const ctx = uci_cursor();
+			const singbox = run('/usr/bin/sing-box version 2>/dev/null | head -n 1');
+			const sb_parts = split(trim(singbox), ' ');
+			const api_status_obj = api_status();
+			const stat_size = function (path) {
+				const st = lstat(path);
+				return (st && st.type == 'file') ? { size: st.size, mtime: st.mtime } : null;
+			};
+			return {
+				api: (api_status_obj && api_status_obj.apiVersion) ? api_status_obj.apiVersion : '',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				mihomo: core_version(),
+				singbox: (length(sb_parts) >= 3) ? sb_parts[2] : '',
+				geoip: stat_size(DATA_DIR + '/geoip-cn.srs'),
+				geosite: stat_size(DATA_DIR + '/geosite-cn.srs'),
+				ruleset_dir: DATA_DIR
+			};
+		}
+	},
+
+	get_logs: {
+		args: { lines: 'lines', keyword: 'keyword', source: 'source' },
+		call: function (req) {
+			let lines = 200;
+			let keyword = '';
+			let source = 'all';
+			if (req != null && req.args != null) {
+				if (req.args.lines != null && int(req.args.lines) > 0)
+					lines = (int(req.args.lines) > 800) ? 800 : int(req.args.lines);
+				if (req.args.keyword != null)
+					keyword = lc(trim('' + req.args.keyword));
+				if (req.args.source != null && match('' + req.args.source, /^(all|core|api)$/))
+					source = req.args.source;
+			}
+			let pattern = 'flclash|mihomo|sing-box';
+			if (source == 'api')
+				pattern = 'flclash-api';
+			else if (source == 'core')
+				pattern = 'mihomo|sing-box|flclash-core';
+			const raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + (lines * 3));
+			let out = [];
+			for (let line in split(raw, '\n')) {
+				line = rtrim(line);
+				if (length(line) == 0)
+					continue;
+				if (length(keyword) > 0 && index(lc(line), keyword) < 0)
+					continue;
+				push(out, line);
+			}
+			if (length(out) > lines) {
+				const start = length(out) - lines;
+				const trimmed = [];
+				for (let i = start; i < length(out); i++)
+					push(trimmed, out[i]);
+				out = trimmed;
+			}
+			return { lines: out };
+		}
+	},
+
+	get_connectivity: {
+		args: { site: 'site' },
+		call: function (req) {
+			const wanted = (req != null && req.args != null && req.args.site != null) ? '' + req.args.site : 'all';
+			const names = [];
+			if (wanted == 'all' || wanted == '')
+				for (let name in keys(SITES))
+					push(names, name);
+			else if (SITES[wanted] != null)
+				push(names, wanted);
+			else
+				return { error: 'unknown test site' };
+
+			let cmd = 'curl -sS --max-time 8 --connect-timeout 5 -o /dev/null -A "FlClash-LuCI" -w "%{url_effective} %{http_code} %{time_total}\\n"';
+			for (let name in names) {
+				const url = SITES[name];
+				cmd += ' ' + shquote(url + (index(url, '?') >= 0 ? '&' : '?') + 'flclash_probe=' + name);
+			}
+			const raw = run(cmd);
+			const by_site = {};
+			for (let line in split(raw, '\n')) {
+				const pair = match(line, /^([^ \t]+)[ \t]+([0-9]{3})[ \t]+([0-9.]+)/);
+				if (!pair)
+					continue;
+				const marker = match(pair[1], /flclash_probe=([A-Za-z]+)/);
+				if (!marker)
+					continue;
+				const code = int(pair[2]);
+				by_site[marker[1]] = {
+					site: marker[1],
+					result: (code >= 200 && code < 500),
+					code: code,
+					latency_ms: int(pair[3] * 1000)
+				};
+			}
+			const results = [];
+			for (let name in names) {
+				const r = by_site[name];
+				push(results, r ? r : { site: name, result: false, timed_out: true, latency_ms: 0 });
+			}
+			return { results: results };
+		}
+	},
+
+	get_outbound: {
+		call: function () {
+			const status = api_status();
+			if (status == null)
+				return { error: 'flclash-api is not running' };
+			return {
+				ip: status.outboundIp || '',
+				ip6: status.outboundIp6 || '',
+				country: status.countryCode || '',
+				org: status.organization || '',
+				quality: status.quality || null,
+				ipinfo: status.ipInfo || null
+			};
+		}
+	},
+
+	get_config: {
+		call: function () {
+			const ctx = uci_cursor();
+			return {
+				enabled: uci_get(ctx, 'main', 'enabled') == '1',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_mode: uci_get(ctx, 'main', 'core_mode') || 'ipc',
+				mode: uci_get(ctx, 'main', 'mode') || 'rule',
+				log_level: uci_get(ctx, 'main', 'log_level') || 'warning',
+				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
+				controller: uci_get(ctx, 'main', 'external_controller') || '127.0.0.1:9097',
+				proxy: {
+					mode: uci_get(ctx, 'proxy', 'mode') || 'off',
+					ipv6: uci_get(ctx, 'proxy', 'ipv6') || 'proxy',
+					quic: uci_get(ctx, 'proxy', 'quic') || 'proxy',
+					acl_mode: uci_get(ctx, 'proxy', 'acl_mode') || 'all',
+					acl_ip: uci_list(ctx, 'proxy', 'acl_ip'),
+					acl_ip6: uci_list(ctx, 'proxy', 'acl_ip6'),
+					acl_mac: uci_list(ctx, 'proxy', 'acl_mac'),
+					bypass_cidr: uci_list(ctx, 'proxy', 'bypass_cidr'),
+					bypass_cidr6: uci_list(ctx, 'proxy', 'bypass_cidr6'),
+					bypass_port: uci_list(ctx, 'proxy', 'bypass_port'),
+					local_takeover: uci_get(ctx, 'proxy', 'local_takeover') != '0',
+					auto_disable_offload: uci_get(ctx, 'proxy', 'auto_disable_offload') != '0'
+				},
+				dns: {
+					split: uci_get(ctx, 'dns', 'split') != '0',
+					mode: uci_get(ctx, 'dns', 'mode') || 'fake-ip',
+					domestic_dns: uci_list(ctx, 'dns', 'domestic_dns'),
+					foreign_dns: uci_list(ctx, 'dns', 'foreign_dns'),
+					bootstrap_dns: uci_list(ctx, 'dns', 'bootstrap_dns')
+				},
+				mem_limit: uci_get(ctx, 'main', 'mem_limit'),
+				gc_percent: uci_get(ctx, 'main', 'gc_percent')
+			};
+		}
+	},
+
+	get_system_proxy: {
+		call: function () {
+			const ctx = uci_cursor();
+			const procs = proc_scan();
+			return {
+				backend: 'flclash',
+				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
+				clash_api_port: int(uci_get(ctx, 'main', 'clash_api_port')) || 9097,
+				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				running: procs.core,
+				proxy_mode: uci_get(ctx, 'proxy', 'mode') || 'off',
+				takeover: read_line('/tmp/flclash-proxy.state') || 'off',
+				read_only: true
+			};
+		}
+	},
+
+	webui_token: {
+		call: function () {
+			const ctx = uci_cursor();
+			const secret = read_line(SECRET_FILE);
+			if (length(secret) < 16)
+				return { code: 1, error: 'API secret is missing; restart the service or reinstall' };
+			const token = mint_jump_token();
+			if (length(token) < 16)
+				return { code: 1, error: 'failed to mint a jump token' };
+			let path = uci_get(ctx, 'webui', 'webui_path') || '/flclash/';
+			if (substr(path, 0, 1) != '/')
+				path = '/' + path;
+			if (substr(path, length(path) - 1) != '/')
+				path += '/';
+			return {
+				code: 0,
+				token: token,
+				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				webui_path: path,
+				api_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098)
+			};
+		}
+	},
+
+	set_service: {
+		args: { action: 'action' },
+		call: function (req) {
+			const action = (req != null && req.args != null) ? req.args.action : null;
+			if (action != 'start' && action != 'stop' && action != 'restart')
+				return { error: 'unknown action' };
+			const ctx = uci_cursor();
+			if (action == 'start') {
+				uci_set(ctx, 'main', 'enabled', '1');
+				ctx.commit('flclash');
+				system('/etc/init.d/flclash reload >/dev/null 2>&1');
+			} else if (action == 'stop') {
+				uci_set(ctx, 'main', 'enabled', '0');
+				ctx.commit('flclash');
+				system('/etc/init.d/flclash reload >/dev/null 2>&1');
+			} else {
+				uci_set(ctx, 'main', 'enabled', '1');
+				ctx.commit('flclash');
+				system('/etc/init.d/flclash restart >/dev/null 2>&1');
+			}
+			return { ok: true, action: action };
+		}
+	},
+
+	save_client: {
+		args: { options: {} },
+		call: function (req) {
+			const opts = (req != null && req.args != null) ? req.args.options : null;
+			if (type(opts) !== 'object' || opts == null)
+				return { error: 'missing options object' };
+			const ctx = uci_cursor();
+
+			if (opts.core_type != null) {
+				if (index(CORE_TYPES, '' + opts.core_type) < 0)
+					return { error: 'unknown core type' };
+				uci_set(ctx, 'main', 'core_type', opts.core_type);
+				uci_set(ctx, 'main', 'core_mode', 'cli');
+			}
+			if (opts.mode != null) {
+				if (index(RUN_MODES, '' + opts.mode) < 0)
+					return { error: 'unknown routing mode' };
+				uci_set(ctx, 'main', 'mode', opts.mode);
+			}
+			if (opts.log_level != null) {
+				if (index(['silent', 'error', 'warning', 'info', 'debug'], '' + opts.log_level) < 0)
+					return { error: 'unknown log level' };
+				uci_set(ctx, 'main', 'log_level', opts.log_level);
+			}
+			if (opts.mixed_port != null) {
+				if (!valid_port(opts.mixed_port))
+					return { error: 'invalid mixed port' };
+				uci_set(ctx, 'main', 'mixed_port', int(opts.mixed_port));
+			}
+			if (opts.proxy_mode != null) {
+				if (index(PROXY_MODES, '' + opts.proxy_mode) < 0)
+					return { error: 'unknown proxy mode' };
+				uci_set(ctx, 'proxy', 'mode', opts.proxy_mode);
+				uci_set(ctx, 'proxy', 'enabled', opts.proxy_mode == 'off' ? '0' : '1');
+				if (opts.proxy_mode != 'off')
+					uci_set(ctx, 'main', 'enabled', '1');
+			}
+			if (opts.ipv6 != null) {
+				if (index(IPV6_MODES, '' + opts.ipv6) < 0)
+					return { error: 'unknown IPv6 policy' };
+				uci_set(ctx, 'proxy', 'ipv6', opts.ipv6);
+				uci_set(ctx, 'proxy', 'filter_aaaa', opts.ipv6 == 'off' ? '1' : '0');
+			}
+			if (opts.quic != null) {
+				if (index(QUIC_MODES, '' + opts.quic) < 0)
+					return { error: 'unknown QUIC policy' };
+				uci_set(ctx, 'proxy', 'quic', opts.quic);
+			}
+			if (opts.acl_mode != null) {
+				if (index(ACL_MODES, '' + opts.acl_mode) < 0)
+					return { error: 'unknown ACL mode' };
+				uci_set(ctx, 'proxy', 'acl_mode', opts.acl_mode);
+				if (opts.acl_mode == 'allow' &&
+				    length(uci_list(ctx, 'proxy', 'acl_ip')) == 0 &&
+				    length(uci_list(ctx, 'proxy', 'acl_mac')) == 0 &&
+				    length(uci_list(ctx, 'proxy', 'acl_ip6')) == 0)
+					return { error: 'whitelist mode needs at least one IP or MAC' };
+			}
+			const lists = [
+				['acl_ip', opts.acl_ip, valid_acl_ip, 256],
+				['acl_ip6', opts.acl_ip6, valid_cidr6, 256],
+				['acl_mac', opts.acl_mac, valid_mac, 256],
+				['bypass_cidr', opts.bypass_cidr, function (v) { return valid_ipv4(v) || valid_cidr4(v); }, 256],
+				['bypass_cidr6', opts.bypass_cidr6, valid_cidr6, 256],
+				['bypass_port', opts.bypass_port, valid_bypass_port, 256]
+			];
+			for (let entry in lists) {
+				if (opts[entry[0]] == null)
+					continue;
+				const values = str_list(opts[entry[0]], entry[2], entry[3]);
+				if (values == null)
+					return { error: 'list ' + entry[0] + ' contains an invalid entry' };
+				uci_replace_list(ctx, 'proxy', entry[0], values);
+			}
+			if (opts.local_takeover != null)
+				uci_set(ctx, 'proxy', 'local_takeover', opts.local_takeover ? '1' : '0');
+			if (opts.auto_disable_offload != null)
+				uci_set(ctx, 'proxy', 'auto_disable_offload', opts.auto_disable_offload ? '1' : '0');
+
+			if (opts.dns != null && type(opts.dns) === 'object') {
+				const dns = opts.dns;
+				if (dns.split != null)
+					uci_set(ctx, 'dns', 'split', dns.split ? '1' : '0');
+				if (dns.mode != null) {
+					if (index(DNS_MODES, '' + dns.mode) < 0)
+						return { error: 'unknown DNS mode' };
+					uci_set(ctx, 'dns', 'mode', dns.mode);
+				}
+				for (let key in ['domestic_dns', 'foreign_dns', 'bootstrap_dns']) {
+					if (dns[key] == null)
+						continue;
+					const values = str_list(dns[key], function (v) {
+						return match(v, /^(https?|tls|quic):\/\/[^ \t]+$/) || valid_ipv4(v);
+					}, 16);
+					if (values == null)
+						return { error: 'invalid DNS server list' };
+					uci_replace_list(ctx, 'dns', key, values);
+				}
+			}
+			ctx.commit('flclash');
+			if (opts.apply !== false)
+				system('/etc/init.d/flclash reload >/dev/null 2>&1');
+			return { ok: true };
+		}
+	},
+
+	save_dns: {
+		args: { dns: {} },
+		call: function (req) {
+			const dns = (req != null && req.args != null) ? req.args.dns : null;
+			if (type(dns) !== 'object' || dns == null)
+				return { error: 'missing dns object' };
+			const res = api_body('/config', { dns: dns }, 'PUT');
+			return task_result(res);
+		}
+	},
+
+	apply: {
+		call: function () {
+			const rc = system('/etc/init.d/flclash reload >/dev/null 2>&1');
+			return (rc == 0) ? { ok: true } : { error: 'service reload failed with exit code ' + rc };
+		}
+	},
+
+	switch_core: {
+		args: { core: 'core' },
+		call: function (req) {
+			const core = (req != null && req.args != null) ? req.args.core : null;
+			if (index(CORE_TYPES, '' + core) < 0)
+				return { error: 'unknown core type' };
+			const res = api_body('/core/switch', { core: core });
+			if (!res.error)
+				return task_result(res);
+			/* API down: persist the choice; preflight runs on next start. */
+			const ctx = uci_cursor();
+			uci_set(ctx, 'main', 'core_type', core);
+			uci_set(ctx, 'main', 'core_mode', 'cli');
+			ctx.commit('flclash');
+			system('/etc/init.d/flclash reload >/dev/null 2>&1');
+			return { ok: true, fallback: true };
+		}
+	},
+
+	update_core: {
+		args: { core: 'core' },
+		call: function (req) {
+			const core = (req != null && req.args != null) ? req.args.core : 'mihomo';
+			if (index(CORE_TYPES, '' + core) < 0)
+				return { error: 'unknown core type' };
+			return task_result(api_body('/core/update', { core: core }));
+		}
+	},
+
+	update_geo: {
+		call: function () {
+			return task_result(api_body('/system/geo', {}));
+		}
+	},
+
+	get_update_status: {
+		call: function () {
+			const ctx = uci_cursor();
+			return {
+				state: read_line('/tmp/flclash-update.state') || 'idle',
+				log: (readfile('/tmp/flclash-update.log') || ''),
+				geo_state: read_line('/tmp/flclash-geo.state') || 'idle',
+				geo_log: (readfile('/tmp/flclash-geo.log') || ''),
+				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_version: core_version()
+			};
+		}
+	},
+
+	list_profiles: {
+		call: function () {
+			const res = api_get('/profiles');
+			if (res.error)
+				return { error: res.error };
+			return { profiles: (type(res.data) === 'array') ? res.data : [] };
+		}
+	},
+
+	get_profile_raw: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			if (!valid_id(id))
+				return { error: 'invalid profile id' };
+			const res = api_get('/profiles/' + id + '/raw');
+			if (res.error)
+				return { error: res.error };
+			return { text: (type(res.data) === 'object' && res.data.text != null) ? res.data.text : '' };
+		}
+	},
+
+	import_profile: {
+		args: { url: 'url', user_agent: 'user_agent' },
+		call: function (req) {
+			const url = (req != null && req.args != null) ? req.args.url : null;
+			if (!valid_url(url))
+				return { error: 'only http(s) subscriptions or supported share links are accepted' };
+			const body = { url: url };
+			if (req.args.user_agent != null && length('' + req.args.user_agent) < 256)
+				body.userAgent = '' + req.args.user_agent;
+			return task_result(api_body('/profiles/import', body));
+		}
+	},
+
+	import_local_profile: {
+		args: { name: 'name', text: 'text' },
+		call: function (req) {
+			const body = {
+				name: (req != null && req.args != null && req.args.name != null) ? '' + req.args.name : 'local',
+				text: (req != null && req.args != null) ? '' + req.args.text : ''
+			};
+			if (length(body.text) < 1 || length(body.text) > 8 * 1024 * 1024)
+				return { error: 'content is empty or larger than 8 MiB' };
+			return task_result(api_body('/profiles/import-local', body));
+		}
+	},
+
+	update_profile: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			if (!valid_id(id))
+				return { error: 'invalid profile id' };
+			return task_result(api_body('/profiles/' + id + '/update', {}));
+		}
+	},
+
+	update_all_profiles: {
+		call: function () {
+			return task_result(api_body('/profiles/update-all', {}));
+		}
+	},
+
+	apply_profile: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			if (!valid_id(id))
+				return { error: 'invalid profile id' };
+			return task_result(api_body('/profiles/' + id + '/apply', {}));
+		}
+	},
+
+	patch_profile: {
+		args: { id: 'id', patch: {} },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			const patch = (req != null && req.args != null) ? req.args.patch : null;
+			if (!valid_id(id) || type(patch) !== 'object' || patch == null)
+				return { error: 'invalid request' };
+			if (patch.interval != null && (int(patch.interval) < 0 || int(patch.interval) > 7 * 86400))
+				return { error: 'invalid auto-update interval' };
+			if (patch.timeout != null && (int(patch.timeout) < 5 || int(patch.timeout) > 300))
+				return { error: 'invalid download timeout' };
+			return task_result(api_body('/profiles/' + id, patch, 'PATCH'));
+		}
+	},
+
+	delete_profile: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			if (!valid_id(id))
+				return { error: 'invalid profile id' };
+			return task_result(api_request('DELETE', '/profiles/' + id, null, null));
+		}
+	},
+
+	save_profile_raw: {
+		args: { id: 'id', text: 'text' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? req.args.id : null;
+			const text = (req != null && req.args != null) ? '' + req.args.text : '';
+			if (!valid_id(id))
+				return { error: 'invalid profile id' };
+			if (length(text) < 1 || length(text) > 8 * 1024 * 1024)
+				return { error: 'content is empty or larger than 8 MiB' };
+			return task_result(api_body('/profiles/' + id + '/raw', { text: text }, 'PUT'));
+		}
+	},
+
+	list_proxies: {
+		call: function () {
+			const res = api_get('/proxies');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	select_proxy: {
+		args: { group: 'group', name: 'name' },
+		call: function (req) {
+			const group = (req != null && req.args != null) ? '' + req.args.group : '';
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (length(group) == 0 || length(name) == 0 || length(group) > 256 || length(name) > 256)
+				return { error: 'invalid proxy group or node' };
+			return task_result(api_body('/proxies/select', { group: group, name: name }));
+		}
+	},
+
+	test_proxy: {
+		args: { name: 'name', group: 'group' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (length(name) == 0 || length(name) > 256)
+				return { error: 'invalid node name' };
+			const body = { name: name };
+			if (req.args.group != null)
+				body.group = '' + req.args.group;
+			return task_result(api_body('/proxies/delay', body));
+		}
+	},
+
+	test_group: {
+		args: { group: 'group' },
+		call: function (req) {
+			const group = (req != null && req.args != null) ? '' + req.args.group : '';
+			if (length(group) == 0 || length(group) > 256)
+				return { error: 'invalid proxy group' };
+			return task_result(api_body('/proxies/group-delay', { group: group }));
+		}
+	},
+
+	list_rules: {
+		call: function () {
+			const res = api_get('/rules');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	list_rule_providers: {
+		call: function () {
+			const res = api_get('/providers/rules');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	update_rule_provider: {
+		args: { name: 'name' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (!valid_name(name))
+				return { error: 'invalid rule provider name' };
+			return task_result(api_body('/providers/rules/' + name + '/update', {}));
+		}
+	},
+
+	update_proxy_provider: {
+		args: { name: 'name' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (!valid_name(name))
+				return { error: 'invalid proxy provider name' };
+			return task_result(api_body('/providers/proxies/' + name + '/update', {}));
+		}
+	},
+
+	get_dns_config: {
+		call: function () {
+			const res = api_get('/dns/config');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	query_dns: {
+		args: { name: 'name', type: 'type' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			const qtype = (req != null && req.args != null && req.args.type != null) ? '' + req.args.type : 'A';
+			if (length(name) == 0 || length(name) > 253 || !match(name, /^[A-Za-z0-9._-]+$/))
+				return { error: 'invalid domain name' };
+			if (index(['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'NS', 'SRV'], qtype) < 0)
+				return { error: 'invalid record type' };
+			const res = api_get('/dns/resolve?name=' + name + '&type=' + qtype);
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	list_dns_queries: {
+		call: function () {
+			const res = api_get('/dns/queries');
+			if (res.error)
+				return { error: res.error };
+			return { queries: (type(res.data) === 'array') ? res.data : [] };
+		}
+	},
+
+	flush_dns: {
+		call: function () {
+			return task_result(api_body('/dns/flush', {}));
+		}
+	},
+
+	close_connection: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? '' + req.args.id : '';
+			if (length(id) == 0 || length(id) > 128 || !match(id, /^[A-Za-z0-9_.:-]+$/))
+				return { error: 'invalid connection id' };
+			return task_result(api_request('DELETE', '/connections/' + id, null, null));
+		}
+	},
+
+	save_acl: {
+		args: { acl: {} },
+		call: function (req) {
+			const acl = (req != null && req.args != null) ? req.args.acl : null;
+			if (type(acl) !== 'object' || acl == null)
+				return { error: 'missing acl object' };
+			const checks = {
+				ips: valid_acl_ip,
+				macs: valid_mac,
+				bypassCidrs: function (v) { return valid_ipv4(v) || valid_cidr4(v) || valid_cidr6(v); },
+				bypassPorts: valid_bypass_port
+			};
+			const body = {};
+			for (let key in keys(checks)) {
+				if (acl[key] == null)
+					continue;
+				const values = str_list(acl[key], checks[key], 256);
+				if (values == null)
+					return { error: 'ACL list ' + key + ' contains an invalid entry' };
+				body[key] = values;
+			}
+			if (acl.mode != null) {
+				if (index(ACL_MODES, '' + acl.mode) < 0)
+					return { error: 'unknown ACL mode' };
+				body.mode = acl.mode;
+			}
+			if (acl.localTakeover != null)
+				body.localTakeover = !!acl.localTakeover;
+			return task_result(api_body('/proxy/acl', body, 'PUT'));
+		}
+	},
+
+	save_mixin: {
+		args: { text: 'text' },
+		call: function (req) {
+			const text = (req != null && req.args != null) ? '' + req.args.text : '';
+			if (length(text) > 1024 * 1024)
+				return { error: 'mixin exceeds 1 MiB' };
+			return task_result(api_body('/mixin', { text: text }, 'PUT'));
+		}
+	},
+
+	validate_config: {
+		args: { text: 'text' },
+		call: function (req) {
+			const text = (req != null && req.args != null) ? '' + req.args.text : '';
+			if (length(text) > 8 * 1024 * 1024)
+				return { error: 'config exceeds 8 MiB' };
+			return task_result(api_body('/config/validate', { text: text }));
+		}
+	},
+
+	get_mixin: {
+		call: function () {
+			const res = api_get('/mixin');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	list_snapshots: {
+		call: function () {
+			const res = api_get('/backup');
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	create_snapshot: {
+		args: { label: 'label' },
+		call: function (req) {
+			let label = 'manual';
+			if (req != null && req.args != null && req.args.label != null && length('' + req.args.label) <= 64)
+				label = '' + req.args.label;
+			return task_result(api_body('/backup', { label: label }));
+		}
+	},
+
+	restore_snapshot: {
+		args: { name: 'name' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (!valid_name(name))
+				return { error: 'invalid snapshot name' };
+			return task_result(api_body('/backup/restore', { name: name }));
+		}
+	},
+
+	delete_snapshot: {
+		args: { name: 'name' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			if (!valid_name(name))
+				return { error: 'invalid snapshot name' };
+			return task_result(api_request('DELETE', '/backup/' + name, null, null));
+		}
+	},
+
+	upload_snapshot: {
+		call: function () {
+			const st = lstat(UPLOAD_FILE);
+			if (!st || st.type != 'file' || st.size <= 0)
+				return { error: 'uploaded file is missing' };
+			if (st.size > 24 * 1024 * 1024)
+				return { error: 'backup exceeds 24 MiB' };
+			const res = api_request('POST', '/backup/upload', null, 'application/gzip', UPLOAD_FILE);
+			system('rm -f ' + UPLOAD_FILE);
+			return task_result(res);
+		}
+	},
+
+	get_task: {
+		args: { id: 'id' },
+		call: function (req) {
+			const id = (req != null && req.args != null) ? '' + req.args.id : '';
+			if (!valid_id(id))
+				return { error: 'invalid task id' };
+			const res = api_get('/tasks/' + id);
+			if (res.error)
+				return { error: res.error };
+			return res.data;
+		}
+	},
+
+	clean_logs: {
+		call: function () {
+			for (let name in ['core.log', 'singbox.log', 'api.log'])
+				system('rm -f ' + shquote(RUN_DIR + '/' + name));
+			return { ok: true };
+		}
+	}
+};
+
+return { flclash: methods };

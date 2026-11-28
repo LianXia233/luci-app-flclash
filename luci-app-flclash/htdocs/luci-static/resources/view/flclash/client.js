@@ -1,0 +1,292 @@
+/*
+ * FlClash — Client Settings.
+ *
+ * Native LuCI form: UCI is the source of truth, so "Save & Apply" persists the
+ * options and the procd reload trigger restarts only what changed. The runtime
+ * status strip is polled through the rpcd object.
+ */
+'use strict';
+'require view';
+'require form';
+'require uci';
+'require ui';
+'require poll';
+'require dom';
+'require flclash as fc';
+
+const V4_DATATYPE = 'or(ip4addr, cidr4)';
+const V6_DATATYPE = 'or(ip6addr, cidr6)';
+
+function validPortRange(value) {
+	if (!value)
+		return true;
+	return /^([0-9]{1,5})(-[0-9]{1,5})?$/.test(value) &&
+		Number(value.split('-')[0]) >= 1 && Number(value.split('-')[0]) <= 65535 &&
+		(!value.includes('-') || Number(value.split('-')[1]) <= 65535);
+}
+
+function serviceStrip(status, container) {
+	const render = (s) => {
+		const running = !!(s && s.running);
+		const enabled = !!(s && s.enabled);
+		const takeover = (s && s.takeover) || 'off';
+		dom.content(container, E('div', { 'class': 'cbi-section', 'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' }, [
+			E('span', { 'class': 'label ' + (running ? 'success' : 'warning') },
+				running ? _('Core running') : _('Core stopped')),
+			E('span', { 'class': 'label ' + (enabled ? 'success' : '') },
+				enabled ? _('Boot enabled') : _('Boot disabled')),
+			E('span', { 'class': 'label ' + (takeover === 'off' ? '' : 'success') },
+				_('Takeover: %s').format(takeover === 'tun' ? _('TUN') : (takeover === 'on' ? _('Redirect/TPROXY') : _('Off')))),
+			E('span', {}, _('Core: %s').format((s && s.core_type) || 'mihomo') + ' ' + ((s && s.core_version) || '—')),
+			E('span', {}, _('Mixed port: %d').format((s && s.mixed_port) || 7892)),
+			E('span', { 'style': 'flex:1' }),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'click': ui.createHandlerFn(this, () => fc.openWebui())
+			}, [ _('Open WebUI') ])
+		]));
+	};
+	render(status);
+	return container;
+}
+
+return view.extend({
+	load: function () {
+		return Promise.all([
+			uci.load('flclash'),
+			L.resolveDefault(fc.status(), {})
+		]);
+	},
+
+	render: function (data) {
+		const status = data[1] || {};
+		let m, s, o, ss, so, enhancedOption;
+
+		m = new form.Map('flclash', _('FlClash — Client Settings'),
+			_('Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply.'));
+
+		s = m.section(form.NamedSection, 'main', 'flclash');
+		s.anonymous = true;
+		s.tab('service', _('Service'));
+		s.tab('access', _('Access Control'));
+		s.tab('dns', _('Split DNS'));
+
+		o = s.taboption('service', form.DummyValue, '_status_strip');
+		const strip = E('div', {}, _('Collecting data...'));
+		o.render = function () {
+			return serviceStrip(status, strip);
+		};
+
+		o = s.taboption('service', form.Flag, 'enabled', _('Enable proxy core'),
+			_('Start the proxy core at boot. Turning it off keeps the WebUI backend running but stops the core.'));
+		o.default = '0';
+		o.rmempty = false;
+
+		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
+			_('mihomo is the bundled native-IPC core; sing-box must be installed from the status page.'));
+		o.value('mihomo', 'mihomo');
+		o.value('sing-box', 'sing-box');
+		o.default = 'mihomo';
+		o.rmempty = false;
+		o.write = function (section_id, value) {
+			this.super('write', [ section_id, value ]);
+			uci.set('flclash', 'main', 'core_mode', 'ipc');
+		};
+
+		o = s.taboption('service', form.ListValue, 'mode', _('Routing mode'));
+		o.value('rule', _('Rule'));
+		o.value('global', _('Global'));
+		o.value('direct', _('Direct'));
+		o.default = 'rule';
+		o.rmempty = false;
+
+		o = s.taboption('service', form.ListValue, 'log_level', _('Log level'));
+		for (const level of fc.MODES.log)
+			o.value(level, level);
+		o.default = 'warning';
+		o.rmempty = false;
+
+		o = s.taboption('service', form.Value, 'mixed_port', _('Mixed port'),
+			_('Single HTTP/SOCKS port exposed to the LAN while the core is running.'));
+		o.datatype = 'port';
+		o.default = '7892';
+		o.rmempty = false;
+
+		/* Proxy section: transparent takeover lives in its own UCI section,
+		 * rendered inside this tab through a SectionValue. */
+		o = s.taboption('service', form.SectionValue, '_proxy', form.NamedSection, 'proxy', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.ListValue, 'mode', _('Transparent proxy mode'),
+			_('off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level.'));
+		so.value('off', _('Off'));
+		so.value('redirect', _('Redirect (TCP)'));
+		so.value('tproxy', _('TPROXY (TCP + UDP)'));
+		so.value('tun', _('TUN (virtual interface)'));
+		so.default = 'off';
+		so.rmempty = false;
+		so.write = function (section_id, value) {
+			this.super('write', [ section_id, value ]);
+			uci.set('flclash', 'proxy', 'enabled', value === 'off' ? '0' : '1');
+			if (value !== 'off')
+				uci.set('flclash', 'main', 'enabled', '1');
+		};
+
+		so = ss.option(form.ListValue, 'ipv6', _('IPv6 policy'),
+			_('off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover.'));
+		so.value('proxy', _('Proxy'));
+		so.value('off', _('Block / filter AAAA'));
+		so.value('direct', _('Direct'));
+		so.default = 'proxy';
+		so.rmempty = false;
+		so.write = function (section_id, value) {
+			this.super('write', [ section_id, value ]);
+			uci.set('flclash', 'proxy', 'filter_aaaa', value === 'off' ? '1' : '0');
+		};
+
+		so = ss.option(form.ListValue, 'quic', _('QUIC / UDP 443'));
+		so.value('proxy', _('Proxy'));
+		so.value('reject', _('Reject (force TCP fallback)'));
+		so.value('bypass', _('Bypass'));
+		so.default = 'proxy';
+		so.rmempty = false;
+
+		so = ss.option(form.Flag, 'local_takeover', _('Take over router traffic'),
+			_('Send the router’s own outbound TCP through the core.'));
+		so.default = '1';
+		so.rmempty = false;
+
+		so = ss.option(form.Flag, 'auto_disable_offload', _('Disable hardware offload while active'),
+			_('The fast path bypasses netfilter and makes REDIRECT fail for LAN TCP; the original value is restored on stop.'));
+		so.default = '1';
+		so.rmempty = false;
+
+		/* ------------------------------------------------------- Access Control */
+
+		o = s.taboption('access', form.SectionValue, '_acl', form.NamedSection, 'proxy', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.ListValue, 'acl_mode', _('LAN client mode'));
+		so.value('all', _('All clients'));
+		so.value('allow', _('Whitelist (only listed)'));
+		so.value('block', _('Blacklist (listed bypass)'));
+		so.default = 'all';
+		so.rmempty = false;
+
+		so = ss.option(form.DynamicList, 'acl_ip', _('Client IPv4 addresses / CIDRs'));
+		so.datatype = V4_DATATYPE;
+		so.depends('acl_mode', 'allow');
+		so.depends('acl_mode', 'block');
+		so.placeholder = '192.168.1.50';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'acl_ip6', _('Client IPv6 addresses / CIDRs'));
+		so.datatype = V6_DATATYPE;
+		so.depends('acl_mode', 'allow');
+		so.depends('acl_mode', 'block');
+		so.placeholder = 'fd00::2';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'acl_mac', _('Client MAC addresses'));
+		so.placeholder = 'aa:bb:cc:dd:ee:ff';
+		so.validate = function (section_id, value) {
+			if (!value)
+				return true;
+			return /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(value)
+				? true : _('Expecting: %s').format(_('valid MAC address'));
+		};
+		so.depends('acl_mode', 'allow');
+		so.depends('acl_mode', 'block');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bypass_cidr', _('Bypass destination IPv4 CIDRs'));
+		so.datatype = V4_DATATYPE;
+		so.placeholder = '10.10.0.0/16';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bypass_cidr6', _('Bypass destination IPv6 CIDRs'));
+		so.datatype = V6_DATATYPE;
+		so.placeholder = 'fd00:1::/64';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bypass_port', _('Bypass destination ports'));
+		so.placeholder = '25';
+		so.validate = function (section_id, value) {
+			return validPortRange(value) ? true : _('Expecting: %s').format(_('valid port or port range'));
+		};
+		so.rmempty = true;
+
+		/* ------------------------------------------------------------ Split DNS */
+
+		o = s.taboption('dns', form.SectionValue, '_dns', form.NamedSection, 'dns', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Flag, 'split', _('Enable split DNS'),
+			_('Domestic and private domains use the domestic resolvers; the rest use the foreign list.'));
+		so.default = '1';
+		so.rmempty = false;
+
+		/* Virtual option: the enhanced mode lives in config.yaml and is applied
+		 * through the local REST API, not UCI. */
+		so = ss.option(form.ListValue, '_enhanced_mode', _('Enhanced mode'));
+		enhancedOption = so;
+		so.value('fake-ip', _('Fake-IP'));
+		so.value('redir-host', _('Redir-Host'));
+		so.value('mixed', _('Mixed'));
+		so.cfgvalue = function () {
+			return (this._current || 'fake-ip');
+		};
+		so.write = function (section_id, value) {
+			this._current = value;
+			return fc.saveDns({ dns: { 'enhanced-mode': value } }).catch(() => {});
+		};
+		so.depends('split', '1');
+
+		so = ss.option(form.DynamicList, 'domestic_dns', _('Domestic DNS servers'));
+		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || /^[0-9.]+$/.test(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'foreign_dns', _('Foreign DNS servers'));
+		so.placeholder = 'https://1.1.1.1/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || /^[0-9.]+$/.test(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS (plain IPs)'));
+		so.placeholder = '223.5.5.5';
+		so.validate = function (section_id, value) {
+			return (!value || /^[0-9.]+$/.test(value))
+				? true : _('Expecting: %s').format(_('plain IP address'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DummyValue, '_dns_note');
+		so.cfgvalue = function () {
+			return _('Fake-IP range, fallback filters and nameserver-policy live on the Advanced page.');
+		};
+
+		/* Enhanced-mode current value comes from the API; refresh it once. */
+		return L.resolveDefault(fc.getConfig(), {}).then((cfg) => {
+			const dnsMode = (cfg && cfg.dns && cfg.dns.mode) ? cfg.dns.mode : null;
+			if (dnsMode)
+				enhancedOption._current = dnsMode;
+			return m.render();
+		}).then((node) => {
+			const refresh = () => L.resolveDefault(fc.status(), {}).then((st) => {
+				serviceStrip(st, strip);
+			});
+			poll.add(refresh, 5);
+			refresh();
+			return node;
+		});
+	}
+});

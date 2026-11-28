@@ -421,6 +421,29 @@ struct SessionConfig {
     version: i64,
 }
 
+/// Forward SIGTERM to the child (the Go core runs its ExitOnTermination
+/// cleanup: TUN policy routes, Meta device, listeners) and give it a grace
+/// period before the hard kill. Uses the `kill` applet instead of libc so no
+/// new dependency is added for one syscall.
+#[cfg(unix)]
+async fn graceful_stop(child: &mut Child) {
+    log("termination signal received; stopping core gracefully");
+    if let Some(pid) = child.id() {
+        let _ = std::process::Command::new("kill")
+            .arg("-TERM")
+            .arg(pid.to_string())
+            .status();
+    }
+    match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(_)) => log("core exited cleanly"),
+        _ => {
+            log("core did not exit within 5s; killing");
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+    }
+}
+
 /// One core lifetime: spawn -> connect -> handshake -> monitor.
 /// `core_addr` is argv[1] passed to the core (unix path or numeric TCP port).
 async fn run_once(
@@ -473,8 +496,35 @@ async fn run_once(
             serde_json::Value::Null, Duration::from_secs(60)).await?;
         log("listener.start ok - inbound ports + TUN are live");
 
-        let status = child.wait().await;
-        Err::<(), String>(format!("core exited: {:?}", status))
+        #[cfg(unix)]
+        {
+            let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(s) => s,
+                Err(e) => return Err(format!("signal register: {}", e)),
+            };
+            let mut intr = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
+                Ok(s) => s,
+                Err(e) => return Err(format!("signal register: {}", e)),
+            };
+            tokio::select! {
+                status = child.wait() => {
+                    Err::<(), String>(format!("core exited: {:?}", status))
+                }
+                _ = term.recv() => {
+                    graceful_stop(&mut child).await;
+                    Ok(())
+                }
+                _ = intr.recv() => {
+                    graceful_stop(&mut child).await;
+                    Ok(())
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let status = child.wait().await;
+            Err::<(), String>(format!("core exited: {:?}", status))
+        }
     }
     .await;
 
@@ -558,4 +608,9 @@ async fn main() {
         sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }
+
+    // A clean stop must not leave the IPC socket behind: proxy-rules.sh and
+    // the ownership sweep key off the socket path in argv.
+    let _ = std::fs::remove_file(&socket);
+    log("bridge stopped");
 }

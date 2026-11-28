@@ -1,0 +1,413 @@
+/*
+ * FlClash — Advanced Settings.
+ *
+ * One form.Map with tabs. The Runtime tab stores UCI keys consumed by the
+ * init script; DNS / Mixin / Rules / Backups are API-backed panels rendered
+ * through DummyValue options with their own immediate actions.
+ */
+'use strict';
+'require view';
+'require form';
+'require uci';
+'require ui';
+'require dom';
+'require poll';
+'require flclash as fc';
+
+/* ------------------------------------------------------------- DNS panel */
+
+function renderDnsPanel() {
+	const container = E('div', { 'class': 'cbi-section' });
+	const result = E('div', { 'class': 'cbi-section-descr' });
+	const inputs = {};
+	const self = this;
+
+	const build = (config) => {
+		const dns = (config && config.dns) || {};
+		const lines = (value) => Array.isArray(value) ? value.join('\n') : String(value || '');
+		const bool = (value) => value === true || value === '1' || value === 1;
+
+		const area = (key, label, desc, rows) => {
+			const input = E('textarea', {
+				'class': 'cbi-input-textarea', 'rows': rows || 4,
+				'style': 'width:100%;font-family:monospace'
+			});
+			input.value = lines(dns[key]);
+			inputs[key] = input;
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, label),
+				E('div', {}, [ input, desc ? E('small', {}, desc) : '' ])
+			]);
+		};
+
+		const flag = (key, label, checked) => {
+			const input = E('input', { 'type': 'checkbox' });
+			input.checked = !!checked;
+			inputs[key] = input;
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, label), input
+			]);
+		};
+
+		const policyInput = E('textarea', {
+			'class': 'cbi-input-textarea', 'rows': 5,
+			'style': 'width:100%;font-family:monospace',
+			'placeholder': 'example.org=https://1.1.1.1/dns-query\n*.cn=https://223.5.5.5/dns-query,https://doh.pub/dns-query'
+		});
+		const policy = dns['nameserver-policy'] || {};
+		const policyLines = [];
+		for (const domain of Object.keys(policy))
+			policyLines.push(domain + '=' + (Array.isArray(policy[domain]) ? policy[domain].join(',') : policy[domain]));
+		policyInput.value = policyLines.join('\n');
+		inputs['_policy'] = policyInput;
+
+		const ff = dns['fallback-filter'] || {};
+		const ipcidrInput = E('textarea', {
+			'class': 'cbi-input-textarea', 'rows': 3, 'style': 'width:100%;font-family:monospace'
+		});
+		ipcidrInput.value = lines(ff.ipcidr);
+		inputs['_ff_ipcidr'] = ipcidrInput;
+		const domainInput = E('textarea', {
+			'class': 'cbi-input-textarea', 'rows': 3, 'style': 'width:100%;font-family:monospace'
+		});
+		domainInput.value = lines(ff.domain);
+		inputs['_ff_domain'] = domainInput;
+		const geoCodeInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:6em' });
+		geoCodeInput.value = ff['geoip-code'] || 'CN';
+		inputs['_ff_code'] = geoCodeInput;
+
+		dom.content(container, [
+			area('fallback', _('Foreign fallback DNS'), null, 4),
+			area('direct-nameserver', _('Direct nameserver'), _('Resolves domains kept out of Fake-IP.'), 3),
+			area('proxy-server-nameserver', _('Proxy-server nameserver'), _('Resolves node hostnames without loops.'), 3),
+			area('default-nameserver', _('Bootstrap DNS (plain IPs)'), null, 2),
+			area('fake-ip-filter', _('Fake-IP filter'), null, 4),
+			flag('ipv6', _('DNS resolves AAAA'), bool(dns.ipv6)),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('nameserver-policy')), policyInput
+			]),
+			E('h3', {}, _('Fallback filter')),
+			flag('_ff_geoip', _('Filter foreign results by GeoIP'), ff.geoip !== false),
+			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('GeoIP code')), geoCodeInput ]),
+			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Polluted CIDRs')), ipcidrInput ]),
+			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Force fallback domains')), domainInput ]),
+			result,
+			E('div', { 'class': 'right' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': ui.createHandlerFn(self, () => save())
+				}, [ _('Save DNS') ])
+			])
+		]);
+	};
+
+	const splitList = (value) => fc.textToList(value);
+
+	function save() {
+		const policy = {};
+		for (const line of splitList(inputs['_policy'].value)) {
+			const pair = line.split('=', 2);
+			if (pair.length !== 2 || !pair[0].trim())
+				continue;
+			policy[pair[0].trim()] = splitList(pair[1]);
+		}
+		const patch = {
+			'fallback': splitList(inputs['fallback'].value),
+			'direct-nameserver': splitList(inputs['direct-nameserver'].value),
+			'proxy-server-nameserver': splitList(inputs['proxy-server-nameserver'].value),
+			'default-nameserver': splitList(inputs['default-nameserver'].value),
+			'fake-ip-filter': splitList(inputs['fake-ip-filter'].value),
+			'ipv6': inputs['ipv6'].checked,
+			'nameserver-policy': policy,
+			'fallback-filter': {
+				'geoip': inputs['_ff_geoip'].checked,
+				'geoip-code': (inputs['_ff_code'].value || 'CN').trim(),
+				'ipcidr': splitList(inputs['_ff_ipcidr'].value),
+				'domain': splitList(inputs['_ff_domain'].value)
+			}
+		};
+		return fc.run(fc.saveDns, { dns: patch }).then(() => {
+			fc.notifyOk(_('DNS advanced settings saved.'));
+			dom.content(result, '');
+		}).catch((error) => {
+			dom.content(result, E('p', {}, error.message));
+		});
+	}
+
+	L.resolveDefault(fc.dnsConfig(), {}).then((config) => build(config));
+
+	return E('div', { 'class': 'cbi-map' }, [
+		E('div', { 'class': 'cbi-section-descr' },
+			_('These fields are merged into the dns: block of the active profile; the split DNS lists on the client page are never overwritten.')),
+		container
+	]);
+}
+
+/* ----------------------------------------------------------- Mixin panel */
+
+function renderMixinPanel() {
+	const area = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 16, 'style': 'width:100%;font-family:monospace' });
+	const badge = E('span', { 'class': 'label' });
+	const result = E('div', { 'class': 'cbi-section-descr' });
+	const state = { saved: '' };
+
+	function paintBadge() {
+		dom.content(badge, area.value === state.saved ? _('Saved') : _('Unsaved changes'));
+	}
+
+	L.resolveDefault(fc.mixin(), {}).then((res) => {
+		state.saved = (res && res.text) || '';
+		area.value = state.saved;
+		paintBadge();
+	});
+
+	return E('div', { 'class': 'cbi-map' }, [
+		E('div', { 'class': 'cbi-section-descr' },
+			_('mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update.')),
+		E('div', { 'style': 'display:flex;gap:8px;align-items:center;margin-bottom:6px' }, [ badge, result ]),
+		area,
+		E('div', { 'class': 'right', 'style': 'margin-top:8px' }, [
+			E('button', {
+				'class': 'btn',
+				'click': ui.createHandlerFn(this, () => {
+					L.resolveDefault(fc.validateConfig({ text: area.value }), {}).then((res) => {
+						const base = (res && res.base) || {}, merged = (res && res.merged) || {};
+						dom.content(result, E('div', {}, [
+							E('strong', {}, _('Base: %s, merged: %s').format(
+								base.ok ? _('OK') : _('failed'), merged.ok ? _('OK') : _('failed'))),
+							(base.errors || []).map((e) => E('div', {}, e)),
+							(merged.errors || []).map((e) => E('div', {}, e))
+						]));
+					});
+				})
+			}, [ _('Validate') ]),
+			' ',
+			E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'click': ui.createHandlerFn(this, () => {
+					fc.run(fc.saveMixin, { text: area.value }).then(() => {
+						state.saved = area.value;
+						paintBadge();
+						fc.notifyOk(_('Mixin saved.'));
+					}).catch(fc.notifyError);
+				})
+			}, [ _('Save mixin') ])
+		])
+	]);
+}
+
+/* ----------------------------------------------------------- Rules panel */
+
+function renderRulesPanel() {
+	const table = E('table', { 'class': 'table' }, [
+		E('tr', { 'class': 'tr table-titles' }, [
+			E('th', { 'class': 'th' }, _('Provider')),
+			E('th', { 'class': 'th' }, _('Vehicle')),
+			E('th', { 'class': 'th' }, _('Behavior')),
+			E('th', { 'class': 'th' }, _('Rules')),
+			E('th', { 'class': 'th' }, _('Updated')),
+			E('th', { 'class': 'th cbi-section-actions' }, '')
+		])
+	]);
+	const body = E('tbody');
+	const rulesBody = E('tbody');
+	const search = E('input', { 'class': 'cbi-input-text', 'placeholder': _('Filter rules'), 'style': 'min-width:14rem' });
+	const controller = this;
+
+	function paintProviders(providers) {
+		const rows = (providers || []).map((provider) => E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td' }, provider.name),
+			E('td', { 'class': 'td' }, provider.vehicleType || ''),
+			E('td', { 'class': 'td' }, provider.behavior || ''),
+			E('td', { 'class': 'td' }, provider.ruleCount != null ? String(provider.ruleCount) : '—'),
+			E('td', { 'class': 'td' }, provider.updatedAt ? fc.fmtDate(provider.updatedAt) : '—'),
+			E('td', { 'class': 'td cbi-section-actions' },
+				String(provider.vehicleType || '').toUpperCase() === 'HTTP' ? E('button', {
+					'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(controller, () =>
+						fc.run(fc.updateRuleProvider, { name: provider.name }, 120000)
+							.then(() => refresh()).catch(fc.notifyError))
+				}, [ _('Update') ]) : '')
+		]));
+		dom.content(body, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td', 'colspan': 6 }, _('No rule providers (sing-box uses local .srs rule sets).'))
+		]) ]);
+	}
+
+	function paintRules(rules, keyword) {
+		const filtered = (rules || []).filter((rule) => !keyword ||
+			String(rule.payload || '').toLowerCase().includes(keyword) ||
+			String(rule.proxy || '').toLowerCase().includes(keyword) ||
+			String(rule.type || '').toLowerCase().includes(keyword));
+		const shown = filtered.slice(0, 200);
+		dom.content(rulesBody, shown.map((rule) => E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td' }, rule.type || ''),
+			E('td', { 'class': 'td' }, rule.payload || ''),
+			E('td', { 'class': 'td' }, rule.proxy || '')
+		])).concat(filtered.length > 200 ? [ E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
+		]) ] : [ E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td', 'colspan': 3 }, _('No rules.'))
+		]) ]));
+	}
+
+	function refresh() {
+		return Promise.all([
+			L.resolveDefault(fc.ruleProviders(), {}),
+			L.resolveDefault(fc.rules(), {})
+		]).then((res) => {
+			paintProviders((res[0] && res[0].providers) || []);
+			paintRules((res[1] && res[1].rules) || [], null);
+		});
+	}
+
+	search.addEventListener('input', () => {
+		L.resolveDefault(fc.rules(), {}).then((res) => paintRules((res && res.rules) || [], search.value.trim().toLowerCase()));
+	});
+
+	refresh();
+
+	return E('div', { 'class': 'cbi-map' }, [
+		E('div', { 'class': 'cbi-section' }, [ table ]),
+		E('div', { 'style': 'display:flex;gap:8px;align-items:center;margin:12px 0 6px' }, [
+			E('h3', { 'style': 'margin:0' }, _('Rules')),
+			search
+		]),
+		E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Type')),
+				E('th', { 'class': 'th' }, _('Rule')),
+				E('th', { 'class': 'th' }, _('Outbound'))
+			]),
+			rulesBody
+		])
+	]);
+}
+
+/* ---------------------------------------------------------- Backup panel */
+
+function renderBackupPanel() {
+	const body = E('tbody');
+	const controller = this;
+	const fileInput = E('input', { 'type': 'file', 'style': 'display:none', 'accept': '.gz,.tgz,.tar.gz' });
+
+	function paint(snapshots) {
+		const rows = (snapshots || []).map((snap) => E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td' }, [
+				snap.name,
+				String(snap.name || '').indexOf('pre-restore-') === 0
+					? E('span', { 'class': 'label', 'style': 'margin-left:6px' }, _('auto')) : ''
+			]),
+			E('td', { 'class': 'td' }, fc.fmtBytes(snap.size)),
+			E('td', { 'class': 'td' }, fc.fmtDate(snap.createdAt)),
+			E('td', { 'class': 'td cbi-section-actions' }, [
+				E('div', { 'style': 'display:flex;gap:4px;justify-content:flex-end' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(controller, () =>
+							ui.confirm(_('Restore snapshot'), _('The current config is snapshotted before restoring “%s”. Continue?').format(snap.name), () => {
+								fc.run(fc.restoreSnapshot, { name: snap.name }, 240000)
+									.then(() => { fc.notifyOk(_('Snapshot restored.')); return refresh(); })
+									.catch(fc.notifyError);
+							}))
+					}, [ _('Restore') ]),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						'click': ui.createHandlerFn(controller, () =>
+							ui.confirm(_('Delete snapshot'), _('Delete “%s”?').format(snap.name), () => {
+								fc.run(fc.deleteSnapshot, { name: snap.name })
+									.then(refresh).catch(fc.notifyError);
+							}))
+					}, [ _('Delete') ])
+				])
+			])
+		]));
+		dom.content(body, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td', 'colspan': 4 }, _('No snapshots. A snapshot covers config.yaml, profiles and mixin.'))
+		]) ]);
+	}
+
+	function refresh() {
+		return L.resolveDefault(fc.snapshots(), {}).then((res) => {
+			paint((res && res.snapshots) || []);
+		});
+	}
+
+	refresh();
+
+	return E('div', { 'class': 'cbi-map' }, [
+		fileInput,
+		E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap' }, [
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'click': ui.createHandlerFn(controller, () =>
+					fc.run(fc.createSnapshot, { label: 'manual' }, 120000).then(refresh).catch(fc.notifyError))
+			}, [ _('Create snapshot') ]),
+			E('button', {
+				'class': 'btn cbi-button',
+				'click': ui.createHandlerFn(controller, () => fileInput.click())
+			}, [ _('Upload & restore') ]),
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
+		]),
+		E('table', { 'class': 'table', 'style': 'margin-top:10px' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th' }, _('Name')),
+				E('th', { 'class': 'th' }, _('Size')),
+				E('th', { 'class': 'th' }, _('Created')),
+				E('th', { 'class': 'th cbi-section-actions' }, '')
+			]),
+			body
+		])
+	]);
+}
+
+/* ------------------------------------------------------------------ view */
+
+return view.extend({
+	render: function () {
+		let m, s, o;
+
+		m = new form.Map('flclash', _('FlClash — Advanced Settings'));
+
+		s = m.section(form.NamedSection, 'main', 'flclash');
+		s.anonymous = true;
+		s.tab('runtime', _('Runtime'));
+		s.tab('dns', _('DNS Advanced'));
+		s.tab('mixin', _('Mixin'));
+		s.tab('rules', _('Rules & Providers'));
+		s.tab('backup', _('Snapshots'));
+
+		o = s.taboption('runtime', form.Value, 'mem_limit', _('GOMEMLIMIT'),
+			_('Soft memory cap for the Go core, e.g. 128MiB. Empty = auto-detect from RAM size.'));
+		o.placeholder = 'auto';
+		o.rmempty = true;
+
+		o = s.taboption('runtime', form.Value, 'gc_percent', _('GOGC'),
+			_('Go GC target in percent. Lower values trade CPU for RAM on small routers.'));
+		o.placeholder = 'auto';
+		o.datatype = 'range(10,200)';
+		o.rmempty = true;
+
+		o = s.taboption('runtime', form.ListValue, 'tun_stack', _('TUN stack'),
+			_('mixed balances compatibility and throughput; gvisor is the safest on odd kernels.'));
+		o.value('mixed', 'mixed');
+		o.value('gvisor', 'gvisor');
+		o.value('system', 'system');
+		o.default = 'mixed';
+		o.rmempty = false;
+
+		o = s.taboption('dns', form.DummyValue, '_dnsadv');
+		o.render = L.bind(renderDnsPanel, this);
+
+		o = s.taboption('mixin', form.DummyValue, '_mixin');
+		o.render = L.bind(renderMixinPanel, this);
+
+		o = s.taboption('rules', form.DummyValue, '_rules');
+		o.render = L.bind(renderRulesPanel, this);
+
+		o = s.taboption('backup', form.DummyValue, '_backup');
+		o.render = L.bind(renderBackupPanel, this);
+
+		return m.render();
+	}
+});
