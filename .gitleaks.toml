@@ -1,0 +1,50 @@
+# gitleaks 配置
+#
+# 默认规则全部启用（密钥、私钥、JWT、云厂商 AK/SK、Slack/GitHub token 等），
+# 在此基础上补充 OpenWrt / Clash 生态里最容易误提交的三类：订阅 token、控制器 secret、路由登录口令。
+#
+# 本地用法：
+#   gitleaks git --redact -v            # 扫提交历史
+#   gitleaks detect --no-git --redact -v # 扫工作区
+#
+# 误报请加到下面的 allowlist，不要直接关规则。
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "clash-subscribe-token"
+description = "Clash / 机场订阅链接里的 token，泄露即可被他人拉取订阅"
+regex = '''(?i)[?&](token|key)=[A-Za-z0-9]{24,}'''
+entropy = 3.5
+keywords = ["token=", "key="]
+
+[[rules]]
+id = "flclash-controller-secret"
+description = "mihomo / flclash 控制器 secret（32 位十六进制），泄露即可接管内核 API"
+regex = '''(?i)(secret|api[_-]?secret)[\w"'\-]*\s*[:=]\s*["']?[0-9a-f]{32}'''
+entropy = 3.7
+keywords = ["secret", "api_secret", "api-secret"]
+
+[[rules]]
+id = "router-ssh-credential"
+description = "脚本里硬编码的路由登录口令（dropbear / LuCI root）"
+regex = '''(?i)(password|passwd|luci_password)\s*[:=]\s*["'][^"'\s$%{}<>]{6,}["']'''
+keywords = ["password", "passwd"]
+
+[allowlist]
+description = "测试夹具、文档截图与公开示例地址"
+paths = [
+  # 截图是二进制，gitleaks 不解析 OCR；这里只是避免以后扔进同名目录的文本被误扫
+  '''docs/screenshots/.*''',
+  # 本地构建产物，CI 里不存在，放行可把扫描时间从十几秒压到一秒级
+  '''flclash-api/target/.*''',
+  '''webui/node_modules/.*''',
+  '''.*\.lmo$''',
+]
+regexes = [
+  # RFC 6455 握手示例 nonce，出现在 flclash-api/src/ws_tests.rs
+  '''dGhlIHNhbXBsZSBub25jZQ==''',
+  # 文档里的网段示例
+  '''192\.168\.1\.0/24''',
+]

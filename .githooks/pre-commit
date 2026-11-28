@@ -1,0 +1,15 @@
+#!/bin/sh
+# 提交前密钥扫描（启用：git config core.hooksPath .githooks）
+# 未安装 gitleaks 时仅提示放行，CI 的 gitleaks 工作流仍会兜底。
+root="$(git rev-parse --show-toplevel)"
+
+if command -v gitleaks >/dev/null 2>&1; then
+  bin="gitleaks"
+elif [ -x "$root/scripts/gitleaks-bin" ]; then
+  bin="$root/scripts/gitleaks-bin"
+else
+  echo "gitleaks 未安装，跳过本地扫描（CI 会扫描全历史）"
+  exit 0
+fi
+
+exec "$bin" git --staged --redact --exit-code 1 --config "$root/.gitleaks.toml"

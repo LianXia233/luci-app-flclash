@@ -8,6 +8,7 @@
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/gitleaks.yml"><img alt="gitleaks" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/gitleaks.yml?style=flat-square&label=gitleaks"></a>
 
 [功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [透明代理](#透明代理状态机) · [配置](#配置项) · [API](#api-总览) · [构建](#构建) · [CI 与发布](#ci-与发布) · [兼容性](#兼容性与限制)
 
@@ -246,6 +247,20 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
 
 版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml` 一致（当前 `1.6.0`）。
 
+### 密钥扫描（gitleaks）
+
+仓库里不放任何个人设备信息：订阅链接与 token、控制器 `secret`、路由登录口令、真实出口 IP 都不入库，文档截图里的地址也换成占位值（如 `203.0.113.1`、`192.168.1.0/24`）。
+
+- **规则**：`.gitleaks.toml` —— 默认规则全开，另加 `clash-subscribe-token`、`flclash-controller-secret`、`router-ssh-credential` 三条；测试夹具与文档截图走 allowlist，不关规则。
+- **CI**：`.github/workflows/gitleaks.yml` —— push `main`、PR、每周一和手动触发都会扫**整段历史**（`--log-opts=--all`），命中即失败，SARIF 报告作为附件保留 7 天。
+- **本地**：
+
+```bash
+gitleaks git --config .gitleaks.toml --redact -v --log-opts=--all   # 扫提交历史
+gitleaks detect --no-git --config .gitleaks.toml --redact -v        # 扫工作区
+git config core.hooksPath .githooks                                  # 启用提交前拦截
+```
+
 ## 兼容性与限制
 
 - **固件**：OpenWrt **23.05.x / 24.10.x**（`.ipk`）、**25.12.x / SNAPSHOT**（`.apk`）、ImmortalWrt **25.12.2 / SNAPSHOT**（`.apk`）。
@@ -299,7 +314,7 @@ cat /tmp/flclash-proxy.state                                   # tun（失败会
 sysctl -w net.ipv6.conf.all.disable_ipv6=1   # 重启内核后 get_status.health.ipv6_disabled=true，转换器自动 IPv4-only
 
 # 5) ACL 与绕过（allow 白名单 / block 黑名单 / bypass_cidr）
-uci set flclash.proxy.acl_mode='allow'; uci add_list flclash.proxy.acl_ip='192.168.88.0/24'; uci commit flclash
+uci set flclash.proxy.acl_mode='allow'; uci add_list flclash.proxy.acl_ip='192.168.1.0/24'; uci commit flclash   # 改成你的 LAN 网段
 /usr/libexec/flclash/proxy-rules.sh reapply && nft list table inet flclash | grep -c 'ip saddr'
 
 # 6) 硬件卸载还原
