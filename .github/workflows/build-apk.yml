@@ -166,6 +166,7 @@ jobs:
 
           dl="$RUNNER_TEMP/mihomo"
           mkdir -p "$dl"
+          dl_file="$dl/$asset"          # $asset already ends in .gz
           fd=(--local -d "$dl" -o "$asset" -s 16)
           # GitHub reports `sha256:<hex>`; FluxDown expects `sha256=<hex>`.
           if [ -n "$digest" ] && [ "$digest" != "null" ]; then
@@ -175,12 +176,12 @@ jobs:
           fi
           fluxdown add "${fd[@]}" "$url"
 
-          got=$(stat -c%s "$dl/$asset.gz")
+          got=$(stat -c%s "$dl_file")
           if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
             [ "$got" = "$size" ] || { echo "size mismatch: $got != $size"; exit 1; }
           fi
 
-          gunzip -c "$dl/$asset.gz" > luci-app-flclash/root/usr/bin/mihomo
+          gunzip -c "$dl_file" > luci-app-flclash/root/usr/bin/mihomo
           chmod 0755 luci-app-flclash/root/usr/bin/mihomo
           f=luci-app-flclash/root/usr/bin/mihomo
           file "$f"
