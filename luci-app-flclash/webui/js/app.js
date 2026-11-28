@@ -89,20 +89,83 @@
     slider.style.transform = 'translateX(' + offset + 'px)';
   }
 
-  function applyTheme(theme) {
-    const next = theme || cfg.theme;
-    cfg.theme = next;
-    document.documentElement.setAttribute('data-theme', next);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', next === 'dark' ? '#0b0b0d' : '#eef0f3');
-    try { window.localStorage.setItem('flclash.theme', next); } catch (error) { /* ignore */ }
-    const toggle = document.getElementById('rail-theme');
-    if (toggle) toggle.innerHTML = icon('theme');
+  /* Theme is a 3-state preference: light / dark / auto (follow the OS).
+   * `data-theme` always carries the resolved palette so the CSS stays a plain
+   * two-branch switch; the preference itself is persisted and shown on the
+   * buttons (header + rail) and in the settings segmented control. */
+  const THEME_MODES = ['light', 'dark', 'auto'];
+  const THEME_LABEL = { light: '亮色', dark: '暗色', auto: '自动' };
+  const THEME_GLYPH = { light: 'sun', dark: 'theme', auto: 'auto' };
+  let themeMedia = null;
+
+  function themePref() {
+    const pref = cfg.theme;
+    return THEME_MODES.indexOf(pref) >= 0 ? pref : 'light';
   }
 
-  function setTheme(theme) {
-    applyTheme(theme);
-    if (current === 'settings') renderView('settings', true);
+  function resolveTheme(pref) {
+    if (pref !== 'auto') return pref;
+    try {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch (error) { return 'light'; }
+  }
+
+  function onSystemTheme() {
+    if (themePref() !== 'auto') return;
+    paintTheme(themePref(), true);
+  }
+
+  function watchAutoTheme() {
+    if (themeMedia) {
+      if (themeMedia.removeEventListener) themeMedia.removeEventListener('change', onSystemTheme);
+      themeMedia = null;
+    }
+    if (themePref() !== 'auto' || !window.matchMedia) return;
+    themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+    if (themeMedia.addEventListener) themeMedia.addEventListener('change', onSystemTheme);
+  }
+
+  function paintTheme(pref, silent) {
+    const resolved = resolveTheme(pref);
+    document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-theme-pref', pref);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0b0b0d' : '#eef0f3');
+    const head = document.getElementById('theme-cycle');
+    if (head) {
+      head.setAttribute('data-icon', THEME_GLYPH[pref]);
+      head.innerHTML = icon(THEME_GLYPH[pref]);
+      head.setAttribute('aria-label', '主题：' + THEME_LABEL[pref] + '，点击切换');
+      head.setAttribute('title', '主题：' + THEME_LABEL[pref] + ' · 点击切换');
+    }
+    const rail = document.getElementById('rail-theme');
+    if (rail) {
+      rail.setAttribute('data-icon', THEME_GLYPH[pref]);
+      rail.innerHTML = icon(THEME_GLYPH[pref]);
+      rail.setAttribute('aria-label', '切换主题（当前：' + THEME_LABEL[pref] + '）');
+      rail.setAttribute('title', '当前主题：' + THEME_LABEL[pref]);
+    }
+    state.themePref = pref;
+    if (!silent) {
+      try {
+        document.dispatchEvent(new CustomEvent('flclash:theme', { detail: pref }));
+      } catch (error) { /* older engines */ }
+    }
+  }
+
+  function applyTheme(theme) {
+    const pref = THEME_MODES.indexOf(theme) >= 0 ? theme : themePref();
+    cfg.theme = pref;
+    try { window.localStorage.setItem('flclash.theme', pref); } catch (error) { /* ignore */ }
+    paintTheme(pref);
+    watchAutoTheme();
+  }
+
+  function setTheme(theme) { applyTheme(theme); }
+
+  function cycleTheme() {
+    const index = THEME_MODES.indexOf(themePref());
+    applyTheme(THEME_MODES[(index + 1) % THEME_MODES.length]);
   }
 
   function modeLabel(mode) {
@@ -423,17 +486,18 @@
     });
   }
 
-  function bindLayoutEditor(node) {
-    const button = document.getElementById('layout-edit');
-    if (!button) return;
-    button.addEventListener('click', function () {
-      const layout = dashLayout();
-      const items = [
-        ['speed', '网络速度'], ['mode', '出站模式'], ['takeover', '系统代理 / 虚拟网卡'],
-        ['intranet', '内网 IP'], ['profile', '配置'], ['service', '服务状态'],
-        ['memory', '内存信息'], ['tables', '连接与策略组']
-      ];
-      ui.openSheet('编辑仪表盘', '<div class="settings-card">' + items.map(function (item) {
+  /* The header no longer carries the "编辑仪表盘" button (it is the theme
+   * cycler now); the same sheet is opened from 设置 → 仪表盘卡片 so the
+   * feature stays reachable on every screen size. */
+  function openLayoutEditor() {
+    const layout = dashLayout();
+    const items = [
+      ['speed', '网络速度'], ['mode', '出站模式'], ['takeover', '系统代理 / 虚拟网卡'],
+      ['intranet', '内网 IP'], ['profile', '配置'], ['service', '服务状态'],
+      ['memory', '内存信息'], ['tables', '连接与策略组']
+    ];
+    const live = function () { return document.querySelector('.view-root .dashboard'); };
+    ui.openSheet('编辑仪表盘', '<div class="settings-card">' + items.map(function (item) {
         const on = layout[item[0]] !== false;
         return '<div class="settings-row"><div class="row-copy"><div class="row-title">' + item[1] + '</div></div>' +
           ui.switchHtml('dash-' + item[0], on, item[1]) + '</div>';
@@ -446,12 +510,16 @@
             const next = dashLayout();
             next[key] = !on;
             try { window.localStorage.setItem('flclash.dashcards', JSON.stringify(next)); } catch (error) { /* ignore */ }
-            ui.$$('[data-role]', node).forEach(function () { /* noop */ });
-            applyDashLayout(node);
+            const dashboard = live();
+            if (dashboard) applyDashLayout(dashboard);
           });
         });
-      });
     });
+  }
+
+  function bindLayoutEditor(node) {
+    const button = document.getElementById('layout-edit');
+    if (button) button.addEventListener('click', openLayoutEditor);
   }
 
   function renderDashboardShell(status) {
@@ -861,6 +929,9 @@
         if (token === mountToken && ctx.onConnections) ctx.onConnections();
       },
       setTheme: setTheme,
+      themePref: themePref,
+      cycleTheme: cycleTheme,
+      openLayoutEditor: function () { openLayoutEditor(); },
       copy: copy,
       onTeardown: function (fn) { viewTeardown.push(fn); }
     };
@@ -912,11 +983,9 @@
       });
     }
     const themeBtn = document.getElementById('rail-theme');
-    if (themeBtn) {
-      themeBtn.addEventListener('click', function () {
-        setTheme(cfg.theme === 'dark' ? 'light' : 'dark');
-      });
-    }
+    if (themeBtn) themeBtn.addEventListener('click', cycleTheme);
+    const themeCycle = document.getElementById('theme-cycle');
+    if (themeCycle) themeCycle.addEventListener('click', cycleTheme);
     /* 核心状态 = 手动启停内核,与仪表盘圆形按钮同一行为。内核由此由用户
      * 手动控制(LuCI 的开关只管 WebUI 后端,不碰内核)。 */
     let coreBusy = false;

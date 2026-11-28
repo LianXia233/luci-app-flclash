@@ -46,6 +46,7 @@ window.FlClashIcons = (function () {
     speed: 'speed',
     theme: 'dark_mode',
     sun: 'light_mode',
+    auto: 'brightness_auto',
     menu: 'menu',
     sidebar: 'left_panel_close',
     file: 'description',

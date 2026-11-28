@@ -3,8 +3,12 @@ window.FlClashConfig = (function () {
 
   const params = new URLSearchParams(window.location.search);
   const meta = document.querySelector('meta[name="flclash-api-base"]');
-  const stored = window.localStorage.getItem('flclash.theme');
+  let stored = '';
+  try { stored = window.localStorage.getItem('flclash.theme') || ''; } catch (error) { /* private mode */ }
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  /* Light is the default; 'auto' follows the OS. Anything else stored by an
+   * older build ('dark'/'light') keeps working. */
+  const themePref = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'light';
 
   /* The API secret may arrive once via `?secret=` (LuCI jump link). Persist it
    * in sessionStorage and drop it from the address bar so it does not end up
@@ -50,6 +54,6 @@ window.FlClashConfig = (function () {
     pollInterval: Number(window.FLCLASH_POLL_INTERVAL) || 2000,
     timeout: Number(window.FLCLASH_TIMEOUT) || 12000,
     mock: params.has('mock') || window.FLCLASH_MOCK === true,
-    theme: stored || (window.innerWidth < 860 ? 'dark' : (prefersDark ? 'dark' : 'light'))
+    theme: themePref
   };
 })();

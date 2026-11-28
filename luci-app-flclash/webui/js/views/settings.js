@@ -76,8 +76,14 @@
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">外观</div>' +
         '<div class="settings-card">' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">深色模式</div><div class="row-desc">切换 WebUI 主题</div></div>' +
-            '<button class="switch" role="switch" data-cfg="theme" type="button"><span class="thumb"></span></button></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">主题</div><div class="row-desc">亮色 / 暗色 / 跟随系统</div></div>' +
+            '<div class="segmented" data-theme-seg role="group" aria-label="主题">' +
+              [['light', '亮色'], ['dark', '暗色'], ['auto', '自动']].map(function (item) {
+                return '<button class="segment" type="button" data-theme-mode="' + item[0] + '">' + item[1] + '</button>';
+              }).join('') +
+            '</div></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">仪表盘卡片</div><div class="row-desc">选择仪表盘上显示的信息块</div></div>' +
+            '<button class="btn" data-act="dashcards" type="button">编辑</button></div>' +
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">服务</div>' +
         '<div class="settings-card">' +
@@ -105,7 +111,6 @@
       dnsDefaults: ui.$('[data-cfg="dnsDefaults"]', root),
       dnsFakeRange: ui.$('[data-cfg="dnsFakeRange"]', root),
       dnsFilter: ui.$('[data-cfg="dnsFilter"]', root),
-      theme: ui.$('[data-cfg="theme"]', root),
       proxyLan: ui.$('[data-cfg="proxyLan"]', root),
       coreType: ui.$('[data-cfg="coreType"]', root),
       tunStack: ui.$('[data-cfg="tunStack"]', root)
@@ -357,11 +362,30 @@
         .then(function () { updateBtn.disabled = false; });
     });
 
-    controls.theme.classList.toggle('is-on', document.documentElement.getAttribute('data-theme') === 'dark');
-    controls.theme.addEventListener('click', function () {
-      const dark = !controls.theme.classList.contains('is-on');
-      controls.theme.classList.toggle('is-on', dark);
-      ctx.setTheme(dark ? 'dark' : 'light');
+    /* 3-state theme: the segmented control reflects the *preference*
+     * (light/dark/auto), not the resolved palette, and stays in sync when the
+     * header or rail button changes it. */
+    const segTheme = ui.$('[data-theme-seg]', root);
+    const paintThemeSeg = function (pref) {
+      ui.$$('.segment', segTheme).forEach(function (btn) {
+        btn.classList.toggle('is-active', btn.getAttribute('data-theme-mode') === pref);
+      });
+    };
+    paintThemeSeg(ctx.themePref ? ctx.themePref() : 'light');
+    if (segTheme) {
+      segTheme.addEventListener('click', function (event) {
+        const btn = event.target.closest('.segment');
+        if (!btn) return;
+        paintThemeSeg(btn.getAttribute('data-theme-mode'));
+        ctx.setTheme(btn.getAttribute('data-theme-mode'));
+      });
+    }
+    const onThemeChange = function (event) { paintThemeSeg(event.detail); };
+    document.addEventListener('flclash:theme', onThemeChange);
+    ctx.onTeardown(function () { document.removeEventListener('flclash:theme', onThemeChange); });
+
+    ui.$('[data-act="dashcards"]', root).addEventListener('click', function () {
+      if (ctx.openLayoutEditor) ctx.openLayoutEditor();
     });
 
     ui.$('[data-act="toggle"]', root).addEventListener('click', function () {
