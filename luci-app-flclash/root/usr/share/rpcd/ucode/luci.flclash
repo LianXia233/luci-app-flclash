@@ -185,6 +185,17 @@ function uci_replace_list(ctx, section, option, values) {
 
 /* --------------------------------------------------------------- API call */
 
+/* Keep every helper BEFORE its first reference: ucode resolves free
+ * identifiers lexically and a function is only callable after its declaration
+ * has been evaluated — order violations surface as runtime
+ * "access to undeclared variable" errors. */
+function slice_safe(arr, start, end) {
+	const out = [];
+	for (let i = start; i < end; i++)
+		push(out, arr[i]);
+	return out;
+}
+
 function auth_conf() {
 	const secret = read_line(SECRET_FILE);
 	if (length(secret) < 16 || !match(secret, /^[A-Za-z0-9._~+\/=-]+$/))
@@ -247,19 +258,15 @@ function api_request(method, path, body, content_type, body_file) {
 	};
 }
 
-function slice_safe(arr, start, end) {
-	const out = [];
-	for (let i = start; i < end; i++)
-		push(out, arr[i]);
-	return out;
-}
-
 function api_get(path) {
 	return api_request('GET', path, null, null);
 }
 
 function api_body(path, body, method) {
-	return api_request(method || 'POST', path, json(body), 'application/json');
+	/* ucode's json() only PARSES; serializing a value to JSON requires
+	 * sprintf('%J'). Using json(object) fails with "does not implement
+	 * read() method" at runtime. */
+	return api_request(method || 'POST', path, sprintf('%J', body), 'application/json');
 }
 
 /* Return a task handle if the backend accepted an async job, else the data. */
@@ -279,6 +286,10 @@ function task_result(res, ok_extra) {
 	return out;
 }
 
+/* NOTE: ucode does not hoist top-level function declarations; every helper
+ * called at runtime must be defined BEFORE its caller. The proc_* trio and
+ * slice_safe therefore live above their first use. */
+
 /* ------------------------------------------------------------- proc state */
 
 function proc_cmdline(pid) {
@@ -288,6 +299,14 @@ function proc_cmdline(pid) {
 
 function proc_comm(pid) {
 	return read_line('/proc/' + pid + '/comm');
+}
+
+function proc_rss(pid) {
+	const raw = readfile('/proc/' + pid + '/status');
+	if (raw == null)
+		return 0;
+	const m = match(raw, /\nVmRSS:[[:blank:]]+([0-9]+) kB/);
+	return m ? int(m[1]) : 0;
 }
 
 function proc_scan() {
@@ -323,14 +342,6 @@ function proc_scan() {
 		}
 	}
 	return state;
-}
-
-function proc_rss(pid) {
-	const raw = readfile('/proc/' + pid + '/status');
-	if (raw == null)
-		return 0;
-	const m = match(raw, /\nVmRSS:[ \t]+([0-9]+) kB/);
-	return m ? int(m[1]) : 0;
 }
 
 function meminfo(field) {

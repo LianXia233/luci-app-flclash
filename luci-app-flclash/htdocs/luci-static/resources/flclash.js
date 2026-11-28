@@ -225,6 +225,7 @@ return baseclass.extend({
 	outbound: callers.getOutbound,
 	versions: callers.getVersions,
 	config: callers.getConfig,
+	getConfig: callers.getConfig, /* alias used by client.js */
 	systemProxy: callers.getSystemProxy,
 	profiles: callers.listProfiles,
 	profileRaw: callers.getProfileRaw,

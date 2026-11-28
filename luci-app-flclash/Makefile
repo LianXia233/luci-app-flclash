@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.1
+PKG_VERSION:=1.6.2
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -77,14 +77,22 @@ define Package/$(PKG_NAME)/install
 	$(CP) $(CURDIR)/webui/* $(1)/www/flclash/
 endef
 
+# po2lmo converts po/zh_Hans into an .lmo embedded in the main package. CI
+# also pre-builds the .lmo into root/usr/lib/lua/luci/i18n/ before staging,
+# so a missing host tool here only means the SDK copy is skipped.
 define Build/Compile
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/lmo
+	po=""; \
 	if [ -x "$(STAGING_DIR_HOST)/bin/po2lmo" ]; then \
-		$(STAGING_DIR_HOST)/bin/po2lmo \
-			$(CURDIR)/po/zh_Hans/flclash.po \
+		po="$(STAGING_DIR_HOST)/bin/po2lmo"; \
+	elif command -v po2lmo >/dev/null 2>&1; then \
+		po="$$(command -v po2lmo)"; \
+	fi; \
+	if [ -n "$$po" ]; then \
+		"$$po" $(CURDIR)/po/zh_Hans/flclash.po \
 			$(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo; \
 	else \
-		echo "po2lmo not available; shipping English-only strings"; \
+		echo "po2lmo not available; shipping the CI-built .lmo from root/"; \
 	fi
 endef
 

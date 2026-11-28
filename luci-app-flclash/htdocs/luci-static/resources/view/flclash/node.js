@@ -61,7 +61,8 @@ return view.extend({
 				E('th', { 'class': 'th' }, _('Delay')),
 				E('th', { 'class': 'th' }, _('Group')),
 				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
-			])
+			]),
+			nodeBody
 		]);
 
 		function groupByName(name) {

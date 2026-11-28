@@ -199,6 +199,7 @@ function renderMixinPanel() {
 /* ----------------------------------------------------------- Rules panel */
 
 function renderRulesPanel() {
+	const body = E('tbody');
 	const table = E('table', { 'class': 'table' }, [
 		E('tr', { 'class': 'tr table-titles' }, [
 			E('th', { 'class': 'th' }, _('Provider')),
@@ -207,9 +208,9 @@ function renderRulesPanel() {
 			E('th', { 'class': 'th' }, _('Rules')),
 			E('th', { 'class': 'th' }, _('Updated')),
 			E('th', { 'class': 'th cbi-section-actions' }, '')
-		])
+		]),
+		body
 	]);
-	const body = E('tbody');
 	const rulesBody = E('tbody');
 	const search = E('input', { 'class': 'cbi-input-text', 'placeholder': _('Filter rules'), 'style': 'min-width:14rem' });
 	const controller = this;
@@ -332,6 +333,28 @@ function renderBackupPanel() {
 			paint((res && res.snapshots) || []);
 		});
 	}
+
+	/* Upload -> rpcd upload_snapshot -> restore. */
+	fileInput.addEventListener('change', () => {
+		const file = fileInput.files && fileInput.files[0];
+		if (!file)
+			return;
+		if (file.size > 24 * 1024 * 1024) {
+			fc.notifyError(new Error(_('Backup exceeds 24 MiB.')));
+			fileInput.value = '';
+			return;
+		}
+		ui.uploadFile('/tmp/flclash-upload.tar.gz', fileInput)
+			.then(() => {
+				fileInput.value = '';
+				return fc.run(fc.uploadSnapshot, {}, 240000);
+			})
+			.then(() => {
+				fc.notifyOk(_('Snapshot uploaded and restored.'));
+				return refresh();
+			})
+			.catch(fc.notifyError);
+	});
 
 	refresh();
 

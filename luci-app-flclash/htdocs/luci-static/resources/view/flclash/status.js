@@ -83,8 +83,10 @@ return view.extend({
 				E('th', { 'class': 'th' }, _('Latency'))
 			])
 		]);
-		const connBody = E('tbody', connRows);
-		connTable.appendChild(connBody);
+		/* cbi_update_table (luci-base) wraps every row in tr/td and keeps the
+		 * live element references intact, so paintConnectivity() can keep
+		 * updating them. */
+		cbi_update_table(connTable, connRows);
 
 		function paintConnectivity(results) {
 			for (const result of (results || [])) {

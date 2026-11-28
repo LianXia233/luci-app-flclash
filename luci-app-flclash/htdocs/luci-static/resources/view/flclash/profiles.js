@@ -58,7 +58,8 @@ return view.extend({
 				E('th', { 'class': 'th' }, _('Traffic')),
 				E('th', { 'class': 'th' }, _('Details')),
 				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
-			])
+			]),
+			tbody
 		]);
 
 		const controller = this;

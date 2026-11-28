@@ -485,6 +485,69 @@ jobs:
           fi
           echo "po2lmo: $(staging_dir/host/bin/po2lmo 2>&1 | head -1 || true)"
 
+      # Pre-build the zh_Hans .lmo into the package root: the SDK's
+      # STAGING_DIR_HOST may not match the bootstrap location, so the main
+      # package always ships the translation regardless of Build/Compile.
+      - name: Pre-build zh_Hans .lmo into the package root
+        run: |
+          set -euo pipefail
+          mkdir -p luci-app-flclash/root/usr/lib/lua/luci/i18n
+          sdk/staging_dir/host/bin/po2lmo \
+            luci-app-flclash/po/zh_Hans/flclash.po \
+            luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo
+          ls -l luci-app-flclash/root/usr/lib/lua/luci/i18n/
+
+      # Bundle Geo rule data so the cores never need an online download to
+      # pass `mihomo -t` / start with GEOSITE/GEOIP rules: mihomo reads
+      # geoip.metadb + GeoSite.dat from its home dir, sing-box reads the
+      # .srs sets from /etc/flclash. The status page offers manual updates.
+      - name: Bundle Geo rule data (mihomo dat/metadb + sing-box .srs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          geo_dir=luci-app-flclash/root/etc/flclash
+          mkdir -p "$geo_dir"
+
+          api="https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/tags/latest"
+          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" "$api")
+          fetch_asset() {
+            local name="$1" dest="$2"
+            local url digest size
+            url=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .browser_download_url')
+            digest=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.digest // "")')
+            size=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.size // 0)')
+            test -n "$url" -a "$url" != "null" || { echo "asset $name not found"; exit 1; }
+            local dl="$RUNNER_TEMP/$name"
+            local fd=(--local -d "$RUNNER_TEMP" -o "$name" -s 8)
+            if [ -n "$digest" ] && [ "$digest" != "null" ]; then
+              fd+=(--checksum "${digest/:/=}")
+            fi
+            fluxdown add "${fd[@]}" "$url"
+            if [ -n "$size" ] && [ "$size" != "0" ]; then
+              got=$(stat -c%s "$dl")
+              [ "$got" = "$size" ] || { echo "size mismatch for $name"; exit 1; }
+            fi
+            mv "$dl" "$dest"
+            echo "bundled $dest ($(stat -c%s "$dest") bytes)"
+          }
+          fetch_asset geoip.metadb "$geo_dir/geoip.metadb"
+          fetch_asset geosite.dat  "$geo_dir/GeoSite.dat"
+
+          # sing-box binary rule sets (no release digest upstream; verified by
+          # size thresholds and sing-box rule-set match on the device updater).
+          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -o "$geo_dir/geoip-cn.srs" \
+            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -o "$geo_dir/geosite-cn.srs" \
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set-unstable/geosite-cn.srs"
+          for srs in "$geo_dir/geoip-cn.srs" "$geo_dir/geosite-cn.srs"; do
+            test "$(stat -c%s "$srs")" -gt 20000 || { echo "srs too small: $srs"; exit 1; }
+          done
+          ls -l "$geo_dir"
+
       - name: Fetch prebuilt binaries (no compilation here)
         uses: actions/download-artifact@v7 # node24
         with:

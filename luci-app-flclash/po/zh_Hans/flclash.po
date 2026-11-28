@@ -93,6 +93,9 @@ msgstr "自动更新（分钟，0 = 关闭）"
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "Auto update every %d min"
 msgstr "每 %d 分钟自动更新"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Backup exceeds 24 MiB."
+msgstr "备份文件超过 24MB"
 #: # htdocs/luci-static/resources/flclash.js
 msgid "Baidu"
 msgstr "百度"
@@ -640,6 +643,9 @@ msgstr "大小"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Snapshot restored."
 msgstr "快照已恢复。"
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshot uploaded and restored."
+msgstr "快照已上传并恢复。"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Snapshots"
 msgstr "快照备份"

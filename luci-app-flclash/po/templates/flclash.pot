@@ -93,6 +93,9 @@ msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "Auto update every %d min"
 msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Backup exceeds 24 MiB."
+msgstr ""
 #: # htdocs/luci-static/resources/flclash.js
 msgid "Baidu"
 msgstr ""
@@ -639,6 +642,9 @@ msgid "Size"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Snapshot restored."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Snapshot uploaded and restored."
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Snapshots"
