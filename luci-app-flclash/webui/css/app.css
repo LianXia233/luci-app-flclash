@@ -850,7 +850,9 @@ table.data .is-muted { color: var(--muted); }
 /* groups card */
 .group-list { display: flex; flex-direction: column; gap: 8px; }
 .group-row { display: flex; align-items: center; gap: 11px; }
-.group-copy { display: flex; flex-direction: column; min-width: 0; }
+/* flex:1 so the name gets the free space; without it the copy box collapsed
+   to min-content and long group names were ellipsised to a single glyph. */
+.group-copy { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .group-name { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-now { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-row .chip { margin-left: auto; }

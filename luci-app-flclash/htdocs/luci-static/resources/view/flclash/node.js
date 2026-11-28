@@ -54,13 +54,13 @@ return view.extend({
 		const nodeBody = E('tbody');
 		const summary = E('small');
 
-		const table = E('table', { 'class': 'table' }, [
+		const table = E('table', { 'class': 'table flclash-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Node')),
-				E('th', { 'class': 'th' }, _('Type')),
-				E('th', { 'class': 'th' }, _('Delay')),
-				E('th', { 'class': 'th' }, _('Group')),
-				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
+				E('th', { 'class': 'th flclash-col-mid' }, _('Node')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Delay')),
+				E('th', { 'class': 'th flclash-col-wide' }, _('Groups')),
+				E('th', { 'class': 'th flclash-actions' }, _('Actions'))
 			]),
 			nodeBody
 		]);
@@ -146,9 +146,14 @@ return view.extend({
 					]),
 					E('td', { 'class': 'td' }, node.type || '—'),
 					E('td', { 'class': 'td' }, delayChip(node)),
-					E('td', { 'class': 'td' }, group ? group.name : (node.groups || []).join(', ')),
-					E('td', { 'class': 'td cbi-section-actions' }, [
-						E('div', { 'style': 'display:flex;gap:4px;justify-content:flex-end' }, [
+					E('td', { 'class': 'td' }, (node.groups && node.groups.length)
+						? node.groups.map((name) => E('span', {
+							'class': 'label' + (group && group.name === name ? ' success' : ''),
+							'style': 'margin:1px 2px'
+						}, name))
+						: '—'),
+					E('td', { 'class': 'td flclash-actions' }, [
+						E('div', { 'class': 'flclash-actions-inner' }, [
 							canSwitch ? E('button', {
 								'class': 'btn cbi-button cbi-button-positive',
 								'click': ui.createHandlerFn(controller, () => runAction(
@@ -204,7 +209,7 @@ return view.extend({
 			})
 		});
 
-		const toolbar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px' }, [
+		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
 			search,
 			E('button', {
 				'class': 'btn cbi-button',
@@ -225,7 +230,7 @@ return view.extend({
 				})
 			}, [ _('Test group') ]),
 			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ]),
-			E('span', { 'style': 'flex:1' }),
+			E('span', { 'class': 'flclash-fill' }),
 			summary
 		]);
 
@@ -233,6 +238,7 @@ return view.extend({
 		poll.add(refresh, 5);
 
 		return E('div', { 'class': 'cbi-map' }, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Proxy Groups')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core.')),

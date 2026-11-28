@@ -1,0 +1,133 @@
+/*
+ * FlClash — shared layout helpers for the native LuCI views.
+ *
+ * The views are plain LuCI widgets, so they inherit the active theme. These
+ * classes only fix the things the theme does not cover: action cells that
+ * must never wrap into a vertical button stack, key/value tiles whose labels
+ * would otherwise collide, and consistent spacing for toolbars.
+ */
+
+.flclash-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	margin-bottom: 10px;
+}
+
+.flclash-toolbar .flclash-fill {
+	flex: 1 1 auto;
+}
+
+.flclash-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.flclash-badges .flclash-spacer {
+	flex: 1 1 auto;
+}
+
+.flclash-kv {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+	gap: 12px 18px;
+}
+
+.flclash-kv > div {
+	min-width: 0;
+}
+
+.flclash-k {
+	display: block;
+	font-size: .8em;
+	letter-spacing: .02em;
+	text-transform: uppercase;
+	opacity: .55;
+	margin-bottom: 2px;
+}
+
+.flclash-v {
+	display: block;
+	word-break: break-word;
+}
+
+.flclash-mono {
+	font-family: monospace;
+	font-size: .92em;
+}
+
+/* Action cells: keep every button on one line and inside the table border. */
+td.flclash-actions,
+th.flclash-actions {
+	white-space: nowrap;
+	text-align: right;
+	width: 1%;
+}
+
+.flclash-actions-inner {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	gap: 4px;
+	justify-content: flex-end;
+}
+
+/* Source/URL cell: fold long subscription URLs instead of pushing the
+ * action column out of the card. */
+td.flclash-url {
+	max-width: 24rem;
+}
+
+td.flclash-url small {
+	display: block;
+	word-break: break-all;
+	opacity: .75;
+}
+
+.flclash-empty {
+	padding: 12px 0;
+	opacity: .6;
+}
+
+/* Tables: give the size/type columns a sane width instead of letting the
+ * first empty column swallow half the card. */
+table.flclash-table th.flclash-col-narrow {
+	width: 10%;
+}
+
+table.flclash-table th.flclash-col-mid {
+	width: 16%;
+}
+
+table.flclash-table th.flclash-col-wide {
+	width: 30%;
+}
+
+/* Group / outbound chips: compact so a node row stays one line high even when
+ * it belongs to several proxy groups. */
+table.flclash-table .label {
+	display: inline-block;
+	padding: 0 .45em;
+	margin: 1px 2px 1px 0;
+	font-size: 85%;
+	line-height: 1.7;
+	white-space: nowrap;
+}
+
+table.flclash-table td.flclash-actions .btn {
+	padding: 2px 8px;
+	font-size: 90%;
+}
+
+.flclash-logbox {
+	width: 100%;
+	height: 320px;
+	font-family: monospace;
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: pre;
+	overflow: auto;
+	resize: vertical;
+}

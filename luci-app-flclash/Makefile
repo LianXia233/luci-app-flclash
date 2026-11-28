@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.2
+PKG_VERSION:=1.6.3
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -81,6 +81,13 @@ endef
 # also pre-builds the .lmo into root/usr/lib/lua/luci/i18n/ before staging,
 # so a missing host tool here only means the SDK copy is skipped.
 define Build/Compile
+	# The HTML5 WebUI (webui/) is NOT under htdocs/ or root/, and luci.mk's
+	# default install only stages those two trees — the packaged 1.6.2 apk
+	# therefore shipped no /www/flclash at all and "Open WebUI" answered 404.
+	# Mirror it into the build tree so every install path (default luci.mk and
+	# the explicit rule below) carries it.
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)/root/www/flclash
+	$(CP) $(CURDIR)/webui/. $(PKG_BUILD_DIR)/root/www/flclash/
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/lmo
 	po=""; \
 	if [ -x "$(STAGING_DIR_HOST)/bin/po2lmo" ]; then \

@@ -905,3 +905,40 @@ msgstr "合法 MAC 地址"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "valid port or port range"
 msgstr "合法端口或端口段"
+
+#: # root/usr/share/luci/menu.d/luci-app-flclash.json
+msgid "Client Settings"
+msgstr "客户端设置"
+#: # root/usr/share/luci/menu.d/luci-app-flclash.json
+msgid "Profiles"
+msgstr "订阅与配置"
+#: # root/usr/share/luci/menu.d/luci-app-flclash.json
+msgid "Proxy Groups"
+msgstr "代理组与节点"
+#: # root/usr/share/luci/menu.d/luci-app-flclash.json
+msgid "Advanced Settings"
+msgstr "高级设置"
+#: # root/usr/share/luci/menu.d/luci-app-flclash.json
+msgid "Service Status"
+msgstr "服务状态"
+#: # htdocs/luci-static/resources/view/flclash/node.js
+msgid "Groups"
+msgstr "所属组"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Core release"
+msgstr "内核版本"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Ruleset dir"
+msgstr "规则集目录"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Starting…"
+msgstr "正在启动…"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Log read failed: %s"
+msgstr "日志读取失败：%s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Testing..."
+msgstr "测试中…"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Timed out"
+msgstr "超时"

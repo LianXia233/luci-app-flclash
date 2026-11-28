@@ -326,7 +326,14 @@
     function loadProxyProviders() {
       api.proxyProviders().then(function (data) {
         const map = (data && data.providers) || {};
-        const names = Object.keys(map);
+        /* mihomo exposes every plain proxy/group as a synthetic "Compatible"
+         * provider, so the raw list repeats the groups from the selector row
+         * below and shows a bogus 0001-01-01 date. Only real providers
+         * (http/file) belong here; with none, the card stays hidden. */
+        const names = Object.keys(map).filter(function (name) {
+          const item = map[name] || {};
+          return item.vehicleType && item.vehicleType !== 'Compatible';
+        });
         if (!names.length) { ppCard.hidden = true; return; }
         ppCard.hidden = false;
         ppCount.textContent = String(names.length);

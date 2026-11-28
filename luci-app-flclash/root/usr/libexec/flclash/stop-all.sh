@@ -40,8 +40,11 @@ for pid in /proc/[0-9]*; do
 			;;
 		mihomo|sing-box)
 			cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
+			# 1.6 runs the official CLI core as `mihomo -d /etc/flclash -f ...`
+			# (no IPC socket), so the ownership marker is the data dir — without
+			# it "stop everything" left the core alive and still proxying.
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*) kill "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill "$pid" 2>/dev/null ;;
 			esac
 			;;
 	esac
@@ -54,7 +57,7 @@ for pid in /proc/[0-9]*; do
 		mihomo|sing-box)
 			cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*) kill -9 "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill -9 "$pid" 2>/dev/null ;;
 			esac
 			;;
 	esac

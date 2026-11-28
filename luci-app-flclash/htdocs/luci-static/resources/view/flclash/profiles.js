@@ -51,13 +51,13 @@ return view.extend({
 		const state = { profiles: (data && data.profiles) || [], busy: false };
 
 		const tbody = E('tbody', {});
-		const table = E('table', { 'class': 'table' }, [
+		const table = E('table', { 'class': 'table flclash-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Name')),
-				E('th', { 'class': 'th' }, _('Source')),
-				E('th', { 'class': 'th' }, _('Traffic')),
-				E('th', { 'class': 'th' }, _('Details')),
-				E('th', { 'class': 'th cbi-section-actions' }, _('Actions'))
+				E('th', { 'class': 'th flclash-col-mid' }, _('Name')),
+				E('th', { 'class': 'th flclash-col-wide' }, _('Source')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Traffic')),
+				E('th', { 'class': 'th flclash-col-wide' }, _('Details')),
+				E('th', { 'class': 'th flclash-actions' }, _('Actions'))
 			]),
 			tbody
 		]);
@@ -105,15 +105,14 @@ return view.extend({
 						' ',
 						active ? E('span', { 'class': 'label success' }, _('In use')) : ''
 					]),
-					E('td', { 'class': 'td' }, [
+					E('td', { 'class': 'td flclash-url' }, [
 						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
-						profile.url ? E('div', { 'style': 'max-width:28rem;word-break:break-all' },
-							E('small', {}, profile.url)) : ''
+						profile.url ? E('div', {}, E('small', {}, profile.url)) : ''
 					]),
 					E('td', { 'class': 'td' }, [ trafficBar(profile) ]),
 					E('td', { 'class': 'td' }, E('small', {}, metaLine(profile) || '—')),
-					E('td', { 'class': 'td cbi-section-actions' }, [
-						E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end' }, [
+					E('td', { 'class': 'td flclash-actions' }, [
+						E('div', { 'class': 'flclash-actions-inner' }, [
 							profile.type !== 'local' ? actionButton(_('Update'), '', () =>
 								runAction(() => fc.run(fc.updateProfile, { id: profile.id }, 180000))) : '',
 							!active ? actionButton(_('Apply'), 'cbi-button-positive', () =>
@@ -310,6 +309,7 @@ return view.extend({
 		poll.add(refresh, 10);
 
 		return E('div', { 'class': 'cbi-map' }, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),

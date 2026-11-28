@@ -17,6 +17,9 @@ fn controller_url(controller: &str, path: &str) -> String {
     format!("http://{}{}", controller, path)
 }
 
+/// Cap for the exponential reconnect delay of the streaming samplers.
+const MAX_STREAM_BACKOFF: u64 = 15;
+
 /// Recomputes `/status` and publishes it when it actually changed. This is
 /// the authoritative status source for both `GET /status` and WS `status`.
 pub async fn refresh_snapshot(st: &AppState) {
@@ -35,6 +38,37 @@ pub async fn sample_status(st: std::sync::Arc<AppState>) {
             st.publish_snapshot(value);
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+
+/// Spawns the long-lived `curl` stream against the controller with stderr
+/// discarded. curl inherits stderr by default, which made every failed
+/// reconnect write "curl: (7) Failed to connect ..." straight into syslog
+/// (the two streams even interleaved into lines like "curl: (curl: (7)").
+async fn spawn_stream(
+    st: &AppState,
+    path: &str,
+) -> Option<tokio::process::Child> {
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.args(["-sS", "-N", "-m", "86400", &controller_url(&st.controller, path)]);
+    if let Some(secret) = &st.secret {
+        cmd.arg("-H").arg(format!("Authorization: Bearer {}", secret));
+    }
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .ok()
+}
+
+/// Exponential reconnect delay: a stopped core must not turn into a 1 Hz
+/// spawn loop that also spams the log.
+fn next_backoff(backoff: &mut u64, got_data: bool) {
+    if got_data {
+        *backoff = 1;
+    } else {
+        *backoff = (*backoff * 2).min(MAX_STREAM_BACKOFF);
     }
 }
 
@@ -78,32 +112,26 @@ pub async fn sample_connections(st: std::sync::Arc<AppState>) {
 
 /// /traffic → rate history for the dashboard charts.
 pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
+    let mut backoff = 1u64;
     loop {
-        let mut cmd = tokio::process::Command::new("curl");
-        cmd.args([
-            "-sS",
-            "-N",
-            "-m",
-            "86400",
-            &controller_url(&st.controller, "/traffic"),
-        ]);
-        if let Some(secret) = &st.secret {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", secret));
-        }
-        let Ok(mut child) = cmd.stdout(std::process::Stdio::piped()).spawn() else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+        let Some(mut child) = spawn_stream(&st, "/traffic").await else {
+            next_backoff(&mut backoff, false);
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
         let Some(stdout) = child.stdout.take() else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            next_backoff(&mut backoff, false);
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
+        let mut got_data = false;
         let reader = tokio::io::BufReader::new(stdout);
         let mut lines = reader.lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
             };
+            got_data = true;
             let up = value.get("up").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let down = value.get("down").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let snapshot = {
@@ -137,32 +165,26 @@ pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
             st.bus.publish("traffic", "traffic", snapshot);
         }
         let _ = child.kill().await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        next_backoff(&mut backoff, got_data);
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
     }
 }
 
 /// /logs?level=info → ring buffer for the logs page + batched WS pushes.
 pub async fn sample_logs(st: std::sync::Arc<AppState>) {
+    let mut backoff = 1u64;
     loop {
-        let mut cmd = tokio::process::Command::new("curl");
-        cmd.args([
-            "-sS",
-            "-N",
-            "-m",
-            "86400",
-            &controller_url(&st.controller, "/logs?level=info"),
-        ]);
-        if let Some(secret) = &st.secret {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", secret));
-        }
-        let Ok(mut child) = cmd.stdout(std::process::Stdio::piped()).spawn() else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+        let Some(mut child) = spawn_stream(&st, "/logs?level=info").await else {
+            next_backoff(&mut backoff, false);
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
         let Some(stdout) = child.stdout.take() else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            next_backoff(&mut backoff, false);
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
+        let mut got_data = false;
         let reader = tokio::io::BufReader::new(stdout);
         let mut lines = reader.lines();
         let mut pending: Vec<serde_json::Value> = Vec::new();
@@ -173,6 +195,7 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                 line = lines.next_line() => {
                     let Ok(Some(line)) = line else { break };
                     let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                    got_data = true;
                     let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     if payload.is_empty() { continue; }
                     let level = value.get("type").and_then(|v| v.as_str()).unwrap_or("info").to_string();
@@ -200,19 +223,23 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
             st.bus.publish("logs", "logs.append", serde_json::json!({"lines": batch}));
         }
         let _ = child.kill().await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        next_backoff(&mut backoff, got_data);
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
     }
 }
 
 /// Reconcile transparent proxy after firewall restarts, core crashes and IPC
 /// reloads. The shell state machine is idempotent and repairs partial chains.
+/// converge.sh runs the same sync every 60 s; this faster pass only exists to
+/// shorten the repair window, so 20 s is enough and stops it from fighting
+/// converge/hotplug for the lock on every stakeout.
 pub async fn sync_proxy(_st: std::sync::Arc<AppState>) {
     loop {
+        tokio::time::sleep(Duration::from_secs(20)).await;
         let _ = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
             .arg("sync")
             .output()
             .await;
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 

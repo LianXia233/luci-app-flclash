@@ -29,8 +29,8 @@ function renderDnsPanel() {
 
 		const area = (key, label, desc, rows) => {
 			const input = E('textarea', {
-				'class': 'cbi-input-textarea', 'rows': rows || 4,
-				'style': 'width:100%;font-family:monospace'
+				'class': 'cbi-input-textarea', 'rows': rows || 6, 'wrap': 'soft',
+				'style': 'width:100%;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'
 			});
 			input.value = lines(dns[key]);
 			inputs[key] = input;
@@ -50,7 +50,7 @@ function renderDnsPanel() {
 		};
 
 		const policyInput = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 5,
+			'class': 'cbi-input-textarea', 'rows': 8,
 			'style': 'width:100%;font-family:monospace',
 			'placeholder': 'example.org=https://1.1.1.1/dns-query\n*.cn=https://223.5.5.5/dns-query,https://doh.pub/dns-query'
 		});
@@ -77,11 +77,11 @@ function renderDnsPanel() {
 		inputs['_ff_code'] = geoCodeInput;
 
 		dom.content(container, [
-			area('fallback', _('Foreign fallback DNS'), null, 4),
-			area('direct-nameserver', _('Direct nameserver'), _('Resolves domains kept out of Fake-IP.'), 3),
-			area('proxy-server-nameserver', _('Proxy-server nameserver'), _('Resolves node hostnames without loops.'), 3),
-			area('default-nameserver', _('Bootstrap DNS (plain IPs)'), null, 2),
-			area('fake-ip-filter', _('Fake-IP filter'), null, 4),
+			area('fallback', _('Foreign fallback DNS'), null, 6),
+			area('direct-nameserver', _('Direct nameserver'), _('Resolves domains kept out of Fake-IP.'), 6),
+			area('proxy-server-nameserver', _('Proxy-server nameserver'), _('Resolves node hostnames without loops.'), 6),
+			area('default-nameserver', _('Bootstrap DNS (plain IPs)'), null, 6),
+			area('fake-ip-filter', _('Fake-IP filter'), null, 6),
 			flag('ipv6', _('DNS resolves AAAA'), bool(dns.ipv6)),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('nameserver-policy')), policyInput
@@ -146,7 +146,12 @@ function renderDnsPanel() {
 /* ----------------------------------------------------------- Mixin panel */
 
 function renderMixinPanel() {
-	const area = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 16, 'style': 'width:100%;font-family:monospace' });
+	const area = E('textarea', {
+		'class': 'cbi-input-textarea flclash-mono',
+		'rows': 14,
+		'placeholder': '# 例：\ndns:\n  enhanced-mode: fake-ip\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT',
+		'style': 'width:100%;max-height:45vh;resize:vertical'
+	});
 	const badge = E('span', { 'class': 'label' });
 	const result = E('div', { 'class': 'cbi-section-descr' });
 	const state = { saved: '' };
@@ -164,7 +169,7 @@ function renderMixinPanel() {
 	return E('div', { 'class': 'cbi-map' }, [
 		E('div', { 'class': 'cbi-section-descr' },
 			_('mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update.')),
-		E('div', { 'style': 'display:flex;gap:8px;align-items:center;margin-bottom:6px' }, [ badge, result ]),
+		E('div', { 'class': 'flclash-toolbar' }, [ badge, E('span', { 'class': 'flclash-fill' }), result ]),
 		area,
 		E('div', { 'class': 'right', 'style': 'margin-top:8px' }, [
 			E('button', {
@@ -200,14 +205,14 @@ function renderMixinPanel() {
 
 function renderRulesPanel() {
 	const body = E('tbody');
-	const table = E('table', { 'class': 'table' }, [
+	const table = E('table', { 'class': 'table flclash-table' }, [
 		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th' }, _('Provider')),
-			E('th', { 'class': 'th' }, _('Vehicle')),
-			E('th', { 'class': 'th' }, _('Behavior')),
-			E('th', { 'class': 'th' }, _('Rules')),
+			E('th', { 'class': 'th flclash-col-mid' }, _('Provider')),
+			E('th', { 'class': 'th flclash-col-narrow' }, _('Vehicle')),
+			E('th', { 'class': 'th flclash-col-narrow' }, _('Behavior')),
+			E('th', { 'class': 'th flclash-col-narrow' }, _('Rules')),
 			E('th', { 'class': 'th' }, _('Updated')),
-			E('th', { 'class': 'th cbi-section-actions' }, '')
+			E('th', { 'class': 'th flclash-actions' }, '')
 		]),
 		body
 	]);
@@ -231,7 +236,7 @@ function renderRulesPanel() {
 				}, [ _('Update') ]) : '')
 		]));
 		dom.content(body, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td', 'colspan': 6 }, _('No rule providers (sing-box uses local .srs rule sets).'))
+			E('td', { 'class': 'td flclash-empty', 'colspan': 6 }, _('No rule providers (sing-box uses local .srs rule sets).'))
 		]) ]);
 	}
 
@@ -244,7 +249,8 @@ function renderRulesPanel() {
 		dom.content(rulesBody, shown.map((rule) => E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td' }, rule.type || ''),
 			E('td', { 'class': 'td' }, rule.payload || ''),
-			E('td', { 'class': 'td' }, rule.proxy || '')
+			E('td', { 'class': 'td' }, rule.proxy
+				? E('span', { 'class': 'label' }, rule.proxy) : '—')
 		])).concat(filtered.length > 200 ? [ E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
 		]) ] : [ E('tr', { 'class': 'tr' }, [
@@ -270,15 +276,15 @@ function renderRulesPanel() {
 
 	return E('div', { 'class': 'cbi-map' }, [
 		E('div', { 'class': 'cbi-section' }, [ table ]),
-		E('div', { 'style': 'display:flex;gap:8px;align-items:center;margin:12px 0 6px' }, [
-			E('h3', { 'style': 'margin:0' }, _('Rules')),
+		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:14px' }, [
+			E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Rules')),
 			search
 		]),
-		E('table', { 'class': 'table' }, [
+		E('table', { 'class': 'table flclash-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Type')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
 				E('th', { 'class': 'th' }, _('Rule')),
-				E('th', { 'class': 'th' }, _('Outbound'))
+				E('th', { 'class': 'th flclash-col-mid' }, _('Outbound'))
 			]),
 			rulesBody
 		])
@@ -301,8 +307,8 @@ function renderBackupPanel() {
 			]),
 			E('td', { 'class': 'td' }, fc.fmtBytes(snap.size)),
 			E('td', { 'class': 'td' }, fc.fmtDate(snap.createdAt)),
-			E('td', { 'class': 'td cbi-section-actions' }, [
-				E('div', { 'style': 'display:flex;gap:4px;justify-content:flex-end' }, [
+			E('td', { 'class': 'td flclash-actions' }, [
+				E('div', { 'class': 'flclash-actions-inner' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-positive',
 						'click': ui.createHandlerFn(controller, () =>
@@ -324,7 +330,7 @@ function renderBackupPanel() {
 			])
 		]));
 		dom.content(body, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td', 'colspan': 4 }, _('No snapshots. A snapshot covers config.yaml, profiles and mixin.'))
+			E('td', { 'class': 'td flclash-empty', 'colspan': 4 }, _('No snapshots. A snapshot covers config.yaml, profiles and mixin.'))
 		]) ]);
 	}
 
@@ -360,7 +366,7 @@ function renderBackupPanel() {
 
 	return E('div', { 'class': 'cbi-map' }, [
 		fileInput,
-		E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap' }, [
+		E('div', { 'class': 'flclash-toolbar' }, [
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(controller, () =>
@@ -372,12 +378,12 @@ function renderBackupPanel() {
 			}, [ _('Upload & restore') ]),
 			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
 		]),
-		E('table', { 'class': 'table', 'style': 'margin-top:10px' }, [
+		E('table', { 'class': 'table flclash-table', 'style': 'margin-top:10px' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
 				E('th', { 'class': 'th' }, _('Name')),
-				E('th', { 'class': 'th' }, _('Size')),
-				E('th', { 'class': 'th' }, _('Created')),
-				E('th', { 'class': 'th cbi-section-actions' }, '')
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
+				E('th', { 'class': 'th flclash-col-mid' }, _('Created')),
+				E('th', { 'class': 'th flclash-actions' }, '')
 			]),
 			body
 		])
@@ -431,6 +437,9 @@ return view.extend({
 		o = s.taboption('backup', form.DummyValue, '_backup');
 		o.render = L.bind(renderBackupPanel, this);
 
-		return m.render();
+		return m.render().then((node) => E('div', {}, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+			node
+		]));
 	}
 });

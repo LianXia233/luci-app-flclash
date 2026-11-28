@@ -21,7 +21,27 @@ function decl(method, params, opts) {
 	if (opts)
 		for (const key in opts)
 			spec[key] = opts[key];
-	return rpc.declare(spec);
+
+	const fn = rpc.declare(spec);
+
+	/* rpc.declare() copies positional arguments into the named parameter list
+	 * (params[name] = args[index]). Callers that pass a single object — the
+	 * shape every other LuCI app uses — would otherwise send the whole object
+	 * as the *value* of the first parameter: ubus then validates it against a
+	 * string/number slot, answers "Invalid argument" and the page silently
+	 * shows blank results. Normalise object calls into positional scalars. */
+	if (!params || !params.length)
+		return fn;
+
+	return function() {
+		let args = Array.prototype.slice.call(arguments);
+		const arg0 = args[0];
+
+		if (args.length === 1 && arg0 && typeof(arg0) === 'object' && !Array.isArray(arg0))
+			args = params.map((name) => arg0[name]);
+
+		return fn.apply(this, args);
+	};
 }
 
 const callers = {

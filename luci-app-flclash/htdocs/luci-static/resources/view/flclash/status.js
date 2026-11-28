@@ -14,8 +14,33 @@
 
 const LOG_LINES = 160;
 
+function stylesheet() {
+	return E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') });
+}
+
 function chip(ok, okText, badText) {
 	return E('span', { 'class': 'label ' + (ok ? 'success' : 'warning') }, ok ? okText : (badText || okText));
+}
+
+function takeoverLabel(state) {
+	switch (state) {
+	case 'tun':
+		return _('TUN');
+	case 'on':
+	case 'redirect':
+	case 'tproxy':
+		return _('REDIRECT / TPROXY');
+	default:
+		return _('Off');
+	}
+}
+
+function kv(label, value, extra) {
+	return E('div', {}, [
+		E('span', { 'class': 'flclash-k' }, label),
+		E('span', { 'class': 'flclash-v' }, value),
+		extra || ''
+	]);
 }
 
 return view.extend({
@@ -23,20 +48,20 @@ return view.extend({
 		const controller = this;
 
 		/* ------------------------------------------------------- service card */
-		const svcState = E('span', {}, _('Collecting data...'));
-		const svcButtons = E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap' });
+		const svcBadges = E('div', { 'class': 'flclash-badges' }, _('Collecting data...'));
+		const svcButtons = E('div', { 'class': 'flclash-actions-inner' });
 
 		function paintService(status) {
 			const running = !!(status && status.running);
 			const enabled = !!(status && status.enabled);
-			dom.content(svcState, [
-				chip(running, _('Core running'), _('Core stopped')), ' ',
-				chip(enabled, _('Boot enabled'), _('Boot disabled')), ' ',
-				chip((status && status.api_running), _('API running'), _('API stopped')), ' ',
-				E('span', {}, _('Core %s (%s)').format((status && status.core_type) || 'mihomo',
-					(status && status.core_version) || '—')), ' ',
-				E('span', {}, _('Takeover: %s').format((status && status.takeover) || 'off')), ' ',
-				E('span', {}, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
+			const api = !!(status && status.api_running);
+			dom.content(svcBadges, [
+				chip(running, _('Core running'), _('Core stopped')),
+				chip(enabled, _('Boot enabled'), _('Boot disabled')),
+				chip(api, _('API running'), _('API stopped')),
+				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core_type) || 'mihomo')),
+				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover))),
+				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
 			]);
 			dom.content(svcButtons, [
 				E('button', {
@@ -64,7 +89,7 @@ return view.extend({
 		/* ---------------------------------------------------- connectivity */
 		const connStatus = {};
 		const connRows = fc.SITES.map((site) => {
-			const state = E('strong', { 'style': 'color:gray' }, '-');
+			const state = E('strong', { 'style': 'opacity:.6' }, '-');
 			const latency = E('span', {}, '-');
 			connStatus[site.type] = { state, latency };
 			return [
@@ -75,12 +100,12 @@ return view.extend({
 				latency
 			];
 		});
-		const connTable = E('table', { 'class': 'table' }, [
+		const connTable = E('table', { 'class': 'table flclash-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Website')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Website')),
 				E('th', { 'class': 'th' }, _('URL')),
-				E('th', { 'class': 'th' }, _('Connectivity')),
-				E('th', { 'class': 'th' }, _('Latency'))
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Connectivity')),
+				E('th', { 'class': 'th flclash-col-narrow' }, _('Latency'))
 			])
 		]);
 		/* cbi_update_table (luci-base) wraps every row in tr/td and keeps the
@@ -88,33 +113,39 @@ return view.extend({
 		 * updating them. */
 		cbi_update_table(connTable, connRows);
 
-		function paintConnectivity(results) {
-			for (const result of (results || [])) {
-				const elements = connStatus[result.site];
-				if (!elements)
-					continue;
-				if (result.result) {
-					elements.state.style.setProperty('color', 'green');
-					dom.content(elements.state, _('Success'));
-					dom.content(elements.latency, _('%d ms').format(result.latency_ms || 0));
-				} else {
-					elements.state.style.setProperty('color', 'red');
-					dom.content(elements.state, result.timed_out ? _('Timed out') : _('Failed'));
-					dom.content(elements.latency, '-');
-				}
+		function paintOne(result) {
+			const elements = result ? connStatus[result.site] : null;
+			if (!elements)
+				return;
+			if (result.result) {
+				elements.state.style.setProperty('color', 'green');
+				dom.content(elements.state, _('Success'));
+				dom.content(elements.latency, _('%d ms').format(result.latency_ms || 0));
+			} else {
+				elements.state.style.setProperty('color', '#d9534f');
+				dom.content(elements.state, result.timed_out ? _('Timed out') : _('Failed'));
+				dom.content(elements.latency, '-');
 			}
 		}
 
+		/* One probe per site, all in flight at once: a dead site no longer
+		 * blocks the five others behind a sequential timeout. */
 		function runTests() {
 			for (const site of fc.SITES) {
 				const elements = connStatus[site.type];
-				elements.state.style.setProperty('color', 'gray');
+				elements.state.style.setProperty('color', 'currentcolor');
+				elements.state.style.opacity = '.6';
 				dom.content(elements.state, _('Testing...'));
 				dom.content(elements.latency, '-');
 			}
-			return L.resolveDefault(fc.connectivity({ site: 'all' }), { results: [] })
-				.then((res) => paintConnectivity(res.results || []))
-				.catch(() => paintConnectivity([]));
+			return Promise.all(fc.SITES.map((site) =>
+				L.resolveDefault(fc.connectivity({ site: site.type }), { results: [] })
+					.then((res) => (res && res.results) ? res.results.forEach(paintOne) : null)
+					.catch(() => paintOne({ site: site.type, result: false }))
+			)).then(() => {
+				for (const site of fc.SITES)
+					connStatus[site.type].state.style.opacity = '';
+			});
 		}
 
 		/* ------------------------------------------------------- outbound IP */
@@ -123,42 +154,45 @@ return view.extend({
 		function paintOutbound(status) {
 			const outbound = status && status.outbound;
 			if (!outbound) {
-				dom.content(outboundNode, E('span', { 'class': 'cbi-section-descr' },
+				dom.content(outboundNode, E('span', { 'class': 'flclash-empty' },
 					_('Outbound information is unavailable while flclash-api is stopped.')));
 				return;
 			}
 			const quality = outbound.quality || {};
-			dom.content(outboundNode, E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:14px' }, [
-				E('div', {}, [ E('strong', {}, _('IPv4')), E('div', {}, outbound.ip || '—'),
-					outbound.country ? E('small', {}, (outbound.country || '') + (outbound.org ? ' · ' + outbound.org : '')) : '' ]),
-				E('div', {}, [ E('strong', {}, _('IPv6')), E('div', {}, outbound.ip6 || '—') ]),
-				quality && quality.type ? E('div', {}, [
-					E('strong', {}, _('Quality')),
-					E('div', {}, '%s · %s'.format(quality.type || '—', quality.level || '—'))
-				]) : '',
-				(outbound.ipinfo && outbound.ipinfo.isp) ? E('div', {}, [
-					E('strong', {}, _('ISP')),
-					E('div', {}, outbound.ipinfo.isp)
-				]) : ''
+			const caption = outbound.country ? ((outbound.country || '') + (outbound.org ? ' · ' + outbound.org : '')) : '';
+			dom.content(outboundNode, E('div', { 'class': 'flclash-kv' }, [
+				kv(_('IPv4'), outbound.ip || '—',
+					caption ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.7' }, caption) : ''),
+				kv(_('IPv6'), outbound.ip6 || '—'),
+				kv(_('Quality'), (quality.type || quality.level)
+					? '%s · %s'.format(quality.type || '—', quality.level || '—') : '—'),
+				kv(_('ISP'), (outbound.ipinfo && outbound.ipinfo.isp) || '—')
 			]));
 		}
 
 		/* ------------------------------------------------- versions & updates */
 		const versionNode = E('div', {});
 		const updateLog = E('pre', {
-			'style': 'background:#101216;color:#d7e2ee;border-radius:8px;padding:10px;font-size:12px;max-height:220px;overflow:auto;white-space:pre-wrap;display:none'
+			'class': 'flclash-mono',
+			'style': 'background:rgba(0,0,0,.06);border-radius:8px;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;margin:0'
 		});
+		/* Hidden until an update actually starts: an always-rendered empty
+		 * cbi-section used to leave a blank card on the page. */
+		const updateSection = E('div', { 'class': 'cbi-section', 'style': 'display:none;margin-top:8px' }, [ updateLog ]);
 		let updatePolling = false;
 
 		function paintVersions(versions, status) {
 			const geoip = (versions && versions.geoip) || null;
 			const geosite = (versions && versions.geosite) || null;
-			dom.content(versionNode, E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' }, [
-				E('span', {}, _('API: %s').format((versions && versions.api) || (status && status.api_version) || '—')),
-				E('span', {}, _('mihomo: %s').format((versions && versions.mihomo) || _('not installed'))),
-				E('span', {}, _('sing-box: %s').format((versions && versions.singbox) || _('not installed'))),
-				E('span', {}, _('geoip-cn.srs: %s').format(geoip ? fc.fmtBytes(geoip.size) : _('missing'))),
-				E('span', {}, _('geosite-cn.srs: %s').format(geosite ? fc.fmtBytes(geosite.size) : _('missing')))
+			const api = (status && status.api_version) || (versions && versions.api) || '—';
+			const core = (status && status.core_version) || '';
+			dom.content(versionNode, E('div', { 'class': 'flclash-kv' }, [
+				kv(_('API'), api),
+				kv(_('mihomo'), (versions && versions.mihomo) || _('not installed')),
+				kv(_('sing-box'), (versions && versions.singbox) || _('not installed')),
+				kv(_('geoip-cn.srs'), geoip ? fc.fmtBytes(geoip.size) : _('missing')),
+				kv(_('geosite-cn.srs'), geosite ? fc.fmtBytes(geosite.size) : _('missing')),
+				kv(_('Core release'), core || '—')
 			]));
 		}
 
@@ -166,13 +200,15 @@ return view.extend({
 			if (updatePolling)
 				return;
 			updatePolling = true;
-			updateLog.style.display = 'block';
+			updateSection.style.display = '';
+			dom.content(updateLog, _('Starting…'));
 			fc.run(fc.updateCore, { core: core }, 600000).then(() => {
 				fc.notifyOk(_('Core update finished.'));
 			}).catch((error) => {
 				fc.notifyError(error);
 			}).finally(() => {
 				updatePolling = false;
+				updateSection.style.display = 'none';
 				refreshAll();
 			});
 		}
@@ -195,7 +231,7 @@ return view.extend({
 
 		function paintHealth(health) {
 			if (!health) {
-				dom.content(healthNode, _('No environment data.'));
+				dom.content(healthNode, E('span', { 'class': 'flclash-empty' }, _('No environment data.')));
 				return;
 			}
 			const rows = [
@@ -211,9 +247,10 @@ return view.extend({
 				[ _('FlClash nft table'), health.nft_table ],
 				[ _('DNS listener :1053'), health.dns_listener ]
 			];
-			dom.content(healthNode, E('table', { 'class': 'table' }, rows.map((row) => E('tr', { 'class': 'tr' }, [
+			dom.content(healthNode, E('table', { 'class': 'table flclash-table' }, rows.map((row) => E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td' }, row[0]),
-				E('td', { 'class': 'td' }, chip(row[1], _('OK'), _('Unavailable')))
+				E('td', { 'class': 'td flclash-col-narrow', 'style': 'text-align:right' },
+					chip(row[1], _('OK'), _('Unavailable')))
 			]))));
 		}
 
@@ -222,28 +259,26 @@ return view.extend({
 
 		function paintRuntime(status) {
 			const mem = (status && status.memory) || {};
-			const total = mem.total_kb || 0;
-			const avail = mem.available_kb || 0;
+			const total = Number(mem.total_kb) || 0;
+			const avail = Number(mem.available_kb) || 0;
 			const used = Math.max(0, total - avail);
-			const pct = total ? Math.round(used * 100 / total) : 0;
-			dom.content(runtimeNode, E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:14px' }, [
-				E('div', { 'style': 'min-width:180px' }, [
-					E('strong', {}, _('Memory')),
-					E('div', {}, _('%s / %s (%d%%)').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024), pct)),
-					E('div', { 'style': 'height:6px;border-radius:3px;background:rgba(0,0,0,.12);margin-top:4px' }, [
-						E('div', { 'style': 'width:' + pct + '%;height:100%;background:' + (pct > 85 ? '#d9534f' : '#2f7cf6') })
-					])
-				]),
-				E('div', {}, [ E('strong', {}, _('Core RSS')), E('div', {}, fc.fmtBytes((mem.core_kb || 0) * 1024)) ]),
-				E('div', {}, [ E('strong', {}, _('API RSS')), E('div', {}, fc.fmtBytes((mem.api_kb || 0) * 1024)) ])
+			const pct = total ? Math.min(100, Math.round(used * 100 / total)) : 0;
+			const bar = E('div', { 'style': 'height:6px;border-radius:3px;background:rgba(0,0,0,.12);overflow:hidden;margin-top:6px' }, [
+				E('div', { 'style': 'width:' + pct + '%;height:100%;background:' + (pct > 85 ? '#d9534f' : '#2f7cf6') })
+			]);
+			dom.content(runtimeNode, E('div', { 'class': 'flclash-kv' }, [
+				kv(_('Memory'), total
+					? _('%s / %s (%d%%)').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024), pct)
+					: '—', bar),
+				kv(_('Core RSS'), fc.fmtBytes((Number(mem.core_kb) || 0) * 1024)),
+				kv(_('API RSS'), fc.fmtBytes((Number(mem.api_kb) || 0) * 1024))
 			]));
 		}
 
 		/* ---------------------------------------------------------------- logs */
 		const logArea = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 14, 'readonly': true, 'wrap': 'off',
-			'spellcheck': 'false',
-			'style': 'width:100%;font-family:monospace;white-space:pre;overflow:auto'
+			'class': 'cbi-input-textarea flclash-logbox', 'readonly': true, 'wrap': 'off',
+			'spellcheck': 'false'
 		}, _('Loading...'));
 		const logKeyword = E('input', {
 			'class': 'cbi-input-text', 'placeholder': _('Filter keyword, e.g. error'),
@@ -259,10 +294,16 @@ return view.extend({
 
 		function refreshLogs() {
 			return L.resolveDefault(fc.logs({
-				lines: LOG_LINES,
-				keyword: logKeyword.value,
-				source: logSource.value
+				/* strings on purpose: the rpcd method declares string args (no
+				 * numeric type could satisfy both the view and `ubus call`) */
+				lines: String(LOG_LINES),
+				keyword: logKeyword.value || '',
+				source: logSource.value || 'all'
 			}), { lines: [] }).then((res) => {
+				if (res && res.error) {
+					logArea.value = _('Log read failed: %s').format(res.error);
+					return;
+				}
 				const text = ((res && res.lines) || []).join('\n');
 				if (text === lastLog)
 					return;
@@ -271,6 +312,8 @@ return view.extend({
 				logArea.value = text || _('No matching log lines.');
 				if (stick)
 					logArea.scrollTop = logArea.scrollHeight;
+			}).catch((error) => {
+				logArea.value = _('Log read failed: %s').format(error);
 			});
 		}
 
@@ -297,34 +340,41 @@ return view.extend({
 		refreshLogs();
 		runTests();
 
+		function block(title, body) {
+			return E('div', { 'class': 'cbi-section' }, [
+				E('h3', { 'style': 'margin-top:0' }, title),
+				body
+			]);
+		}
+
 		return E('div', { 'class': 'cbi-map' }, [
+			stylesheet(),
 			E('h2', {}, _('FlClash — Service Status')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Runtime state of the proxy core, the control API and the transparent takeover.')),
 
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', {}, _('Service')),
-				E('div', { 'class': 'cbi-section', 'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' },
-					[ svcState, svcButtons ]),
-				E('div', { 'class': 'cbi-section', 'style': 'margin-top:8px' }, [ updateLog ])
-			]),
+			block(_('Service'), E('div', {}, [
+				E('div', { 'class': 'flclash-toolbar' }, [
+					svcBadges, E('span', { 'class': 'flclash-fill' }), svcButtons
+				]),
+				updateSection
+			])),
 
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', { 'style': 'display:flex;align-items:center;gap:8px' }, [
-					_('Connectivity'),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'class': 'flclash-toolbar' }, [
+					E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Connectivity')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-action',
 						'click': ui.createHandlerFn(controller, runTests)
 					}, [ _('Test all') ])
 				]),
-				E('div', { 'class': 'cbi-section' }, [ connTable ])
+				connTable
 			]),
 
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', {}, _('Outbound')),
-				E('div', { 'class': 'cbi-section' }, [ outboundNode ])
-			]),
-
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', {}, _('Versions & updates'), E('div', { 'style': 'display:flex;gap:6px' }, [
+			block(_('Outbound'), E('div', {}, [ outboundNode ])),
+			block(_('Versions & updates'), E('div', {}, [
+				E('div', { 'class': 'flclash-toolbar' }, [
+					E('span', { 'class': 'flclash-fill' }),
 					E('button', {
 						'class': 'btn cbi-button',
 						'click': ui.createHandlerFn(controller, () => startUpdate('mihomo'))
@@ -339,29 +389,25 @@ return view.extend({
 							fc.run(fc.updateGeo, {}, 300000)
 								.then(() => fc.notifyOk(_('Geo rule sets updated.')))
 								.catch(fc.notifyError))
-					}, [ _('Update Geo/.srs') ]),
+					}, [ _('Update Geo/.srs') ])
+				]),
+				versionNode
+			])),
+			block(_('Environment'), E('div', {}, [
+				healthNode,
+				E('div', { 'style': 'margin-top:12px' }, [ runtimeNode ])
+			])),
+			block(_('Logs'), E('div', {}, [
+				E('div', { 'class': 'flclash-toolbar' }, [
+					logKeyword, logSource, E('span', { 'class': 'flclash-fill' }),
 					E('button', {
 						'class': 'btn cbi-button',
 						'click': ui.createHandlerFn(controller, () =>
 							fc.run(fc.cleanLogs).then(refreshLogs))
 					}, [ _('Clear logs') ])
-				])),
-				E('div', { 'class': 'cbi-section' }, [ versionNode ])
-			]),
-
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', {}, _('Environment')),
-				E('div', { 'class': 'cbi-section' }, [ healthNode ]),
-				E('div', { 'class': 'cbi-section', 'style': 'margin-top:8px' }, [ runtimeNode ])
-			]),
-
-			E('div', { 'class': 'cbi-map' }, [
-				E('h3', {}, _('Logs')),
-				E('div', { 'style': 'display:flex;gap:8px;align-items:center;margin-bottom:6px' }, [
-					logKeyword, logSource
 				]),
-				E('div', { 'class': 'cbi-section' }, [ logArea ])
-			])
+				logArea
+			]))
 		]);
 	},
 

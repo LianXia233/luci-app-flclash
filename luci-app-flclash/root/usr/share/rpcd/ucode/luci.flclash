@@ -292,9 +292,11 @@ function task_result(res, ok_extra) {
 
 /* ------------------------------------------------------------- proc state */
 
+/* /proc/PID/cmdline is NUL-separated; ucode's C-string based readfile() stops
+ * at the first NUL and would only ever return argv[0]. Reading it through tr
+ * keeps every argument, which the ownership check below depends on. */
 function proc_cmdline(pid) {
-	const raw = readfile('/proc/' + pid + '/cmdline');
-	return (raw == null) ? '' : replace(raw, /[^[:print:]]/g, ' ');
+	return replace(run('tr "\\0" " " < /proc/' + pid + '/cmdline 2>/dev/null'), /[^[:print:]]/g, ' ');
 }
 
 function proc_comm(pid) {
@@ -345,9 +347,13 @@ function proc_scan() {
 }
 
 function meminfo(field) {
-	const raw = readfile('/proc/meminfo');
-	if (raw == null)
+	const file = readfile('/proc/meminfo');
+	if (file == null)
 		return 0;
+	/* MemTotal is the very first line of /proc/meminfo, so anchoring the
+	 * pattern on "\n" made it never match (the UI showed 0 B / 0 B). Prefix
+	 * a newline instead of rewriting every pattern. */
+	const raw = '\n' + file;
 	let m = null;
 	if (field == 'MemTotal')
 		m = match(raw, /\nMemTotal:[[:blank:]]+([0-9]+) kB/);
@@ -442,6 +448,13 @@ function listener_present(proto, port) {
 	return false;
 }
 
+/* The state file is written by the rules state machine; after a crash or a
+ * hard stop it can lag behind reality, so the live nft table is the final
+ * word. */
+function takeover_state(hint) {
+	return nft_table_present('inet flclash') ? ((hint == 'off' || hint == '') ? 'on' : hint) : 'off';
+}
+
 function health_snapshot() {
 	const env = preflight_env();
 	const ctx = uci_cursor();
@@ -464,7 +477,7 @@ function health_snapshot() {
 		nft_table: nft_table_present('inet flclash'),
 		core_table: nft_table_present('inet mihomo'),
 		dns_listener: listener_present('udp', 1053),
-		takeover: read_line('/tmp/flclash-proxy.state') || 'off',
+		takeover: takeover_state(read_line('/tmp/flclash-proxy.state')),
 		offload: uci_get(ctx, 'proxy', 'offload_disabled_by_us') == '1' ? 'disabled_by_flclash' : 'user'
 	};
 }
@@ -519,11 +532,11 @@ const methods = {
 				bridge_running: procs.bridge,
 				proxy_running: status ? status.running === true : procs.core,
 				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
-				core_mode: uci_get(ctx, 'main', 'core_mode') || 'ipc',
+				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
 				core_version: (status && status.coreVersion) ? status.coreVersion : '',
 				api_version: (status && status.apiVersion) ? status.apiVersion : '',
 				proxy_mode: proxy_mode,
-				takeover: state,
+				takeover: takeover_state(state),
 				ipv6: uci_get(ctx, 'proxy', 'ipv6') || 'proxy',
 				quic: uci_get(ctx, 'proxy', 'quic') || 'proxy',
 				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
@@ -599,7 +612,12 @@ const methods = {
 	},
 
 	get_logs: {
-		args: { lines: 'lines', keyword: 'keyword', source: 'source' },
+		/* rpcd validates every declared argument against its type and there is
+		 * no "any" type, so these are declared as strings (the form used by
+		 * `ubus call` too) and the LuCI view sends strings as well — a numeric
+		 * line count used to be rejected with status 2 and left the log box
+		 * spinning on "Loading…" forever. */
+		args: { lines: '', keyword: '', source: '' },
 		call: function (req) {
 			let lines = 200;
 			let keyword = '';
@@ -704,7 +722,7 @@ const methods = {
 			return {
 				enabled: uci_get(ctx, 'main', 'enabled') == '1',
 				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
-				core_mode: uci_get(ctx, 'main', 'core_mode') || 'ipc',
+				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
 				mode: uci_get(ctx, 'main', 'mode') || 'rule',
 				log_level: uci_get(ctx, 'main', 'log_level') || 'warning',
 				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
@@ -747,7 +765,7 @@ const methods = {
 				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
 				running: procs.core,
 				proxy_mode: uci_get(ctx, 'proxy', 'mode') || 'off',
-				takeover: read_line('/tmp/flclash-proxy.state') || 'off',
+				takeover: takeover_state(read_line('/tmp/flclash-proxy.state')),
 				read_only: true
 			};
 		}

@@ -25,24 +25,43 @@ function validPortRange(value) {
 		(!value.includes('-') || Number(value.split('-')[1]) <= 65535);
 }
 
-function serviceStrip(status, container) {
+function takeoverText(state) {
+	switch (state) {
+	case 'tun':
+		return _('TUN');
+	case 'on':
+	case 'redirect':
+	case 'tproxy':
+		return _('Redirect / TPROXY');
+	default:
+		return _('Off');
+	}
+}
+
+function serviceStrip(status, container, controller) {
 	const render = (s) => {
 		const running = !!(s && s.running);
 		const enabled = !!(s && s.enabled);
+		const api = !!(s && s.api_running);
 		const takeover = (s && s.takeover) || 'off';
-		dom.content(container, E('div', { 'class': 'cbi-section', 'style': 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' }, [
+		dom.content(container, E('div', { 'class': 'flclash-badges', 'style': 'padding:2px 0 6px' }, [
 			E('span', { 'class': 'label ' + (running ? 'success' : 'warning') },
 				running ? _('Core running') : _('Core stopped')),
+			E('span', { 'class': 'label ' + (api ? 'success' : 'warning') },
+				api ? _('API running') : _('API stopped')),
 			E('span', { 'class': 'label ' + (enabled ? 'success' : '') },
 				enabled ? _('Boot enabled') : _('Boot disabled')),
 			E('span', { 'class': 'label ' + (takeover === 'off' ? '' : 'success') },
-				_('Takeover: %s').format(takeover === 'tun' ? _('TUN') : (takeover === 'on' ? _('Redirect/TPROXY') : _('Off')))),
-			E('span', {}, _('Core: %s').format((s && s.core_type) || 'mihomo') + ' ' + ((s && s.core_version) || '—')),
-			E('span', {}, _('Mixed port: %d').format((s && s.mixed_port) || 7892)),
-			E('span', { 'style': 'flex:1' }),
+				_('Takeover: %s').format(takeoverText(takeover))),
+			E('span', { 'class': 'flclash-v', 'style': 'margin-left:4px' },
+				_('%s %s · mixed %s').format(
+					(s && s.core_type) || 'mihomo',
+					(s && s.core_version) || '—',
+					(s && s.mixed_port) || 7892)),
+			E('span', { 'class': 'flclash-fill' }),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
-				'click': ui.createHandlerFn(this, () => fc.openWebui())
+				'click': ui.createHandlerFn(controller, () => fc.openWebui())
 			}, [ _('Open WebUI') ])
 		]));
 	};
@@ -72,9 +91,10 @@ return view.extend({
 		s.tab('dns', _('Split DNS'));
 
 		o = s.taboption('service', form.DummyValue, '_status_strip');
-		const strip = E('div', {}, _('Collecting data...'));
+		const strip = E('div', { 'class': 'flclash-toolbar', 'style': 'margin:0' }, _('Collecting data...'));
+		const stripController = this;
 		o.render = function () {
-			return serviceStrip(status, strip);
+			return serviceStrip(status, strip, stripController);
 		};
 
 		o = s.taboption('service', form.Flag, 'enabled', _('Enable proxy core'),
@@ -90,7 +110,9 @@ return view.extend({
 		o.rmempty = false;
 		o.write = function (section_id, value) {
 			this.super('write', [ section_id, value ]);
-			uci.set('flclash', 'main', 'core_mode', 'ipc');
+			/* 1.6 dropped the IPC core host: the official mihomo CLI and
+			 * sing-box both run in `cli` mode, so never write the legacy value. */
+			uci.set('flclash', 'main', 'core_mode', 'cli');
 		};
 
 		o = s.taboption('service', form.ListValue, 'mode', _('Routing mode'));
@@ -282,11 +304,16 @@ return view.extend({
 			return m.render();
 		}).then((node) => {
 			const refresh = () => L.resolveDefault(fc.status(), {}).then((st) => {
-				serviceStrip(st, strip);
+				serviceStrip(st, strip, stripController);
 			});
 			poll.add(refresh, 5);
 			refresh();
-			return node;
+			/* The shared stylesheet is linked once per page; the wrapper keeps
+			 * the link out of the form section markup. */
+			return E('div', {}, [
+				E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+				node
+			]);
 		});
 	}
 });
