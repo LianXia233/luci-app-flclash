@@ -450,17 +450,25 @@ jobs:
         working-directory: sdk
         run: |
           set -euo pipefail
-          # luci.mk-based packages want po2lmo on the host to compile po -> lmo.
-          # SDKs ship it prebuilt sometimes; otherwise compile it from the feed
-          # source. Failure is tolerated: the package ships English strings.
-          if [ ! -x staging_dir/host/bin/po2lmo ] && [ -f feeds/luci/modules/luci-base/src/po2lmo.c ]; then
-            mkdir -p staging_dir/host/bin
-            src=feeds/luci/modules/luci-base/src
-            gcc -O2 -o staging_dir/host/bin/po2lmo "$src/po2lmo.c" "$src/lmo.c" 2>/dev/null \
-              || gcc -O2 -o staging_dir/host/bin/po2lmo "$src/po2lmo.c" \
-              || echo "po2lmo bootstrap failed; continuing without translations"
+          # luci.mk compiles po/zh_Hans into a luci-i18n sub-package and calls
+          # the bare `po2lmo` host tool. SDKs rarely ship it prebuilt, so build
+          # it from the feed exactly like luci-base's src/Makefile does:
+          #   lemon -> lib/plural_formula.c, then po2lmo.c + lib/lmo.c +
+          #   lib/plural_formula.c. Missing po2lmo is a hard error because the
+          #   sub-package build would fail the whole compile.
+          src=feeds/luci/modules/luci-base/src
+          test -f "$src/po2lmo.c" || { echo "luci-base sources missing from the luci feed"; exit 1; }
+          mkdir -p staging_dir/host/bin
+          if [ ! -x staging_dir/host/bin/po2lmo ]; then
+            (
+              cd "$src"
+              cc -std=gnu17 -o contrib/lemon contrib/lemon.c
+              ./contrib/lemon -q lib/plural_formula.y
+            )
+            gcc -O2 -DNDEBUG -o staging_dir/host/bin/po2lmo \
+              "$src/po2lmo.c" "$src/lib/lmo.c" "$src/lib/plural_formula.c"
           fi
-          staging_dir/host/bin/po2lmo 2>/dev/null | head -1 || true
+          echo "po2lmo: $(staging_dir/host/bin/po2lmo 2>&1 | head -1 || true)"
 
       - name: Fetch prebuilt binaries (no compilation here)
         uses: actions/download-artifact@v7 # node24
@@ -512,7 +520,11 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ext='${{ matrix.format }}'
-          mapfile -t pkgs < <(find sdk/bin -type f -name "luci-app-flclash*.${ext}" | sort)
+          # luci.mk also emits a luci-i18n-flclash-zh-cn sub-package (po/ dir
+          # presence drives LUCI_LANGUAGES); the main package embeds the same
+          # .lmo, so only the main package is collected and published.
+          mapfile -t pkgs < <(find sdk/bin -type f -name "luci-app-flclash*.${ext}" \
+            ! -name 'luci-i18n-*' | sort)
           echo "found ${#pkgs[@]} ${ext}(s)"
           [ "${#pkgs[@]}" -eq 1 ] || { printf '%s\n' "${pkgs[@]}"; echo "expected exactly ONE ${ext}"; exit 1; }
           src="${pkgs[0]}"
