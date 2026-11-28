@@ -243,10 +243,17 @@ table.flclash-table td.flclash-actions .btn {
 		flex: 0 0 auto;
 	}
 
+	/* Four page tabs must fit a 390px phone without horizontal scrolling;
+	 * keep them compact instead of relying on the overflow strip. */
+	.vt-pagetabs {
+		gap: 2px;
+		padding: 3px;
+	}
+
 	.vt-pagetabs .vt-tab,
 	.cbi-tabmenu .cbi-tab {
-		padding: 5px 10px;
-		font-size: .95em;
+		padding: 4px 5px;
+		font-size: .78em;
 	}
 
 	/* Toolbars stack; action groups become an even two-column grid so no
