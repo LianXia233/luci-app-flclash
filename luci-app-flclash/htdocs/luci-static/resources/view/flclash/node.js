@@ -158,7 +158,7 @@ return view.extend({
 								'class': 'btn cbi-button cbi-button-positive',
 								'click': ui.createHandlerFn(controller, () => runAction(
 									() => fc.run(fc.selectProxy, { group: group.name, name: node.name })))
-							}, [ _('Switch') ]) : '',
+							}, [ _('Use node') ]) : '',
 							E('button', {
 								'class': 'btn cbi-button',
 								'click': ui.createHandlerFn(controller, () => runAction(

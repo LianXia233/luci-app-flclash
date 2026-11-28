@@ -20,6 +20,27 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 
 订阅只需导入一次。桥接将订阅归一为 mihomo `config.yaml`；切换到 sing-box 时再结构化转换为原生 JSON（节点、代理组、规则、DNS、TUN、LAN DNS 入站），混合端口与控制器端口保持不变。转换结果在切换与启动前都会经过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
 
+## 界面
+
+LuCI 在手机 390px 宽度下的五个页面（页签单行、卡片式列表、工具栏两列网格），以及 WebUI 仪表盘：WebUI 默认**亮色**主题，右上角按钮按「亮色 → 暗色 → 自动」循环，`自动` 跟随系统深浅色。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/luci-status-390.png" width="220" alt="服务状态"><br><sub>服务状态</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-client-390.png" width="220" alt="客户端设置"><br><sub>客户端设置</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-profiles-390.png" width="220" alt="订阅与配置"><br><sub>订阅与配置</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/luci-node-390.png" width="220" alt="代理组与节点"><br><sub>代理组与节点</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-advanced-390.png" width="220" alt="高级设置"><br><sub>高级设置</sub></td>
+    <td align="center"><img src="docs/screenshots/webui-dashboard-light-390.png" width="220" alt="WebUI 仪表盘（手机）"><br><sub>WebUI 仪表盘（手机）</sub></td>
+  </tr>
+</table>
+
+<img src="docs/screenshots/webui-dashboard-light.png" width="880" alt="WebUI 仪表盘（桌面，亮色）">
+
+> 截图中的出口 IP、内网地址与订阅令牌已替换为文档地址段（`203.0.113.0/24`、`198.51.100.0/24`）或 `***`。
+
 ## 功能
 
 - **原生 LuCI 应用**（对齐 luci-app-homeproxy 架构，Client-side MVC）：

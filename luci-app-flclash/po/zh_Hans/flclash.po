@@ -683,7 +683,7 @@ msgstr "订阅链接或分享链接"
 msgid "Success"
 msgstr "成功"
 #: # htdocs/luci-static/resources/view/flclash/node.js
-msgid "Switch"
+msgid "Use node"
 msgstr "切换"
 #: # htdocs/luci-static/resources/view/flclash/node.js
 msgid "Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core."
