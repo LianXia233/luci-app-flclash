@@ -22,24 +22,22 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 
 ## 界面
 
-LuCI 在手机 390px 宽度下的五个页面（页签单行、卡片式列表、工具栏两列网格），以及 WebUI 仪表盘：WebUI 默认**亮色**主题，右上角按钮按「亮色 → 暗色 → 自动」循环，`自动` 跟随系统深浅色。
+桌面端界面，全部为 1440×900 同尺寸截图：五个 LuCI 页面 + WebUI 仪表盘（默认亮色，右上角按钮按「亮色 → 暗色 → 自动」循环）。截图中的出口 IP、内网地址、订阅链接、配置名与节点名均已脱敏（节点以「火星 / 金星 / 木星 / 土星」代称）。
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/luci-status-390.png" width="220" alt="服务状态"><br><sub>服务状态</sub></td>
-    <td align="center"><img src="docs/screenshots/luci-client-390.png" width="220" alt="客户端设置"><br><sub>客户端设置</sub></td>
-    <td align="center"><img src="docs/screenshots/luci-profiles-390.png" width="220" alt="订阅与配置"><br><sub>订阅与配置</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-status.png" width="660" alt="服务状态"><br><sub>服务状态</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-client.png" width="660" alt="客户端设置"><br><sub>客户端设置</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/luci-node-390.png" width="220" alt="代理组与节点"><br><sub>代理组与节点</sub></td>
-    <td align="center"><img src="docs/screenshots/luci-advanced-390.png" width="220" alt="高级设置"><br><sub>高级设置</sub></td>
-    <td align="center"><img src="docs/screenshots/webui-dashboard-light-390.png" width="220" alt="WebUI 仪表盘（手机）"><br><sub>WebUI 仪表盘（手机）</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-profiles.png" width="660" alt="订阅与配置"><br><sub>订阅与配置</sub></td>
+    <td align="center"><img src="docs/screenshots/luci-node.png" width="660" alt="代理组与节点"><br><sub>代理组与节点</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/luci-advanced.png" width="660" alt="高级设置"><br><sub>高级设置</sub></td>
+    <td align="center"><img src="docs/screenshots/webui-dashboard.png" width="660" alt="WebUI 仪表盘"><br><sub>WebUI 仪表盘</sub></td>
   </tr>
 </table>
-
-<img src="docs/screenshots/webui-dashboard-light.png" width="880" alt="WebUI 仪表盘（桌面，亮色）">
-
-> 截图中的出口 IP、内网地址与订阅令牌已替换为文档地址段（`203.0.113.0/24`、`198.51.100.0/24`）或 `***`。
 
 ## 功能
 
