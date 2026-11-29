@@ -24,6 +24,7 @@ CONF=flclash
 RUN_DIR=/var/run/flclash
 DATA_DIR=/etc/flclash
 LOG_DIR=$RUN_DIR
+LOG_SNAPSHOT=$DATA_DIR/logring.log
 JUMP_TOKENS=$RUN_DIR/jump.tokens
 CORE_SOCKET=$RUN_DIR/core.sock
 PROXY_RULES=/usr/libexec/flclash/proxy-rules.sh
@@ -137,6 +138,11 @@ start_service() {
 	# --- runtime directories (tmpfs) -------------------------------------
 	mkdir -p "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	chmod 0700 "$RUN_DIR" "$LOG_DIR" 2>/dev/null
+	# Restore the last clean-stop snapshot before the API opens the ring.
+	if [ ! -s "$LOG_DIR/logring.log" ] && [ -s "$LOG_SNAPSHOT" ]; then
+		cp -f "$LOG_SNAPSHOT" "$LOG_DIR/logring.log" 2>/dev/null
+		chmod 0600 "$LOG_DIR/logring.log" 2>/dev/null
+	fi
 	[ -x /usr/libexec/flclash/runtime-init.sh ] && /usr/libexec/flclash/runtime-init.sh
 
 	# --- API secret: 0600 file, migrated once from legacy UCI ------------
@@ -296,6 +302,11 @@ stop_service() {
 	if [ -x "$PROXY_RULES" ]; then
 		"$PROXY_RULES" teardown >/dev/null 2>&1
 		"$PROXY_RULES" purge >/dev/null 2>&1
+	fi
+	# Keep the 512 KiB ring across a clean stop/reboot; /var/run is tmpfs.
+	if [ -s "$LOG_DIR/logring.log" ]; then
+		cp -f "$LOG_DIR/logring.log" "$LOG_SNAPSHOT" 2>/dev/null
+		chmod 0600 "$LOG_SNAPSHOT" 2>/dev/null
 	fi
 	rm -f "$RUN_DIR/core.sock" "$RUN_DIR/singbox.json" "$RUN_DIR/singbox.json.new"
 }

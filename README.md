@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.17-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.18-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -46,7 +46,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / hy2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与一键应用、原始 YAML 编辑与校验。
   - **代理组与节点**：组切换、节点测速（单节点 / 整组）、按延迟排序、目标组智能判定。
   - **高级设置**：`mixin.yaml` 深合并编辑与校验预览、DNS 进阶（fallback / direct-nameserver / proxy-server-nameserver / nameserver-policy / fallback-filter / fake-ip-filter）、Rule Providers 状态与单条更新、规则列表检索、快照备份（创建 / 恢复 / 删除 / 上传恢复）、运行时调优（GOMEMLIMIT / GOGC / TUN stack）。
-  - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存、关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
+  - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存，正常停止快照到 `/etc/flclash/logring.log`、关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
 - **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
@@ -265,7 +265,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.17`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.18`）。
 
 ### 密钥扫描（gitleaks）
 
