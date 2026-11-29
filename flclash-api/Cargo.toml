@@ -1,6 +1,6 @@
 [package]
 name = "flclash-api"
-version = "1.6.7"
+version = "1.6.8"
 edition = "2021"
 description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local mihomo controller and serves the static WebUI from the same origin."
 
@@ -29,6 +29,7 @@ flate2 = "1"
 # rustls + webpki-roots (no system CA dependency, no curl binary).
 # Compiled in WSL — ring needs a C cross toolchain that the plain Windows
 # rust-lld setup does not provide.
+libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
 
 [dev-dependencies]

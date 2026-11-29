@@ -523,6 +523,51 @@ fn doh_aaaa(server: &str, domain: &str) -> Vec<String> {
     }
 }
 
+
+/// TCP probe to an IPv6 node address. The router's transparent-proxy OUTPUT
+/// rules only exempt traffic carrying the core's routing mark, so a plain
+/// connect() from the API process is redirected and fails even when the node
+/// is reachable. Mark the probe socket with ROUTE_MARK to see the real path.
+fn probe_v6(ip: &str, port: i64) -> bool {
+    use std::mem::size_of;
+    let Ok(addr) = ip.parse::<std::net::Ipv6Addr>() else {
+        return false;
+    };
+    unsafe {
+        let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return false;
+        }
+        let mark: libc::c_int = ROUTE_MARK as libc::c_int;
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_MARK,
+            &mark as *const _ as *const libc::c_void,
+            size_of::<libc::c_int>() as u32,
+        );
+        let tv = libc::timeval { tv_sec: 1, tv_usec: 200_000 };
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_SNDTIMEO,
+            &tv as *const _ as *const libc::c_void,
+            size_of::<libc::timeval>() as u32,
+        );
+        let mut sa: libc::sockaddr_in6 = std::mem::zeroed();
+        sa.sin6_family = libc::AF_INET6 as u16;
+        sa.sin6_port = (port.clamp(1, 65535) as u16).to_be();
+        sa.sin6_addr = libc::in6_addr { s6_addr: addr.octets() };
+        let rc = libc::connect(
+            fd,
+            &sa as *const _ as *const libc::sockaddr,
+            size_of::<libc::sockaddr_in6>() as u32,
+        );
+        libc::close(fd);
+        rc == 0
+    }
+}
+
 /// Replace domain servers of ipv6-prefer outbounds with an AAAA that actually
 /// accepts a TCP connection on that proxy port. Airport DNS often returns
 /// several AAAA records and only one is reachable from this network, so
@@ -562,11 +607,9 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
             });
             let mut found = None;
             for ip in list.iter() {
-                if let Ok(addr) = format!("[{ip}]:{port}").parse::<std::net::SocketAddr>() {
-                    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1200)).is_ok() {
-                        found = Some(ip.clone());
-                        break;
-                    }
+                if probe_v6(ip, port) {
+                    found = Some(ip.clone());
+                    break;
                 }
             }
             chosen.insert(key, found.clone());

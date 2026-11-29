@@ -240,12 +240,13 @@ dependencies = [
 
 [[package]]
 name = "flclash-api"
-version = "1.6.7"
+version = "1.6.8"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "flate2",
  "futures-util",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
