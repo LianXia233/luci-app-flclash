@@ -128,11 +128,13 @@ function valid_bypass_port(value) {
 	return valid_port(pair[1]) && (pair[3] == null || valid_port(pair[3]));
 }
 
+const MAX_PROFILE_URL = 8192;
+
 function valid_url(value) {
 	if (type(value) !== 'string')
 		return false;
 	value = trim(value);
-	if (length(value) === 0 || length(value) > 4096)
+	if (length(value) === 0 || length(value) > MAX_PROFILE_URL)
 		return false;
 	/* Scheme matching is case-insensitive: subscription managers commonly
 	 * emit HTTPS:// and some share apps emit uppercase VMESS://. */
@@ -1102,6 +1104,11 @@ const methods = {
 			let url = (req != null && req.args != null) ? req.args.url : null;
 			if (type(url) === 'string')
 				url = trim(url);
+			/* Report an over-long URL separately: it is rejected by the same
+			 * helper as bad schemes, and the generic message made a truncated
+			 * paste look like an unsupported link type. */
+			if (type(url) === 'string' && length(url) > MAX_PROFILE_URL)
+				return { error: 'subscription URL exceeds ' + MAX_PROFILE_URL + ' bytes' };
 			if (!valid_url(url))
 				return { error: 'only http(s) subscriptions or supported share links are accepted' };
 			const body = { url: url };

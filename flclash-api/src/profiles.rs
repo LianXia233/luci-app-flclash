@@ -101,8 +101,11 @@ pub fn host_blocked(host: &str) -> bool {
 /// Rejects subscription URLs that point at loopback / link-local addresses.
 pub fn validate_subscription_url(url: &str) -> Result<(), String> {
     let url = url.trim();
-    if url.len() > 2048 {
-        return Err("订阅地址过长".into());
+    // Subscription managers append long base64/token query strings; 2 KiB
+    // rejected real-world links. 8 KiB stays far below the RPC message limits
+    // while leaving room for those parameters.
+    if url.len() > 8192 {
+        return Err("订阅地址过长（上限 8192 字节）".into());
     }
     let rest = url
         .strip_prefix("https://")
@@ -871,5 +874,13 @@ mod tests {
         assert!(validate_subscription_url("not a url").is_err());
         assert!(validate_subscription_url("  HTTPS://example.com/sub\n").is_ok());
         assert!(validate_subscription_url("  https://example.com/sub  ").is_ok());
+    }
+
+    #[test]
+    fn subscription_urls_allow_long_query_strings_up_to_8k() {
+        let long = format!("https://example.com/sub?token={}", "a".repeat(4000));
+        assert!(validate_subscription_url(&long).is_ok());
+        let too_long = format!("https://example.com/sub?token={}", "a".repeat(8200));
+        assert!(validate_subscription_url(&too_long).is_err());
     }
 }

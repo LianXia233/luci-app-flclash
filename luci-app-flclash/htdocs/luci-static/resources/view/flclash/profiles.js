@@ -77,16 +77,29 @@ return view.extend({
 
 		const controller = this;
 
-		function runAction(fn, okMessage) {
+		function runAction(fn, okMessage, recheck) {
 			if (state.busy)
 				return Promise.resolve();
 			state.busy = true;
+
+			/* Re-read the list after the action settles. Imports also get a
+			 * second pass after a short pause: the task is reported done as
+			 * soon as the API returns, and a slow write of the profile index
+			 * could otherwise leave the freshly imported entry invisible until
+			 * the user pressed Refresh by hand. */
+			const settled = () => recheck
+				? refresh().then(() => new Promise((resolve) => {
+					window.setTimeout(resolve, 800);
+				})).then(refresh)
+				: refresh();
+
 			return Promise.resolve(fn()).then(() => {
 				if (okMessage)
 					fc.notifyOk(okMessage);
-				return refresh();
+				return settled();
 			}).catch((error) => {
 				fc.notifyError(error);
+				return refresh();
 			}).finally(() => {
 				state.busy = false;
 			});
@@ -219,7 +232,7 @@ return view.extend({
 								return;
 							ui.hideModal();
 							runAction(() => importRequest(url, uaInput.value.trim()),
-								_('Profile imported.'));
+								_('Profile imported.'), true);
 						})
 					}, _('Import'))
 				])
