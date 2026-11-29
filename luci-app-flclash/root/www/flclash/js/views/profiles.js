@@ -184,10 +184,27 @@
       });
     }
 
+    function unwrapInstallLink(value) {
+      const raw = (value || '').trim();
+      if (!/^clash:\/\/install-config/i.test(raw)) return raw;
+      const query = raw.indexOf('?') >= 0 ? raw.slice(raw.indexOf('?') + 1).split('#')[0] : '';
+      for (const part of query.split('&')) {
+        const eq = part.indexOf('=');
+        if (eq < 0) continue;
+        let key = part.slice(0, eq);
+        try { key = decodeURIComponent(key); } catch (e) { /* keep raw */ }
+        if (key !== 'url') continue;
+        let inner = part.slice(eq + 1);
+        try { inner = decodeURIComponent(inner); } catch (e) { /* keep raw */ }
+        if (inner) return inner.trim();
+      }
+      return raw;
+    }
+
     function openImport() {
       ui.openSheet('导入订阅',
         '<div class="field"><label for="import-url">订阅链接 / 分享链接</label>' +
-          '<input id="import-url" class="input" type="url" placeholder="https://… 或 ss:// vmess:// vless:// trojan://" autocomplete="off"></div>' +
+          '<input id="import-url" class="input" type="text" inputmode="url" placeholder="https://… 或 ss:// vmess:// vless:// trojan://" autocomplete="off"></div>' +
         '<div class="field"><label for="import-ua">User-Agent（可选，机场按 UA 下发配置）</label>' +
           '<input id="import-ua" class="input" type="text" placeholder="clash.meta/v1.19.0" autocomplete="off"></div>' +
         '<p class="sheet-note">支持 Clash/mihomo YAML、base64 节点列表以及 ss:// ssr:// vmess:// vless:// trojan:// hysteria2:// tuic:// 链接,导入时自动转换为内核配置。导入会同时生成 mihomo YAML 与 sing-box JSON；内核停止时也可导入，切换内核直接复用对应配置。</p>' +
@@ -197,7 +214,7 @@
           const urlInput = ui.$('#import-url', body);
           const uaInput = ui.$('#import-ua', body);
           const submit = function () {
-            const value = (urlInput.value || '').trim();
+            const value = unwrapInstallLink(urlInput.value);
             if (!value) { ui.toast('请输入链接', 'error'); urlInput.focus(); return; }
             ui.$('[data-confirm]', body).disabled = true;
             const call = /^https?:\/\//i.test(value)

@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "flclash-api"
-version = "1.6.22"
+version = "1.6.23"
 dependencies = [
  "axum",
  "base64 0.22.1",

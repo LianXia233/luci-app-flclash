@@ -166,6 +166,30 @@ return view.extend({
 			]);
 		}
 
+		/* Clash clients register clash://install-config?url=... as a one-click
+		 * subscription link. Extract the real URL before the scheme check, or
+		 * the link would be treated as a local profile and fail conversion. */
+		function unwrapInstallLink(value) {
+			const raw = (value || '').trim();
+			if (!/^clash:\/\/install-config/i.test(raw))
+				return raw;
+			const query = raw.indexOf('?') >= 0 ? raw.slice(raw.indexOf('?') + 1).split('#')[0] : '';
+			for (const part of query.split('&')) {
+				const eq = part.indexOf('=');
+				if (eq < 0)
+					continue;
+				let key = part.slice(0, eq);
+				try { key = decodeURIComponent(key); } catch (e) { /* keep raw */ }
+				if (key !== 'url')
+					continue;
+				let inner = part.slice(eq + 1);
+				try { inner = decodeURIComponent(inner); } catch (e) { /* keep raw */ }
+				if (inner)
+					return inner.trim();
+			}
+			return raw;
+		}
+
 		function importRequest(url, userAgent) {
 			const scheme = url.toLowerCase();
 			/* The API's URL importer accepts http(s) subscriptions only;
@@ -190,7 +214,7 @@ return view.extend({
 					E('button', {
 						'class': 'btn cbi-button cbi-button-positive',
 						'click': ui.createHandlerFn(controller, () => {
-							const url = urlInput.value.trim();
+							const url = unwrapInstallLink(urlInput.value);
 							if (!url)
 								return;
 							ui.hideModal();
