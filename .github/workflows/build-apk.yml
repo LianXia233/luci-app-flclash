@@ -64,6 +64,9 @@ jobs:
             rust_arch: aarch64
             mihomo_asset_prefix: mihomo-linux-arm64
             expect: 'ARM aarch64'
+            # runner 已自带 build-essential/file/binutils/curl/git/zstd；
+            # arm 只需交叉 C 编译器（ring 的 C 代码），不需要 g++/musl-tools。
+            host_pkgs: gcc-aarch64-linux-gnu
           - platform: x86-64
             rust_target: x86_64-unknown-linux-musl
             rust_arch: x86-64
@@ -72,6 +75,8 @@ jobs:
             # default (v3) build.
             mihomo_asset_prefix: mihomo-linux-amd64-compatible
             expect: 'x86-64'
+            # musl-gcc 来自 musl-tools；不需要 arm 交叉编译器。
+            host_pkgs: musl-tools
     steps:
       - uses: actions/checkout@v5
 
@@ -82,24 +87,26 @@ jobs:
       - name: Install host build deps
         run: |
           set -euo pipefail
-          pkgs="build-essential clang file binutils curl ca-certificates git zstd gcc-aarch64-linux-gnu g++-aarch64-linux-gnu musl-tools"
-          # The runner image ships a working apt index; a blind `apt-get update`
-          # against a throttled mirror is what made this step sit for 10+ min.
+          # ubuntu-24.04 runner 已自带 build-essential/file/binutils/curl/git/
+          # zstd（package job 几十个作业零 apt 安装即可打包就是证据）。这里
+          # 只装本架构真正缺的 C 交叉工具，避免每个 binaries job 重复拉
+          # ~50MB 用不到的 g++/交叉包（此前 25-42s 全耗在这）。
+          pkgs="${{ matrix.host_pkgs }}"
           if ! sudo apt-get install -y --no-install-recommends $pkgs; then
             echo "install failed, refreshing index once"
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends $pkgs
           fi
-          musl-gcc --version | head -1
-          aarch64-linux-gnu-gcc --version | head -1
+          musl-gcc --version 2>/dev/null | head -1 || true
+          aarch64-linux-gnu-gcc --version 2>/dev/null | head -1 || true
 
       # Rust official SDK: rustup + rust-std for the musl target.
       # NOT the OpenWrt SDK, NOT an OP rust package.
       - name: Rust official toolchain (rustup)
         uses: dtolnay/rust-toolchain@stable
         with:
+          # rustfmt 在 CI 里从未被调用；不安装可少拉一个组件。
           targets: ${{ matrix.rust_target }}
-          components: rustfmt
 
       # Cache both the crate registry and the target dir. A version-only
       # release reuses all dependency artifacts; the source crate itself is
@@ -115,18 +122,8 @@ jobs:
           key: cargo-${{ matrix.rust_target }}-${{ hashFiles('flclash-api/Cargo.lock') }}
           restore-keys: cargo-${{ matrix.rust_target }}-
 
-      # Host tests are architecture-independent. Running them once on x86-64
-      # instead of recompiling the same test harness for aarch64 cuts one
-      # full test build out of the critical path. The arm job still builds.
-      - name: Rust tests (host, x86-64 only)
-        if: matrix.platform == 'x86-64'
-        working-directory: flclash-api
-        run: |
-          set -euo pipefail
-          cargo --version
-          rustc --version --verbose
-          cargo test --locked
-
+      # 宿主测试已移到独立的 rust-tests job，与两个 binaries job 并行跑，
+      # 不再占用 x86-64 的关键路径（省 ~32s）。
       - name: Static musl build (official Rust SDK)
         working-directory: flclash-api
         env:
@@ -238,6 +235,45 @@ jobs:
           name: bins-${{ matrix.platform }}
           path: luci-app-flclash/root/usr/bin/*
           if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # 1a) Host tests (architecture-independent, parallel with binaries)
+  # -------------------------------------------------------------------------
+  rust-tests:
+    name: Rust host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install host build deps
+        run: |
+          set -euo pipefail
+          # Host target 不需要 musl/交叉工具；ring 用自带 gcc 即可。
+          if ! sudo apt-get install -y --no-install-recommends build-essential; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust registry and target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            flclash-api/target
+          key: cargo-test-x86_64-unknown-linux-gnu-${{ hashFiles('flclash-api/Cargo.lock') }}
+          restore-keys: cargo-test-x86_64-unknown-linux-gnu-
+
+      - name: cargo test --locked
+        working-directory: flclash-api
+        run: |
+          set -euo pipefail
+          cargo --version
+          rustc --version --verbose
+          cargo test --locked
 
   # -------------------------------------------------------------------------
   # 1b) Geo rule data (arch-independent, fetched ONCE per run)
@@ -458,14 +494,15 @@ jobs:
           echo "PKG_RELEASE=$r" >> "$GITHUB_ENV"
           echo "package: luci-app-flclash $v-r$r (${{ matrix.format }})"
 
-      - name: Cache OpenWrt SDK (${{ matrix.distro }} / ${{ matrix.arch }})
-        uses: actions/cache@v6 # node24
+      # save-always 已弃用（GitHub 会告警且即将移除）：改成 restore/save
+      # 两步。save 放在 SDK 下载步骤之后、带 always() 与完整性闸门，
+      # 保留「下载成功但后续失败也留住 ~570MB tarball」的语义。
+      - name: Restore OpenWrt SDK cache (${{ matrix.distro }} / ${{ matrix.arch }})
+        id: sdk-cache
+        uses: actions/cache/restore@v6 # node24
         with:
           path: ${{ runner.temp }}/sdk-cache
           key: sdk-${{ matrix.distro }}-${{ matrix.arch }}-v4
-          # A build that fails after the SDK download must still keep the
-          # tarball: otherwise the next run re-downloads ~570MB per combo.
-          save-always: true
 
       - name: Download ${{ matrix.distro }} SDK (${{ matrix.subtarget }}) — FluxDown, 16 segments
         env:
@@ -564,6 +601,35 @@ jobs:
             *) echo "unknown SDK archive format: $file"; exit 1 ;;
           esac
           test -f sdk/rules.mk
+
+      # 即使后续步骤失败也要留下已验证的 tarball；但绝不把半截文件写进
+      # 缓存，否则下次 hit 到的就是坏包。
+      - name: Gate SDK cache save (reject partial tarballs)
+        id: sdk-save-gate
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          ok=0
+          shopt -s nullglob
+          for f in "$RUNNER_TEMP"/sdk-cache/*; do
+            case "$f" in
+              *.tar.zst|*.tar.xz)
+                if [ "$(stat -c%s "$f")" -gt 1048576 ]; then
+                  ok=1
+                else
+                  echo "dropping incomplete archive: $f"
+                  rm -f "$f"
+                fi ;;
+            esac
+          done
+          echo "save=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Save OpenWrt SDK cache
+        if: always() && steps.sdk-save-gate.outputs.save == '1'
+        uses: actions/cache/save@v6 # node24
+        with:
+          path: ${{ runner.temp }}/sdk-cache
+          key: sdk-${{ matrix.distro }}-${{ matrix.arch }}-v4
 
       # Do NOT clone the whole luci feed (14+ seconds per matrix job just for
       # luci.mk + the po2lmo sources). Pin the raw files instead: the package
@@ -706,9 +772,10 @@ jobs:
   # -------------------------------------------------------------------------
   release:
     name: Release (single-package apk + ipk)
-    needs: package
+    needs: [package, rust-tests]
     if: |
       needs.package.result == 'success' &&
+      needs.rust-tests.result == 'success' &&
       (github.ref == 'refs/heads/main' ||
        startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish == true))
