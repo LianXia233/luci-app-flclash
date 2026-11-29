@@ -34,6 +34,7 @@ fetch() {
 			| grep -o '"remoteDestination":"[0-9a-fA-F:]*"' | cut -d'"' -f4 | grep ':' | head -1 || true)"
 		if [ -n "${v6:-}" ] && [ -n "${domains:-}" ]; then
 			for d in $domains; do echo "$d $v6"; done > "$MAP"
+			cp "$MAP" /etc/flclash/singbox-node-ipv6.map 2>/dev/null || true
 			return 0
 		fi
 		i=$((i + 1))

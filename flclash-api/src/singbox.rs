@@ -606,11 +606,16 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
     }
     let mut known_domain: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    if let Ok(txt) = std::fs::read_to_string("/var/run/flclash/singbox-node-ipv6.map") {
-        for line in txt.lines() {
-            let mut it = line.split_whitespace();
-            if let (Some(d), Some(ip)) = (it.next(), it.next()) {
-                known_domain.insert(d.to_string(), ip.to_string());
+    for path in [
+        "/etc/flclash/singbox-node-ipv6.map",
+        "/var/run/flclash/singbox-node-ipv6.map",
+    ] {
+        if let Ok(txt) = std::fs::read_to_string(path) {
+            for line in txt.lines() {
+                let mut it = line.split_whitespace();
+                if let (Some(d), Some(ip)) = (it.next(), it.next()) {
+                    known_domain.insert(d.to_string(), ip.to_string());
+                }
             }
         }
     }
