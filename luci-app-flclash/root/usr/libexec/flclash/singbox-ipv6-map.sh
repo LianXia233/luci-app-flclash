@@ -19,6 +19,12 @@ PORT="$(awk '/^mixed-port:/{print $2; exit}' "$IN" 2>/dev/null)"
 [ -n "${PORT:-}" ] || PORT=7892
 
 grep -qE '^[[:space:]]*ip-version:[[:space:]]*"?ipv6' "$IN" 2>/dev/null || exit 0
+# Only subscriptions that actually publish their own resolver participate.
+# A profile without proxy-server-nameserver must never inherit another
+# profile's learned addresses.
+grep -q 'proxy-server-nameserver' "$IN" 2>/dev/null || exit 0
+PID=$(awk '/"id": /{gsub(/[",]/,"",$2); id=$2} /"active": true/{print id; exit}' /etc/flclash/index.json 2>/dev/null)
+[ -n "${PID:-}" ] || exit 0
 
 domains="$(awk '/^  server:[[:space:]]/{v=$2; gsub(/"/,"",v); if (v !~ /^[0-9.]+$/ && v !~ /:/) print v}' "$IN" | sort -u)"
 
@@ -33,7 +39,7 @@ fetch() {
 		v6="$(curl -s -m 1 -H "Authorization: Bearer $SECRET" "$API/connections" 2>/dev/null \
 			| grep -o '"remoteDestination":"[0-9a-fA-F:]*"' | cut -d'"' -f4 | grep ':' | head -1 || true)"
 		if [ -n "${v6:-}" ] && [ -n "${domains:-}" ]; then
-			for d in $domains; do echo "$d $v6"; done > "$MAP"
+			for d in $domains; do echo "$PID $d $v6"; done > "$MAP"
 			cp "$MAP" /etc/flclash/singbox-node-ipv6.map 2>/dev/null || true
 			return 0
 		fi
@@ -48,8 +54,8 @@ if ! fetch; then
 fi
 
 [ -s "$MAP" ] || exit 0
-while read -r d v6; do
-	[ -n "$d" ] && [ -n "$v6" ] || continue
+while read -r p d v6; do
+	[ "$p" = "$PID" ] && [ -n "$d" ] && [ -n "$v6" ] || continue
 	sed -i "s/\"server\": \"$d\"/\"server\": \"$v6\"/g" "$OUT"
 done < "$MAP"
 exit 0

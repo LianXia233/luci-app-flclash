@@ -50,7 +50,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
 - **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
-- **双内核**：节点 DNS 优先使用机场下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
+- **双内核**：节点 DNS 按订阅隔离，优先使用该订阅自己下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。缓存按激活订阅 ID 分键；没有下发机场 DNS 的订阅不会参与该解析，也不会复用其它订阅学到的地址。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。

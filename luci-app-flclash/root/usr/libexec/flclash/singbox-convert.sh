@@ -51,12 +51,17 @@ if [ -x /usr/bin/flclash-api ] \
 	# not the last verified endpoint cached here, pin the verified one. Some
 	# airport DoH answers list several AAAA and only one serves the vmess/trojan
 	# port, which a TCP-only probe cannot tell apart.
-	MAP=/etc/flclash/singbox-node-ipv6.map
-	[ -s "$MAP" ] || MAP=/var/run/flclash/singbox-node-ipv6.map
-	if [ -s "$MAP" ]; then
-		v6=$(awk 'NF >= 2 && $2 ~ /:/ {print $2; exit}' "$MAP")
-		if [ -n "${v6:-}" ]; then
-			sed -i -E "s/(\"server\"[[:space:]]*:[[:space:]]*\")[0-9a-fA-F:]+(\")/\1$v6\2/g" "$OUT"
+	# Cache lines are scoped as "<profile-id> <domain> <ipv6>"; only the
+	# active subscription may reuse them.
+	if grep -q 'proxy-server-nameserver' "$IN" 2>/dev/null; then
+		PID=$(awk '/"id": /{gsub(/[",]/,"",$2); id=$2} /"active": true/{print id; exit}' /etc/flclash/index.json 2>/dev/null)
+		MAP=/etc/flclash/singbox-node-ipv6.map
+		[ -s "$MAP" ] || MAP=/var/run/flclash/singbox-node-ipv6.map
+		if [ -n "${PID:-}" ] && [ -s "$MAP" ]; then
+			v6=$(awk -v p="$PID" '$1 == p && $3 ~ /:/ {print $3; exit}' "$MAP")
+			if [ -n "${v6:-}" ]; then
+				sed -i -E "s/(\"server\"[[:space:]]*:[[:space:]]*\")[0-9a-fA-F:]+(\")/\1$v6\2/g" "$OUT"
+			fi
 		fi
 	fi
 	exit 0

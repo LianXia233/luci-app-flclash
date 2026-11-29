@@ -568,6 +568,18 @@ fn probe_v6(ip: &str, port: i64) -> bool {
     }
 }
 
+
+fn active_profile_id() -> Option<String> {
+    let txt = std::fs::read_to_string("/etc/flclash/index.json").ok()?;
+    let v: J = serde_json::from_str(&txt).ok()?;
+    for p in v.as_array()? {
+        if p.get("active").and_then(|a| a.as_bool()) == Some(true) {
+            return p.get("id").and_then(|i| i.as_str()).map(|s| s.to_string());
+        }
+    }
+    None
+}
+
 /// Replace domain servers of ipv6-prefer outbounds with an AAAA that actually
 /// accepts a TCP connection on that proxy port. Airport DNS often returns
 /// several AAAA records and only one is reachable from this network, so
@@ -577,44 +589,33 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
     if targets.is_empty() {
         return;
     }
-    let servers: Vec<String> = {
-        let a = airport_servers(doc, "proxy-server-nameserver");
-        if a.is_empty() { airport_servers(doc, "nameserver") } else { a }
-    };
-    // Addresses that already carried traffic successfully: the previous
-    // sing-box config and the mihomo-harvest cache. Airport DNS often returns
-    // several AAAA records and only one actually serves the subscription
-    // (TCP-accept alone is not proof), so keep a known-good one when it is
-    // still present in the DNS answer.
-    let mut known_tag: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    if let Ok(txt) = std::fs::read_to_string("/var/run/flclash/singbox.json") {
-        if let Ok(v) = serde_json::from_str::<J>(&txt) {
-            if let Some(outs) = v.get("outbounds").and_then(|o| o.as_array()) {
-                for o in outs {
-                    if let (Some(t), Some(ip)) = (
-                        o.get("tag").and_then(|x| x.as_str()),
-                        o.get("server").and_then(|x| x.as_str()),
-                    ) {
-                        if ip.contains(':') {
-                            known_tag.insert(t.to_string(), ip.to_string());
-                        }
-                    }
-                }
-            }
-        }
+    // Per-subscription isolation: only the active subscription's own
+    // proxy-server-nameserver may resolve its nodes. A profile without one
+    // must keep the domain and let sing-box's normal DNS handle it; it must
+    // never borrow another profile's cached address.
+    if airport_servers(doc, "proxy-server-nameserver").is_empty() {
+        return;
     }
+    let servers = airport_servers(doc, "proxy-server-nameserver");
+    // Addresses already verified for THIS subscription: cache lines are
+    // "<profile-id> <domain> <ipv6>". Unscoped lines are ignored so a profile
+    // switch cannot inject a foreign airport's address.
+    let profile = active_profile_id();
     let mut known_domain: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    for path in [
-        "/etc/flclash/singbox-node-ipv6.map",
-        "/var/run/flclash/singbox-node-ipv6.map",
-    ] {
-        if let Ok(txt) = std::fs::read_to_string(path) {
-            for line in txt.lines() {
-                let mut it = line.split_whitespace();
-                if let (Some(d), Some(ip)) = (it.next(), it.next()) {
-                    known_domain.insert(d.to_string(), ip.to_string());
+    if let Some(pid) = profile.as_deref() {
+        for path in [
+            "/etc/flclash/singbox-node-ipv6.map",
+            "/var/run/flclash/singbox-node-ipv6.map",
+        ] {
+            if let Ok(txt) = std::fs::read_to_string(path) {
+                for line in txt.lines() {
+                    let mut it = line.split_whitespace();
+                    if let (Some(p), Some(d), Some(ip)) = (it.next(), it.next(), it.next()) {
+                        if p == pid {
+                            known_domain.insert(d.to_string(), ip.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -636,16 +637,12 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
                         break;
                     }
                 }
-                if list.is_empty() {
-                    if let Some(v6) = first_v6(&domain) {
-                        list.push(v6);
-                    }
-                }
+                // No system-resolver fallback here: this profile's airport
+                // published its own resolver, so only its answer is trusted.
                 list
             });
             let known = known_domain
                 .get(&domain)
-                .or_else(|| known_tag.get(&tag))
                 .cloned()
                 .filter(|ip| list.iter().any(|x| x == ip));
             let mut found = known;
