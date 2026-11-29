@@ -236,6 +236,10 @@ start_service() {
 					return 0
 				fi
 				chmod 0600 "$sb_config" 2>/dev/null
+				# proxy-rules.sh reads the DNS listener from this path; publish
+				# it at boot too, not only after an API apply/switch.
+				cp -f "$sb_config" /tmp/flclash-singbox.json 2>/dev/null || true
+				chmod 0600 /tmp/flclash-singbox.json 2>/dev/null || true
 				procd_set_param command /usr/bin/sing-box run -c "$sb_config"
 				procd_set_param env $MEM_ENV $TLS_ENV \
 					ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
