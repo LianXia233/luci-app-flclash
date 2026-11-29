@@ -117,7 +117,7 @@ return view.extend({
 					]),
 					E('td', { 'class': 'td flclash-url' }, [
 						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
-						profile.url ? E('div', {}, E('small', {}, profile.url)) : ''
+						profile.url ? E('div', {}, E('small', { 'title': profile.url }, profile.url)) : ''
 					]),
 					E('td', { 'class': 'td' }, [ trafficBar(profile) ]),
 					E('td', { 'class': 'td' }, E('small', {}, metaLine(profile) || '—')),

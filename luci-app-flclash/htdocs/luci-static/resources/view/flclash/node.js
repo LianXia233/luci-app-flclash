@@ -54,12 +54,12 @@ return view.extend({
 		const nodeBody = E('tbody');
 		const summary = E('small');
 
-		const table = E('table', { 'class': 'table flclash-table' }, [
+		const table = E('table', { 'class': 'table flclash-table flclash-node-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th flclash-col-mid' }, _('Node')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Delay')),
-				E('th', { 'class': 'th flclash-col-wide' }, _('Groups')),
+				E('th', { 'class': 'th flclash-col-node' }, _('Node')),
+				E('th', { 'class': 'th flclash-col-type' }, _('Type')),
+				E('th', { 'class': 'th flclash-col-delay' }, _('Delay')),
+				E('th', { 'class': 'th flclash-col-groups' }, _('Groups')),
 				E('th', { 'class': 'th flclash-actions' }, _('Actions'))
 			]),
 			nodeBody

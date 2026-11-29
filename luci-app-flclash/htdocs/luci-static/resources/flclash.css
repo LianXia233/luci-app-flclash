@@ -164,7 +164,10 @@ td.flclash-url {
 
 td.flclash-url small {
 	display: block;
-	word-break: break-all;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	opacity: .75;
 }
 
@@ -185,6 +188,55 @@ table.flclash-table th.flclash-col-mid {
 
 table.flclash-table th.flclash-col-wide {
 	width: 30%;
+}
+
+/* Node table: the node/type/delay columns used to absorb all the extra width,
+ * leaving the name cramped and the type column mostly empty. */
+table.flclash-table th.flclash-col-node {
+	width: 24%;
+}
+
+table.flclash-table th.flclash-col-type {
+	width: 9%;
+}
+
+table.flclash-table th.flclash-col-delay {
+	width: 10%;
+}
+
+table.flclash-table th.flclash-col-groups {
+	width: auto;
+}
+
+table.flclash-table td {
+	vertical-align: middle;
+}
+
+/* Fixed tracks: auto layout gave the 50px "vmess" type column hundreds of
+ * pixels of the extra width while the node and group columns stayed tight. */
+.flclash-node-table {
+	table-layout: fixed;
+}
+
+.flclash-node-table th.flclash-col-node {
+	width: 26%;
+}
+
+.flclash-node-table th.flclash-col-type {
+	width: 9%;
+}
+
+.flclash-node-table th.flclash-col-delay {
+	width: 10%;
+}
+
+.flclash-node-table th.flclash-col-groups {
+	width: 46%;
+}
+
+.flclash-node-table th.flclash-actions,
+.flclash-node-table td.flclash-actions {
+	width: 9%;
 }
 
 /* Group / outbound chips: compact so a node row stays one line high even when
@@ -300,6 +352,16 @@ table.flclash-table td.flclash-actions .btn {
 	height: auto !important;
 	max-height: none !important;
 	overflow: visible !important;
+}
+
+/* Environment health: one long 12-row list wastes half the PC width. Pair
+ * the checks on wide screens; phones keep the single column. */
+@media (min-width: 1000px) {
+	.flclash-health {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 32px;
+	}
 }
 
 /* ------------------------------------------------------------- narrow */
