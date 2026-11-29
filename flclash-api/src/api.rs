@@ -1172,6 +1172,33 @@ pub async fn logs(State(st): State<Arc<AppState>>) -> Response {
     ok_json(json!(out))
 }
 
+/// GET /logs/raw — tail of the 512 KiB file-backed syslog ring. The LuCI
+/// page parses the same `<weekday> <month> <day> ...` lines as `logread`, but
+/// no longer depends on the 128 KiB system log_size.
+pub async fn logs_raw(
+    State(st): State<Arc<AppState>>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let max = query
+        .get("lines")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(240)
+        .clamp(1, 800);
+    let keyword = query.get("keyword").cloned().unwrap_or_default();
+    let keyword = keyword.chars().take(64).collect::<String>();
+    let source = query.get("source").cloned().unwrap_or_else(|| "all".into());
+    let source = match source.as_str() {
+        "api" | "core" => source.as_str(),
+        _ => "all",
+    };
+    let ring = st.log_ring.lock().unwrap();
+    ok_json(json!({
+        "lines": ring.filtered_tail(max, &keyword, source),
+        "bytes": ring.bytes(),
+        "limit": ring.limit(),
+    }))
+}
+
 pub async fn system_proxy(State(st): State<Arc<AppState>>) -> Response {
     let cfg = file_config(&st.config_path());
     // The controller address is configurable; reporting a hard-coded 9097 made

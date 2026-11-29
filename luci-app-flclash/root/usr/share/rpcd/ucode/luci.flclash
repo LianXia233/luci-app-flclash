@@ -655,12 +655,21 @@ const methods = {
 				if (req.args.source != null && match('' + req.args.source, /^(all|core|api)$/))
 					source = req.args.source;
 			}
-			let pattern = 'flclash|mihomo|sing-box';
-			if (source == 'api')
-				pattern = 'flclash-api';
-			else if (source == 'core')
-				pattern = 'mihomo|sing-box|flclash-core';
-			const raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + (lines * 3));
+			let raw = '';
+			/* Prefer the API's 512 KiB file-backed ring; it survives an API
+			 * restart and is much larger than the 128 KiB system syslog. */
+			const cached = api_get('/logs/raw?lines=' + (lines * 3) + '&source=' + source);
+			if (!cached.error && type(cached.data) === 'object' && cached.data != null
+				&& type(cached.data.lines) === 'array' && length(cached.data.lines) > 0)
+				raw = join('\n', cached.data.lines);
+			if (length(raw) == 0) {
+				let pattern = 'flclash|mihomo|sing-box';
+				if (source == 'api')
+					pattern = 'flclash-api';
+				else if (source == 'core')
+					pattern = 'mihomo|sing-box|flclash-core';
+				raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + (lines * 3));
+			}
 			let out = [];
 			for (let line in split(raw, '\n')) {
 				line = rtrim(line);

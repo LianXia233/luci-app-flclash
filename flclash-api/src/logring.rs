@@ -1,0 +1,245 @@
+//! 512 KiB file-backed ring of the OpenWrt syslog lines shown by the log page.
+//!
+//! `logread` only keeps `system.log_size` (128 KiB by default) and `procd`
+//! sends core/API stdout to syslog. The ring keeps a larger, restart-surviving
+//! window in memory and mirrors it to `/var/run/flclash/logring.log`; the
+//! LuCI status page asks the API for the tail of this ring instead of relying
+//! on the tiny system buffer.
+
+use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+
+use crate::state::AppState;
+
+pub const LOG_RING_BYTES: usize = 512 * 1024;
+pub const LOG_RING_DEFAULT: &str = "/var/run/flclash/logring.log";
+
+pub struct LogRing {
+    path: PathBuf,
+    lines: VecDeque<String>,
+    bytes: usize,
+}
+
+impl LogRing {
+    pub fn load(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let mut ring = Self {
+            path,
+            lines: VecDeque::new(),
+            bytes: 0,
+        };
+        if let Ok(text) = fs::read_to_string(&ring.path) {
+            for line in text.lines() {
+                ring.push(line.to_string());
+            }
+        }
+        ring
+    }
+
+    pub fn push(&mut self, line: String) {
+        if line.is_empty() {
+            return;
+        }
+        let mut line = line;
+        if line.len() + 1 > LOG_RING_BYTES {
+            line.truncate(LOG_RING_BYTES - 1);
+        }
+        let cost = line.len() + 1;
+        while self.bytes + cost > LOG_RING_BYTES {
+            let Some(front) = self.lines.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(front.len() + 1);
+        }
+        self.bytes += cost;
+        self.lines.push_back(line);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn limit(&self) -> usize {
+        LOG_RING_BYTES
+    }
+
+    /// Case-insensitive source and keyword filter over the newest lines.
+    pub fn filtered_tail(&self, max: usize, keyword: &str, source: &str) -> Vec<String> {
+        let keyword = keyword.to_ascii_lowercase();
+        let mut out = Vec::new();
+        for line in self.lines.iter().rev() {
+            if !source_matches(line, source) {
+                continue;
+            }
+            if !keyword.is_empty() && !line.to_ascii_lowercase().contains(&keyword) {
+                continue;
+            }
+            out.push(line.clone());
+            if out.len() >= max {
+                break;
+            }
+        }
+        out.reverse();
+        out
+    }
+
+    pub fn persist(&self) -> std::io::Result<()> {
+        let Some(parent) = self.path.parent() else {
+            return Ok(());
+        };
+        fs::create_dir_all(parent)?;
+        let tmp = self.path.with_extension("tmp");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        for line in &self.lines {
+            file.write_all(line.as_bytes())?;
+            file.write_all(b"\n")?;
+        }
+        file.flush()?;
+        fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+}
+
+fn source_matches(line: &str, source: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    match source {
+        "api" => lower.contains("flclash-api"),
+        "core" => {
+            lower.contains("mihomo") || lower.contains("sing-box") || lower.contains("flclash-core")
+        }
+        _ => true,
+    }
+}
+
+fn accepted(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("flclash") || lower.contains("mihomo") || lower.contains("sing-box")
+}
+
+fn ring_path() -> PathBuf {
+    std::env::var("FLCLASH_LOG_RING")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(LOG_RING_DEFAULT))
+}
+
+async fn seed(st: &AppState) {
+    let Some(output) = Command::new("logread")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .await
+        .ok()
+    else {
+        return;
+    };
+    let mut ring = st.log_ring.lock().unwrap();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if accepted(line) {
+            ring.push(line.to_string());
+        }
+    }
+    if !ring.is_empty() {
+        let _ = ring.persist();
+    }
+}
+
+/// Follow syslog forever: filter the pages we show, add to the byte ring and
+/// mirror it at most every 500 ms so a crash loses no more than half a second.
+pub fn spawn(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        {
+            let empty = st.log_ring.lock().map(|r| r.is_empty()).unwrap_or(true);
+            if empty {
+                seed(&st).await;
+            }
+        }
+
+        loop {
+            let mut cmd = Command::new("logread");
+            cmd.arg("-f")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let Ok(mut child) = cmd.spawn() else {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            };
+            let Some(stdout) = child.stdout.take() else {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            };
+            let mut lines = BufReader::new(stdout).lines();
+            let mut dirty = false;
+            let mut ticker = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    line = lines.next_line() => {
+                        let Ok(Some(line)) = line else { break };
+                        if !accepted(&line) {
+                            continue;
+                        }
+                        st.log_ring.lock().unwrap().push(line);
+                        dirty = true;
+                    }
+                    _ = ticker.tick() => {
+                        if dirty {
+                            let _ = st.log_ring.lock().unwrap().persist();
+                            dirty = false;
+                        }
+                    }
+                }
+            }
+            let _ = child.kill().await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_cap_evicts_oldest_first() {
+        let mut ring = LogRing::load("/tmp/flclash-logring-unit-missing");
+        let line = "x".repeat(1024);
+        for _ in 0..(LOG_RING_BYTES / 1024 + 2) {
+            ring.push(line.clone());
+        }
+        assert!(ring.bytes() <= LOG_RING_BYTES);
+        assert!(!ring.is_empty());
+    }
+
+    #[test]
+    fn filters_newest_tail() {
+        let mut ring = LogRing::load("/tmp/flclash-logring-unit-missing");
+        ring.push("Sun Nov 29 13:00:00 2026 daemon.err sing-box[1]: ERROR fakeip".into());
+        ring.push("Sun Nov 29 13:00:01 2026 user.notice flclash-api[2]: started".into());
+        let core = ring.filtered_tail(1, "fakeip", "core");
+        assert_eq!(core.len(), 1);
+        assert!(core[0].contains("sing-box"));
+        let api = ring.filtered_tail(1, "started", "api");
+        assert_eq!(api.len(), 1);
+        assert!(api[0].contains("flclash-api"));
+    }
+}

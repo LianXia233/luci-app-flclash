@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use crate::events::{now_millis, EventBus};
+use crate::logring::LogRing;
 use crate::tasks::TaskManager;
 
 pub const MAX_HISTORY: usize = 60;
@@ -122,6 +123,8 @@ pub struct AppState {
     pub init_script: String,
     pub secret: Option<String>,
     pub hist: Mutex<History>,
+    /// Raw syslog lines for the LuCI log page; byte-capped and file-backed.
+    pub log_ring: Mutex<LogRing>,
     pub dns_log: Mutex<Vec<DnsQueryEntry>>,
     /// Millis of the last request to GET /dns/queries. The DNS sampler only
     /// flips the core to log-level=debug while this is recent (the page is
@@ -167,6 +170,12 @@ impl AppState {
             init_script,
             secret,
             hist: Mutex::default(),
+            log_ring: Mutex::new(LogRing::load(
+                std::env::var("FLCLASH_LOG_RING")
+                    .ok()
+                    .filter(|path| !path.is_empty())
+                    .unwrap_or_else(|| crate::logring::LOG_RING_DEFAULT.to_string()),
+            )),
             dns_log: Mutex::default(),
             dns_log_active: AtomicI64::new(0),
             node_domains: Mutex::default(),

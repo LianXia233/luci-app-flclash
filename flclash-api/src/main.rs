@@ -31,6 +31,7 @@ mod coremgmt;
 mod ctrl;
 mod events;
 mod ipinfo;
+mod logring;
 mod loops;
 mod mixin;
 mod preflight;
@@ -229,6 +230,7 @@ async fn main() {
     tokio::spawn(loops::sample_status(st.clone()));
     tokio::spawn(loops::sample_traffic(st.clone()));
     tokio::spawn(loops::sample_logs(st.clone()));
+    logring::spawn(st.clone());
     tokio::spawn(loops::sample_dns_log(st.clone()));
     tokio::spawn(loops::sample_proxies(st.clone()));
     tokio::spawn(loops::sample_connections(st.clone()));
@@ -253,6 +255,7 @@ async fn main() {
         .route("/connections", get(api::connections))
         .route("/connections/{id}", delete(api::connection_close))
         .route("/logs", get(api::logs))
+        .route("/logs/raw", get(api::logs_raw))
         .route("/tasks", get(api::tasks_list))
         .route("/tasks/{id}", get(api::task_get))
         .route("/core/capabilities", get(api::core_capabilities))
