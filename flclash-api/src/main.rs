@@ -218,6 +218,10 @@ async fn main() {
     enforce_secret(&secret);
 
     let st = AppState::new(controller, ui_dir, data_dir, init_script, secret);
+    // Legacy installs (and profiles imported before dual-config storage) may
+    // only have config.yaml / p<id>.yaml. Build the sing-box document once at
+    // startup so a later core switch can reuse it instead of parsing YAML.
+    let _ = profiles::refresh_active_singbox(&st);
 
     eprintln!(
         "flclash-api listening on {}, controller {}, ui {} (auth: {})",
