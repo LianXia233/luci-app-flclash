@@ -47,6 +47,17 @@ if [ -x /usr/bin/flclash-api ] \
 	if [ -x /usr/libexec/flclash/singbox-ipv6-map.sh ]; then
 		/usr/libexec/flclash/singbox-ipv6-map.sh "$IN" "$OUT" >/dev/null 2>&1 || true
 	fi
+	# Final guard: when the converter replaced a domain with an IPv6 that is
+	# not the last verified endpoint cached here, pin the verified one. Some
+	# airport DoH answers list several AAAA and only one serves the vmess/trojan
+	# port, which a TCP-only probe cannot tell apart.
+	MAP=/var/run/flclash/singbox-node-ipv6.map
+	if [ -s "$MAP" ]; then
+		v6=$(awk 'NF >= 2 && $2 ~ /:/ {print $2; exit}' "$MAP")
+		if [ -n "${v6:-}" ]; then
+			sed -i -E "s/(\"server\"[[:space:]]*:[[:space:]]*\")[0-9a-fA-F:]+(\")/\1$v6\2/g" "$OUT"
+		fi
+	fi
 	exit 0
 fi
 

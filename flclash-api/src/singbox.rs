@@ -638,9 +638,9 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
                 }
                 list
             });
-            let known = known_tag
-                .get(&tag)
-                .or_else(|| known_domain.get(&domain))
+            let known = known_domain
+                .get(&domain)
+                .or_else(|| known_tag.get(&tag))
                 .cloned()
                 .filter(|ip| list.iter().any(|x| x == ip));
             let mut found = known;
