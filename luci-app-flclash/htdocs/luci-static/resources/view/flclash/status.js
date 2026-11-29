@@ -265,15 +265,29 @@ return view.extend({
 			const avail = Number(mem.available_kb) || 0;
 			const used = Math.max(0, total - avail);
 			const pct = total ? Math.min(100, Math.round(used * 100 / total)) : 0;
-			const bar = E('div', { 'style': 'height:6px;border-radius:3px;background:rgba(0,0,0,.12);overflow:hidden;margin-top:6px' }, [
-				E('div', { 'style': 'width:' + pct + '%;height:100%;background:' + (pct > 85 ? '#d9534f' : '#2f7cf6') })
+			const bar = E('div', { 'class': 'flclash-runtime-bar' }, [
+				total ? E('div', {
+					'class': 'flclash-runtime-fill' + (pct > 85 ? ' is-high' : ''),
+					'style': 'width:' + pct + '%'
+				}) : ''
 			]);
-			dom.content(runtimeNode, E('div', { 'class': 'flclash-kv' }, [
-				kv(_('Memory'), total
-					? _('%s / %s (%d%%)').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024), pct)
-					: '—', bar),
-				kv(_('Core RSS'), fc.fmtBytes((Number(mem.core_kb) || 0) * 1024)),
-				kv(_('API RSS'), fc.fmtBytes((Number(mem.api_kb) || 0) * 1024))
+			const rss = (label, kb) => E('div', { 'class': 'flclash-runtime-rss-item' }, [
+				E('span', { 'class': 'flclash-k' }, label),
+				E('strong', {}, fc.fmtBytes((Number(kb) || 0) * 1024))
+			]);
+			dom.content(runtimeNode, E('div', { 'class': 'flclash-runtime' }, [
+				E('div', { 'class': 'flclash-runtime-head' }, [
+					E('span', { 'class': 'flclash-k' }, _('Memory')),
+					E('strong', { 'class': 'flclash-runtime-value' }, total
+						? _('%s / %s').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024))
+						: '—'),
+					E('span', { 'class': 'flclash-runtime-pct' }, total ? pct + '%' : '')
+				]),
+				bar,
+				E('div', { 'class': 'flclash-runtime-rss' }, [
+					rss(_('Core RSS'), mem.core_kb),
+					rss(_('API RSS'), mem.api_kb)
+				])
 			]));
 		}
 

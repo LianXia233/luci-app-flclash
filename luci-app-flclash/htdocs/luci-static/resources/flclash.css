@@ -40,6 +40,88 @@
 	min-width: 0;
 }
 
+/* Runtime memory: one full-width summary row (value and percentage must never
+ * wrap onto separate lines in a narrow Environment column), then a 2-up RSS
+ * row. The generic auto-fill kv grid put API RSS under Memory instead. */
+.flclash-runtime {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.flclash-runtime-head {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: baseline;
+	column-gap: 10px;
+}
+
+.flclash-runtime-head .flclash-k {
+	margin: 0;
+}
+
+.flclash-runtime-value {
+	font-size: 1.12em;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.flclash-runtime-pct {
+	padding: 1px 8px;
+	border-radius: 999px;
+	background: rgba(47, 124, 246, .12);
+	color: #2f7cf6;
+	font-size: .82em;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.flclash-runtime-bar {
+	height: 8px;
+	border-radius: 4px;
+	background: rgba(127, 127, 127, .18);
+	overflow: hidden;
+}
+
+.flclash-runtime-fill {
+	height: 100%;
+	border-radius: inherit;
+	background: #2f7cf6;
+	transition: width .3s ease;
+}
+
+.flclash-runtime-fill.is-high {
+	background: #d9534f;
+}
+
+.flclash-runtime-rss {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px 18px;
+	padding-top: 10px;
+	border-top: 1px solid rgba(127, 127, 127, .18);
+}
+
+.flclash-runtime-rss-item {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	min-width: 0;
+}
+
+.flclash-runtime-rss-item .flclash-k {
+	margin: 0;
+}
+
+.flclash-runtime-rss-item strong {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
 .flclash-k {
 	display: block;
 	font-size: .8em;

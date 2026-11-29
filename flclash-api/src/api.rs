@@ -1037,24 +1037,91 @@ pub async fn proxies_group_delay(State(st): State<Arc<AppState>>, body: Bytes) -
     if !core_reachable(&st).await {
         return core_down();
     }
+    let target = "https://www.gstatic.com/generate_204";
     let path = format!(
         "/group/{}/delay?timeout=5000&url={}",
         urlencode(group),
-        urlencode("https://www.gstatic.com/generate_204")
+        urlencode(target)
     );
-    match req(&st, "GET", &path).await {
-        Ok(reply) => {
-            if let Ok(value) = serde_json::from_slice::<Value>(&reply.body) {
-                st.bus.publish(
-                    "proxies",
-                    "proxy.delay.batch",
-                    json!({"group": group, "delays": value}),
-                );
-            }
-            ok_raw(reply.body)
-        }
-        Err(err) => bad_gateway(&err),
+    // mihomo returns one delay per member here. sing-box's Clash API only
+    // health-checks the currently selected member of a selector/urltest
+    // group, so the LuCI/WebUI "整组测速" filled just one row (and looked
+    // broken). Fall back to the group's member list and probe the missing
+    // nodes individually, then merge into the same {name: delay} shape.
+    let native = req(&st, "GET", &path).await;
+    let mut delays = match &native {
+        Ok(reply) => serde_json::from_slice::<Value>(&reply.body)
+            .ok()
+            .and_then(|v| v.as_object().cloned()),
+        Err(_) => None,
     }
+    .unwrap_or_default();
+
+    let members = group_member_names(&st, group).await;
+    let mut pending: Vec<String> = members
+        .into_iter()
+        .filter(|name| !delays.contains_key(name))
+        .take(64)
+        .collect();
+
+    if !pending.is_empty() {
+        let futures = pending.drain(..).map(|name| {
+            let st = &st;
+            async move {
+                let path = format!(
+                    "/proxies/{}/delay?timeout=5000&url={}",
+                    urlencode(&name),
+                    urlencode(target)
+                );
+                let delay = match req(st, "GET", &path).await {
+                    Ok(reply) => serde_json::from_slice::<Value>(&reply.body)
+                        .ok()
+                        .and_then(|v| v.get("delay").and_then(|d| d.as_i64()))
+                        .unwrap_or(0),
+                    Err(_) => 0,
+                };
+                (name, delay)
+            }
+        });
+        for (name, delay) in futures_util::future::join_all(futures).await {
+            delays.insert(name, Value::from(delay));
+        }
+    }
+
+    if delays.is_empty() {
+        return match native {
+            Ok(reply) => ok_raw(reply.body),
+            Err(err) => bad_gateway(&err),
+        };
+    }
+
+    let value = Value::Object(delays);
+    st.bus.publish(
+        "proxies",
+        "proxy.delay.batch",
+        json!({"group": group, "delays": value}),
+    );
+    ok_json(value)
+}
+
+/// Names of the direct members of a proxy group (`all` in the Clash API).
+/// Missing group metadata is non-fatal: the caller keeps the native delays.
+async fn group_member_names(st: &AppState, group: &str) -> Vec<String> {
+    let path = format!("/proxies/{}", urlencode(group));
+    let reply = match req(st, "GET", &path).await {
+        Ok(reply) => reply,
+        Err(_) => return Vec::new(),
+    };
+    serde_json::from_slice::<Value>(&reply.body)
+        .ok()
+        .and_then(|v| v.get("all").and_then(|a| a.as_array()).cloned())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub async fn connections(State(st): State<Arc<AppState>>) -> Response {
