@@ -322,12 +322,15 @@ window.FlClashUI = (function () {
     }
     const area = path + ' L' + width + ' ' + height + ' L0 ' + height + ' Z';
     const tone = options.tone || (node.classList.contains('is-up') ? 'up' : node.classList.contains('is-down') ? 'down' : 'up');
+    /* The definition and the fill must reference the same id: two separate
+     * random calls left the area unfilled. */
+    const gradientId = 'grad-' + tone + '-' + Math.round(Math.random() * 1e6);
     node.innerHTML =
       '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" class="chart-svg">' +
-      '<defs><linearGradient id="grad-' + tone + '-' + Math.round(Math.random() * 1e6) + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<defs><linearGradient id="' + gradientId + '" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0" stop-color="var(--chart-' + tone + ')" stop-opacity="0.35"/>' +
       '<stop offset="1" stop-color="var(--chart-' + tone + ')" stop-opacity="0"/></linearGradient></defs>' +
-      '<path class="chart-area" d="' + area + '" fill="url(#grad-' + tone + '-' + Math.round(Math.random() * 1e6) + ')"/>' +
+      '<path class="chart-area" d="' + area + '" fill="url(#' + gradientId + ')"/>' +
       '<path class="chart-line" d="' + path + '" stroke="var(--chart-' + tone + ')" stroke-width="2" fill="none" stroke-linecap="round"/>' +
       '</svg>';
   }

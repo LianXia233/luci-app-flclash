@@ -181,13 +181,33 @@ pub fn update_start(core: &str) -> Result<Value, String> {
     // for the WebUI path (the LuCI path does it in ucode). Without this the
     // status endpoint reported "idle" for the whole download.
     let _ = std::fs::write(UPDATE_STATE, "running\n");
-    let _ = std::fs::write(UPDATE_LOG, "");
-    let spawned = std::process::Command::new("/bin/sh")
-        .arg(UPDATE_SCRIPT)
-        .arg(core)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    // core-update.sh 把进度 echo 到 stdout/stderr：重定向到 UPDATE_LOG，API 和
+    // ucode 两条路径才能读到同一份日志。日志不可用（只读 /tmp 等）时降级到
+    // null，绝不因为日志问题阻止内核更新。
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut command = std::process::Command::new("/bin/sh");
+    command.arg(UPDATE_SCRIPT).arg(core);
+    match options.open(UPDATE_LOG) {
+        Ok(file) => {
+            let stderr = file
+                .try_clone()
+                .map(std::process::Stdio::from)
+                .unwrap_or_else(|_| std::process::Stdio::null());
+            command.stdout(std::process::Stdio::from(file)).stderr(stderr);
+        }
+        Err(_) => {
+            command
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        }
+    }
+    let spawned = command.spawn();
     match spawned {
         Ok(_) => Ok(json!({"ok": true, "core": core})),
         Err(e) => {
@@ -212,13 +232,19 @@ fn tail(text: &str, max: usize) -> String {
     text[start..].to_string()
 }
 
+/// 读取更新日志。文件尚未创建、被清理或含非 UTF-8 字节时一律当作空日志，
+/// 状态接口不能因此报错（ucode 路径的 `readfile(...) || ''` 也是同样语义）。
+fn read_update_log() -> String {
+    std::fs::read_to_string(UPDATE_LOG).unwrap_or_default()
+}
+
 pub fn update_status() -> Value {
     let state = std::fs::read_to_string(UPDATE_STATE)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "idle".into());
-    let log = std::fs::read_to_string(UPDATE_LOG).unwrap_or_default();
+    let log = read_update_log();
     // Tail only: the log can grow across retries; the UI shows a live window.
     let tail = tail(&log, 4000);
     let core = active();
@@ -250,10 +276,12 @@ mod tests {
 
     #[test]
     fn update_status_defaults_idle() {
-        // No state file in the test environment: must report idle, not panic.
+        // No state/log file in the test environment: must report idle + empty
+        // log, not panic or 500.
         let value = update_status();
         assert!(value.get("state").is_some());
         assert!(value.get("core_type").is_some());
+        assert!(value.get("log").and_then(|v| v.as_str()).is_some());
     }
 
     #[test]

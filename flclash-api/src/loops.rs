@@ -6,7 +6,8 @@
 //! WebSocket subscribers consume the same snapshot/event, so N browser tabs
 //! no longer mean N controller polls.
 
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 
@@ -15,6 +16,65 @@ use crate::state::{now_secs, AppState, DnsQueryEntry, LogEntry, MAX_HISTORY, MAX
 
 fn controller_url(controller: &str, path: &str) -> String {
     format!("http://{}{}", controller, path)
+}
+
+/// curl 的鉴权头写进 0600 临时配置文件，再用 `-K` 传入，避免 secret 出现在
+/// argv（`ps` / `/proc/<pid>/cmdline` 对同机进程可见）。文件随 CurlStream 一起
+/// 消亡：curl 在启动阶段读取配置，流结束前文件一直存在，没有"写完就删"的竞态。
+struct AuthConfig(PathBuf);
+
+impl AuthConfig {
+    fn new(secret: &str) -> Option<Self> {
+        use std::io::Write;
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let path = PathBuf::from(format!(
+            "/tmp/flclash-curl-{}-{}.cfg",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path).ok()?;
+        // curl 配置里双引号内的 `"` 与 `\` 必须转义。secret 由 main.rs 限定为
+        // ASCII 可打印字符（无换行），因此无法注入额外配置行。
+        let escaped = secret.replace('\\', "\\\\").replace('"', "\\\"");
+        writeln!(file, "header = \"Authorization: Bearer {escaped}\"").ok()?;
+        Some(Self(path))
+    }
+
+    fn add_arg(&self, cmd: &mut tokio::process::Command) {
+        cmd.arg("-K").arg(&self.0);
+    }
+}
+
+impl Drop for AuthConfig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// curl 子进程 + 其鉴权配置，保证配置文件的生命周期覆盖整个流。
+struct CurlStream {
+    child: tokio::process::Child,
+    _auth: Option<AuthConfig>,
+}
+
+impl std::ops::Deref for CurlStream {
+    type Target = tokio::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for CurlStream {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
 }
 
 /// Cap for the exponential reconnect delay of the streaming samplers.
@@ -46,20 +106,17 @@ pub async fn sample_status(st: std::sync::Arc<AppState>) {
 /// discarded. curl inherits stderr by default, which made every failed
 /// reconnect write "curl: (7) Failed to connect ..." straight into syslog
 /// (the two streams even interleaved into lines like "curl: (curl: (7)").
-async fn spawn_stream(
-    st: &AppState,
-    path: &str,
-) -> Option<tokio::process::Child> {
+async fn spawn_stream(st: &AppState, path: &str) -> Option<CurlStream> {
     let mut cmd = tokio::process::Command::new("curl");
     cmd.args(["-sS", "-N", "-m", "86400", &controller_url(&st.controller, path)]);
-    if let Some(secret) = &st.secret {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {}", secret));
+    cmd.stderr(std::process::Stdio::null())
+        .stdin(std::process::Stdio::null());
+    let auth = st.secret.as_deref().and_then(AuthConfig::new);
+    if let Some(auth) = &auth {
+        auth.add_arg(&mut cmd);
     }
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        .ok()
+    let child = cmd.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    Some(CurlStream { child, _auth: auth })
 }
 
 /// Exponential reconnect delay: a stopped core must not turn into a 1 Hz
@@ -120,6 +177,8 @@ pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
             continue;
         };
         let Some(stdout) = child.stdout.take() else {
+            // 没有 stdout 也要回收子进程，否则每次失败都留下一个僵尸进程。
+            let _ = child.kill().await;
             next_backoff(&mut backoff, false);
             tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
@@ -180,6 +239,7 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
             continue;
         };
         let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill().await;
             next_backoff(&mut backoff, false);
             tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
@@ -484,13 +544,16 @@ pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
             "86400",
             &controller_url(&st.controller, "/logs?level=debug"),
         ]);
-        if let Some(secret) = &st.secret {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", secret));
+        cmd.stderr(std::process::Stdio::null());
+        let auth = st.secret.as_deref().and_then(AuthConfig::new);
+        if let Some(auth) = &auth {
+            auth.add_arg(&mut cmd);
         }
-        let Ok(mut child) = cmd.stdout(std::process::Stdio::piped()).spawn() else {
+        let Ok(child) = cmd.stdout(std::process::Stdio::piped()).spawn() else {
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         };
+        let mut child = CurlStream { child, _auth: auth };
         if let Some(stdout) = child.stdout.take() {
             let reader = tokio::io::BufReader::new(stdout);
             let mut lines = reader.lines();
@@ -517,6 +580,19 @@ pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
 #[cfg(test)]
 mod dns_log_tests {
     use super::*;
+
+    #[test]
+    fn auth_config_is_0600_escaped_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let cfg = AuthConfig::new("a\\b\"c").expect("auth config");
+        let text = std::fs::read_to_string(&cfg.0).expect("read config");
+        assert_eq!(text.trim(), "header = \"Authorization: Bearer a\\\\b\\\"c\"");
+        let mode = std::fs::metadata(&cfg.0).expect("stat config").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "secret must not be world-readable");
+        let path = cfg.0.clone();
+        drop(cfg);
+        assert!(!path.exists(), "config must be removed when the stream ends");
+    }
 
     #[test]
     fn parse_dns_debug_lines() {

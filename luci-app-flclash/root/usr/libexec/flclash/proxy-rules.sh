@@ -8,13 +8,19 @@
 #
 # Usage: proxy-rules.sh start|stop|status|backend|prepare|sync|teardown|purge|boot
 
-NFT=/usr/sbin/nft
+# Allow overriding the nft binary for `nft -c -f` dry-run validation.
+NFT=${NFT:-/usr/sbin/nft}
 DNSCONF=/tmp/dnsmasq.d/flclash-dns.conf
-# The WebUI stores the config path in UCI; honour it instead of assuming the
-# default (a user pointing config_file elsewhere used to get a state machine
-# that parsed and rewrote the wrong file).
-[ -n "${CFG:-}" ] || CFG=$(uci -q get flclash.main.config_file 2>/dev/null)
-[ -n "${CFG:-}" ] || CFG=/etc/flclash/config.yaml
+# flclash.main.config_file is a legacy option: commit_config() does `mv -f`
+# onto this path, so trusting an arbitrary UCI value would let a mis-set (or
+# malicious) option overwrite any file. Read it for migration awareness only
+# and always own exactly one canonical config path.
+LEGACY_CFG=$(uci -q get flclash.main.config_file 2>/dev/null)
+: "${LEGACY_CFG:-}"
+CFG=/etc/flclash/config.yaml
+# Generation fence for detached `( sleep N; ... )` jobs. A stop/restart bumps
+# it so a pending sync cannot re-arm interception against a stopped stack.
+GEN_FILE=/var/run/flclash/generation
 TABLE=flclash
 CORE_TABLE=mihomo
 FIREWALL_BACKEND=nftables
@@ -44,6 +50,27 @@ LAN_IFS_NFT=""
 LOCAL_TAKEOVER=${LOCAL_TAKEOVER:-$(uci -q get flclash.proxy.local_takeover 2>/dev/null || echo 1)}
 PRIVATE="10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4"
 PRIVATE_V6="::1/128, fc00::/7, fe80::/10, ff00::/8"
+
+# A single nft rebuild emits the ACL lists many times (tcp/udp/dns/v6
+# chains). Read every key once at startup instead of forking `uci` from each
+# helper on every sync; UCI is only changed by another process invocation.
+ACL_MODE_RAW=$(uci -q get flclash.proxy.acl_mode 2>/dev/null || echo all)
+ACL_IP_RAW=$(uci -q get flclash.proxy.acl_ip 2>/dev/null)
+ACL_IP6_RAW=$(uci -q get flclash.proxy.acl_ip6 2>/dev/null)
+ACL_MAC_RAW=$(uci -q get flclash.proxy.acl_mac 2>/dev/null)
+BYPASS_CIDR_RAW=$(uci -q get flclash.proxy.bypass_cidr 2>/dev/null)
+BYPASS_CIDR6_RAW=$(uci -q get flclash.proxy.bypass_cidr6 2>/dev/null)
+BYPASS_PORT_RAW=$(uci -q get flclash.proxy.bypass_port 2>/dev/null)
+
+gen_bump() {
+	local n
+	mkdir -p /var/run/flclash 2>/dev/null
+	n=$(cat "$GEN_FILE" 2>/dev/null || echo 0)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	n=$((n + 1))
+	printf '%s\n' "$n" > "$GEN_FILE" 2>/dev/null
+	printf '%s\n' "$n"
+}
 
 uci_enabled() {
 	uci -q get flclash.proxy.enabled 2>/dev/null || echo 0
@@ -103,21 +130,38 @@ uci_set() {
 # Values are validated here so nothing user-supplied reaches nft
 # unquoted or unchecked. acl_mode: all | allow | block.
 acl_mode() {
-	local mode
-	mode=$(uci -q get flclash.proxy.acl_mode 2>/dev/null || echo all)
-	case "$mode" in allow|block) echo "$mode" ;; *) echo all ;; esac
+	case "$ACL_MODE_RAW" in allow|block) echo "$ACL_MODE_RAW" ;; *) echo all ;; esac
 }
 
+# Validate with shell case only: on a 5s sync this helper is called for every
+# ACL entry, and a grep per entry was the dominant fork cost. Semantics are
+# unchanged: 1-3 digit octets <=255 and an optional 1-2 digit mask <=32.
 valid_ip_or_cidr() {
-	echo "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$' || return 1
-	local IFS='/' octets oct mask
-	set -- $1
-	octets=$1
-	mask=$2
-	if [ -n "$mask" ] && [ "$mask" -gt 32 ] 2>/dev/null; then return 1; fi
-	IFS='.'
-	for oct in $octets; do [ "$oct" -le 255 ] 2>/dev/null || return 1; done
-	return 0
+	local addr="$1" mask="" octets oct count=0 rest
+	case "$addr" in
+		''|*[!0-9./]*|*/*/*) return 1 ;;
+	esac
+	case "$addr" in
+		*/*)
+			mask=${addr##*/}
+			octets=${addr%%/*}
+			case "$mask" in ''|*[!0-9]*) return 1 ;; esac
+			[ ${#mask} -le 2 ] || return 1
+			[ "$mask" -le 32 ] 2>/dev/null || return 1
+			;;
+		*) octets=$addr ;;
+	esac
+	rest=$octets
+	while :; do
+		oct=${rest%%.*}
+		case "$oct" in ''|*[!0-9]*) return 1 ;; esac
+		[ ${#oct} -le 3 ] || return 1
+		[ "$oct" -le 255 ] 2>/dev/null || return 1
+		count=$((count + 1))
+		[ "$rest" = "$oct" ] && break
+		rest=${rest#*.}
+	done
+	[ "$count" -eq 4 ]
 }
 
 valid_mac() { echo "$1" | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$'; }
@@ -128,7 +172,7 @@ valid_ip6_or_cidr() {
 			return 1
 			;;
 		*/*)
-			local mask=${1##*/}
+			local mask="${1##*/}"
 			[ "$mask" -le 128 ] 2>/dev/null || return 1
 			;;
 	esac
@@ -136,15 +180,51 @@ valid_ip6_or_cidr() {
 }
 valid_port() { echo "$1" | grep -Eq '^[0-9]{1,5}$' && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 
-acl_ips() { uci -q get flclash.proxy.acl_ip 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_ip_or_cidr "$v" && echo "$v"; done; }
-acl_ips6() { uci -q get flclash.proxy.acl_ip6 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_ip6_or_cidr "$v" && echo "$v"; done; }
-acl_macs() { uci -q get flclash.proxy.acl_mac 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_mac "$v" && echo "$v"; done; }
-bypass_cidrs() { uci -q get flclash.proxy.bypass_cidr 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_ip_or_cidr "$v" && echo "$v"; done; }
-bypass_cidrs6() { uci -q get flclash.proxy.bypass_cidr6 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_ip6_or_cidr "$v" && echo "$v"; done; }
-bypass_ports() { uci -q get flclash.proxy.bypass_port 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_port "$v" && echo "$v"; done; }
+# These iterate the cached lists with shell word splitting: no `uci`/`tr`
+# fork per chain, and validation still drops every malformed value.
+acl_ips() {
+	local v
+	for v in $ACL_IP_RAW; do valid_ip_or_cidr "$v" && echo "$v"; done
+}
+acl_ips6() {
+	local v
+	for v in $ACL_IP6_RAW; do valid_ip6_or_cidr "$v" && echo "$v"; done
+}
+acl_macs() {
+	local v
+	for v in $ACL_MAC_RAW; do valid_mac "$v" && echo "$v"; done
+}
+bypass_cidrs() {
+	local v
+	for v in $BYPASS_CIDR_RAW; do valid_ip_or_cidr "$v" && echo "$v"; done
+}
+bypass_cidrs6() {
+	local v
+	for v in $BYPASS_CIDR6_RAW; do valid_ip6_or_cidr "$v" && echo "$v"; done
+}
+bypass_ports() {
+	local v
+	for v in $BYPASS_PORT_RAW; do valid_port "$v" && echo "$v"; done
+}
 
 set_state() {
 	echo "$1" > "$STATE_FILE" 2>/dev/null
+}
+
+# Restart the core through the real service (the old core-restart helper was
+# never shipped and failed silently). A failure MUST leave the proxy off:
+# installing hijack rules against a core that is not listening is what cuts
+# the whole LAN off.
+core_restart() {
+	# Dry-run mode is used only for `nft -c -f` validation with a capture
+	# wrapper: never touch the live service while validating rules.
+	[ "${FLCLASH_DRYRUN:-0}" = "1" ] && return 0
+	if /usr/libexec/flclash/service-core restart >/dev/null 2>&1; then
+		return 0
+	fi
+	logger -t flclash-proxy "core restart failed; degrading to off (no hijack rules)"
+	set_state off
+	return 1
 }
 
 
@@ -433,6 +513,16 @@ ensure_top_ipv6() {
 	return 0
 }
 
+# True when the dns block already listens on the address we need.
+dns_listen_ok() {
+	awk -v want="$2" '
+		/^dns:/ {d=1; next}
+		d && /^[^ \t#]/ {d=0}
+		d && /^[ \t]*listen:/ {v=$2; sub(/#.*/, "", v); if (v == want) f=1; exit}
+		END {exit !f}
+	' "$1"
+}
+
 # Prepare device-critical config before the core starts. The native FlClash IPC
 # core only applies TUN during listener.start, so adding these keys after a
 # controller reload is too late. Existing custom keys/lists are left intact.
@@ -445,15 +535,20 @@ prepare_config() {
 	# Per-invocation scratch name: the 5s sync loop, core restarts and the API
 	# can each run prepare_config; a shared fixed temp file let two writers
 	# interleave and publish half of each other's rewrite.
-	local tmp
+	local tmp dns_listen
 	tmp="${CFG}.flclash.tmp.$$"
+	# In ipv6=proxy, IPv6 :53 is redirected to this same listener. Binding
+	# only 0.0.0.0 made every IPv6 DNS query hang; [::] covers both stacks on
+	# Linux (IPV6_V6ONLY=0) while other modes keep the v4-only binding.
+	dns_listen="0.0.0.0:$DNS_PORT"
+	[ "$(proxy_ipv6)" != "proxy" ] || dns_listen="[::]:$DNS_PORT"
 
 	if ! grep -q '^dns:' "$CFG"; then
 		cat >> "$CFG" <<EOF
 
 dns:
   enable: true
-  listen: 0.0.0.0:$DNS_PORT
+  listen: $dns_listen
   enhanced-mode: redir-host
   default-nameserver:
     - 223.5.5.5
@@ -463,27 +558,27 @@ dns:
     - 119.29.29.29
 EOF
 		PREPARE_CHANGED=1
-	elif ! grep -qE '^[[:space:]]*listen:[[:space:]]*0\.0\.0\.0:'"$DNS_PORT" "$CFG"; then
+	elif ! dns_listen_ok "$CFG" "$dns_listen"; then
 		if awk '/^dns:/{d=1;next} d && /^[^ \t#]/{d=0} d && /^[ \t]*listen:/{found=1;exit} END{exit !found}' "$CFG"; then
 			# Rewrite the existing listen: but KEEP ITS INDENTATION — dns
 			# blocks written by other tools may use 4-space children, and a
 			# hardcoded 2-space rewrite produces mixed indentation the YAML
 			# parser rejects ("mapping values are not allowed").
-			awk -v p="$DNS_PORT" '
+			awk -v l="$dns_listen" '
 				/^dns:/ {d=1; print; next}
 				d && /^[^ \t#]/ {d=0}
-				d && /^[ \t]*listen:/ {if (!seen) { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: 0.0.0.0:" p; seen=1 } else { print } ; next}
+				d && /^[ \t]*listen:/ {if (!seen) { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: " l; seen=1 } else { print } ; next}
 				{print}
 			' "$CFG" > "$tmp"
 		else
 			# No listen key: insert one at the dns block's own child indent
 			# (first indented child of the block), not at a hardcoded width.
-			awk -v p="$DNS_PORT" '
+			awk -v l="$dns_listen" '
 				/^dns:/ {d=1; print; next}
 				d && /^[^ \t#]/ {d=0}
-				d && !ins && /^[ \t]+[^ \t]/ { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: 0.0.0.0:" p; ins=1 }
+				d && !ins && /^[ \t]+[^ \t]/ { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: " l; ins=1 }
 				{print}
-				END { if (d && !ins) print "  listen: 0.0.0.0:" p }
+				END { if (d && !ins) print "  listen: " l }
 			' "$CFG" > "$tmp"
 		fi
 		commit_config "$tmp" && PREPARE_CHANGED=1
@@ -635,7 +730,7 @@ dns_on() {
 	# converter runs (sing-box only reads these keys at startup).
 	prepare_config
 	if [ "$PREPARE_CHANGED" = "1" ]; then
-		/usr/libexec/flclash/core-restart >/dev/null 2>&1
+		core_restart || return 1
 		wait_core || return 1
 	fi
 	local dns_port
@@ -805,6 +900,8 @@ fw4_legacy_cleanup() {
 }
 
 fw4_reload() {
+	# Dry-run must never trigger a real firewall rebuild.
+	[ "${FLCLASH_DRYRUN:-0}" = "1" ] && return 0
 	if command -v fw4 >/dev/null 2>&1; then
 		if [ -f /var/run/fw4.state ]; then
 			fw4 reload >/dev/null 2>&1 && return 0
@@ -907,44 +1004,68 @@ ipv6_intercept_enabled() {
 	return 0
 }
 
-# BusyBox grep -E rejects a literal `{` in `( {)?`; use fixed strings so both
-# nft print forms (`iifname "br-lan"` and `iifname { "br-lan" }`) match.
-lan_chain_match() {
-	local chain="$1"
-	nft list chain inet "$TABLE" "$chain" 2>/dev/null | grep -Fq "iifname { \"$LAN_IF\"" && return 0
-	nft list chain inet "$TABLE" "$chain" 2>/dev/null | grep -Fq "iifname \"$LAN_IF\"" && return 0
-	return 1
+# One table dump per readiness check (the old version did 6-8 `nft list
+# chain` round-trips every 5 seconds).
+chain_body() {
+	printf '%s\n' "$NFT_DUMP" | awk -v c="$1" '
+		$1 == "chain" && $2 == c {p=1; next}
+		p && $1 == "}" {exit}
+		p {print}
+	'
+}
+
+lan_chain_ready() {
+	printf '%s\n' "$1" | grep -Fq "iifname { \"$LAN_IF\"" \
+		|| printf '%s\n' "$1" | grep -Fq "iifname \"$LAN_IF\""
 }
 
 nft_lan_ready() {
 	[ "$(cat "$LAN_SIG" 2>/dev/null)" = "$LAN_SIG_VALUE" ] || return 1
+	local dump tcp_chain tcp_body udp_body dns_port
+	dump=$(nft list table inet "$TABLE" 2>/dev/null) || return 1
+	NFT_DUMP=$dump
 	if [ "$PROXY_MODE" = "tproxy" ]; then
-		lan_chain_match prerouting_tcp_tproxy || return 1
-		nft list chain inet "$TABLE" prerouting_tcp_tproxy 2>/dev/null | grep -q 'tproxy ip to 127.0.0.1:'"$TPROXY_PORT" || return 1
+		tcp_chain=prerouting_tcp_tproxy
 	else
-		lan_chain_match prerouting_tcp || return 1
-		nft list chain inet "$TABLE" prerouting_tcp 2>/dev/null | grep -q 'redirect to :'"$REDIR_PORT" || return 1
+		tcp_chain=prerouting_tcp
 	fi
-	lan_chain_match prerouting_udp || return 1
-	nft list chain inet "$TABLE" prerouting_udp 2>/dev/null | grep -q 'tproxy ip to 127.0.0.1:'"$TPROXY_PORT" || return 1
+	tcp_body=$(chain_body "$tcp_chain")
+	# BusyBox grep -E rejects a literal `{` in `( {)?`; fixed strings match
+	# both `iifname "br-lan"` and `iifname { "br-lan" }` print forms.
+	lan_chain_ready "$tcp_body" || return 1
+	if [ "$PROXY_MODE" = "tproxy" ]; then
+		printf '%s\n' "$tcp_body" | grep -q 'tproxy ip to 127.0.0.1:'"$TPROXY_PORT" || return 1
+	else
+		printf '%s\n' "$tcp_body" | grep -q 'redirect to :'"$REDIR_PORT" || return 1
+	fi
+	udp_body=$(chain_body prerouting_udp)
+	lan_chain_ready "$udp_body" || return 1
+	printf '%s\n' "$udp_body" | grep -q 'tproxy ip to 127.0.0.1:'"$TPROXY_PORT" || return 1
+	# IPv6 readiness follows the SAME predicate that emits the v6 rules. In
+	# allow mode with no v6 client entry ipv6_intercept_enabled() is false and
+	# no v6 catch-all is emitted; demanding a bare `ip6 daddr` match here saw
+	# only DNS/bypass rules and rebuilt the whole table on every 5s sync.
 	if ipv6_intercept_enabled; then
-		nft list chain inet "$TABLE" prerouting_udp 2>/dev/null | grep -q 'ip6 daddr' || return 1
+		printf '%s\n' "$udp_body" | grep -q 'ip6 daddr != @private_v6' || return 1
 	fi
-	if [ "$IPV6_MODE" = "off" ]; then
-		nft list chain inet "$TABLE" v6_block 2>/dev/null | grep -q 'drop' || return 1
+	if [ "$IPV6_MODE" != "proxy" ]; then
+		# off/direct need both hooks guarded (see nft_on's v6 chains).
+		printf '%s\n' "$(chain_body v6_block)" | grep -q 'drop' || return 1
+		printf '%s\n' "$(chain_body v6_output_guard)" | grep -q 'drop' || return 1
 	fi
-	local dns_port
 	dns_port=$(core_dns_port)
 	[ -n "$dns_port" ] || return 0
-	nft list chain inet "$TABLE" prerouting_dns 2>/dev/null | grep -q 'redirect to :'"$dns_port"
+	printf '%s\n' "$(chain_body prerouting_dns)" | grep -q 'redirect to :'"$dns_port"
 }
 
 nft_output_local() {
 	# Static rules: rebuilding the output chain on every 5s sync was pure
-	# netlink churn. Rebuild only when it is missing or the redir port changed.
-	if nft list chain inet "$TABLE" output_tcp 2>/dev/null | grep -q 'hook output' \
-		&& nft list chain inet "$TABLE" output_tcp 2>/dev/null | grep -q "redirect to :$REDIR_PORT"; then
-		if [ "$IPV6_MODE" != "proxy" ] || nft list chain inet "$TABLE" output_tcp 2>/dev/null | grep -q 'ip6 daddr != @private_v6'; then
+	# netlink churn. One dump, rebuild only when missing or the port changed.
+	local out_body
+	out_body=$(nft list chain inet "$TABLE" output_tcp 2>/dev/null)
+	if printf '%s\n' "$out_body" | grep -q 'hook output' \
+		&& printf '%s\n' "$out_body" | grep -q "redirect to :$REDIR_PORT"; then
+		if [ "$IPV6_MODE" != "proxy" ] || printf '%s\n' "$out_body" | grep -q 'ip6 daddr != @private_v6'; then
 			return 0
 		fi
 	fi
@@ -959,7 +1080,7 @@ EOF
 	# plain `chain output_tcp { ... }` below would create a chain WITHOUT the
 	# nat hook — silently leaving the router's own traffic unproxied. A chain
 	# cannot gain a hook after creation, so recreate it when the hook is gone.
-	if ! nft list chain inet "$TABLE" output_tcp 2>/dev/null | grep -q 'hook output'; then
+	if ! printf '%s\n' "$out_body" | grep -q 'hook output'; then
 		"$NFT" delete chain inet "$TABLE" output_tcp 2>/dev/null
 		"$NFT" -f - <<EOF
 table inet $TABLE {
@@ -1150,7 +1271,7 @@ nft_on() {
 			ip -6 rule add fwmark "$FWMARK" table 100 2>/dev/null
 			ip -6 route add local default dev lo table 100 2>/dev/null
 		}
-		local tcp_chain="" v6_block=""
+		local tcp_chain="" v6_guard=""
 		if [ "$PROXY_MODE" = "tproxy" ]; then
 			tcp_chain="chain prerouting_tcp_tproxy {
 		type filter hook prerouting priority mangle - 10; policy accept;
@@ -1166,10 +1287,30 @@ nft_on() {
 		$(nft_intercept_rules6 tcp)
 	}"
 		fi
-		if [ "$IPV6_MODE" = "off" ]; then
-			v6_block="chain v6_block {
+		if [ "$IPV6_MODE" != "proxy" ]; then
+			# v6 is not taken over in off/direct mode: guard BOTH hooks so a
+			# router-originated or forwarded non-private v6 packet cannot leak
+			# around the v4-only interception. Established replies, loopback,
+			# the core's marked sockets and all private/LAN v6 destinations
+			# (:1, ULA, link-local, multicast) stay untouched — SSH/LuCI and
+			# the router itself are never blocked.
+			v6_guard="
+	chain v6_block {
 		type filter hook forward priority filter; policy accept;
+		ct state established,related accept
+		ip6 daddr @private_v6 accept
+		ct original ip6 daddr @private_v6 accept
 		ip6 daddr != @private_v6 drop comment \"FlClash IPv6 leak guard\"
+	}
+	chain v6_output_guard {
+		type filter hook output priority filter; policy accept;
+		ct state established,related accept
+		ct direction reply accept
+		oif lo accept
+		ip6 daddr @private_v6 accept
+		ct original ip6 daddr @private_v6 accept
+		meta mark $CORE_MARK accept
+		ip6 daddr != @private_v6 drop comment \"FlClash IPv6 local leak guard\"
 	}"
 		fi
 		"$NFT" -f - <<EOF
@@ -1189,7 +1330,7 @@ table inet $TABLE {
 		$(nft_intercept_rules udp)
 		$(nft_intercept_rules6 udp)
 	}
-	$v6_block
+	$v6_guard
 }
 EOF
 		[ $? -eq 0 ] || return 1
@@ -1307,11 +1448,15 @@ offload_restore() {
 
 teardown() {
 	# Stopping must also stop TUN: `off` forces tun.enable=false and restarts
-	# the core once if a TUN device was actually up.
-	if [ "$(cat "$STATE_FILE" 2>/dev/null || echo off)" = "tun" ] || tun_active; then
+	# the core once if a TUN device was actually up. Decide from the config and
+	# the live device, NOT from $STATE_FILE — every stop path calls `deactivate`
+	# (which sets that file to off) before teardown, so reading it here would
+	# skip the TUN teardown and let the next core start silently re-enable TUN.
+	if tun_enabled || tun_active; then
 		prepare_config
 		if [ "${PREPARE_CHANGED:-0}" = "1" ] && core_alive; then
-			/usr/libexec/flclash/core-restart >/dev/null 2>&1
+			# Tearing down anyway; a restart failure must never block cleanup.
+			core_restart || true
 		fi
 	fi
 	rules_off
@@ -1364,8 +1509,7 @@ sync() {
 			# a later core start cannot silently re-enable TUN.
 			prepare_config
 			if [ "${PREPARE_CHANGED:-0}" = "1" ] && core_alive; then
-				/usr/libexec/flclash/core-restart >/dev/null 2>&1
-				wait_core || true
+				core_restart || true
 			fi
 			rules_off
 			dns_off
@@ -1377,14 +1521,14 @@ sync() {
 			# Make sure the running core actually has TUN enabled in its config.
 			prepare_config
 			if [ "${PREPARE_CHANGED:-0}" = "1" ]; then
-				/usr/libexec/flclash/core-restart >/dev/null 2>&1
+				core_restart || { set_state off; return 1; }
 				wait_core || { set_state off; return 1; }
 			fi
 			# listener.start is the only phase that creates the TUN device in
 			# the IPC core; a controller ApplyConfig never does. Entering tun
 			# mode therefore needs one core restart.
 			if ! tun_active && [ "$state" != "tun" ]; then
-				/usr/libexec/flclash/core-restart >/dev/null 2>&1
+				core_restart || { set_state off; return 1; }
 				wait_core || { set_state off; return 1; }
 			fi
 			if ! tun_active && ! wait_tun; then
@@ -1395,7 +1539,7 @@ sync() {
 			fi
 			offload_guard
 			if [ "$OFFLOAD_CHANGED" = "1" ]; then
-				/usr/libexec/flclash/core-restart >/dev/null 2>&1
+				core_restart || { set_state off; return 1; }
 				wait_core || { set_state off; return 1; }
 				wait_tun || { set_state off; return 1; }
 			fi
@@ -1485,6 +1629,13 @@ esac
 case "$1" in
 	backend)
 		echo "$FIREWALL_BACKEND"
+		;;
+	deactivate)
+		# Every stop path calls this FIRST: invalidate pending syncs and mark
+		# the live state off before tearing anything down, so a job that was
+		# already in flight cannot re-arm interception against a stopped stack.
+		set_state off
+		gen_bump >/dev/null
 		;;
 	lan)
 		echo "$LAN_IF"

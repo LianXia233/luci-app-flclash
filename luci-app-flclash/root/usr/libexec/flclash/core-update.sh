@@ -17,6 +17,17 @@
 
 CORE="${1:-mihomo}"
 STATE=/tmp/flclash-update.state
+LOG=/tmp/flclash-update.log
+
+# Generated artifacts and the poll log carry no world-readable data.
+umask 077
+
+# Mirror every progress line to the log LuCI polls. Process substitution is
+# bash-only and this script runs under ash, so route echo through tee instead.
+echo() {
+	command echo "$@" | tee -a "$LOG" 2>/dev/null || command echo "$@"
+}
+
 set_state() { echo "$1" > "$STATE"; }
 
 fail() {
@@ -42,7 +53,13 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 	}
 fi
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT INT TERM
+# Private scratch dir: downloads/extracted binaries never use predictable
+# world-readable /tmp names that another user could pre-create or symlink.
+WORK=$(mktemp -d /tmp/flclash-core-update.XXXXXX) || {
+	echo "[update] cannot create private scratch dir"
+	exit 3
+}
+trap 'rm -rf "$LOCK" "$WORK"' EXIT INT TERM
 
 # Map kernel arch to the asset tokens used by mihomo / sing-box releases.
 # amd64 uses the "compatible" asset (GOAMD64=v1), so old Atoms without AVX2
@@ -104,17 +121,15 @@ echo "[update] $(date) start core=$CORE"
 case "$CORE" in
 	mihomo)
 		DEST=/usr/bin/mihomo
-		INIT=/etc/init.d/flclash-core
+		INIT=/etc/init.d/flclash
 		TAG=$(resolve_tag MetaCubeX/mihomo) || fail "cannot resolve the latest mihomo release"
 		ASSET_URL="https://github.com/MetaCubeX/mihomo/releases/download/$TAG/mihomo-linux-$MIHOMO_ARCH-$TAG.gz"
-		MODE=cli
 		;;
 	sing-box)
 		DEST=/usr/bin/sing-box
-		INIT=/etc/init.d/flclash-core
+		INIT=/etc/init.d/flclash
 		TAG=$(resolve_tag SagerNet/sing-box) || fail "cannot resolve the latest sing-box release"
 		ASSET_URL="https://github.com/SagerNet/sing-box/releases/download/$TAG/sing-box-${TAG#v}-linux-$SB_ARCH-$SB_LIB.tar.gz"
-		MODE=singbox
 		;;
 	*)
 		fail "unknown core: $CORE (expected mihomo|sing-box)"
@@ -124,17 +139,16 @@ esac
 echo "[update] tag: $TAG"
 echo "[update] asset: $ASSET_URL"
 echo "[update] downloading…"
-fetch_url "$ASSET_URL" /tmp/flclash-core-new.bin || fail "download failed (all mirrors)"
-[ -s /tmp/flclash-core-new.bin ] || fail "downloaded file is empty"
+fetch_url "$ASSET_URL" "$WORK/core.bin" || fail "download failed (all mirrors)"
+[ -s "$WORK/core.bin" ] || fail "downloaded file is empty"
 
-TMP=/tmp/flclash-core-new
-mkdir -p /tmp/flclash-core-unpack
-rm -rf /tmp/flclash-core-unpack/*
+TMP=$WORK/core
+mkdir -p "$WORK/unpack"
 if [ "$CORE" = "mihomo" ]; then
-	gunzip -c /tmp/flclash-core-new.bin > "$TMP" || fail "gunzip failed"
+	gunzip -c "$WORK/core.bin" > "$TMP" || fail "gunzip failed"
 else
-	tar -xzf /tmp/flclash-core-new.bin -C /tmp/flclash-core-unpack || fail "untar failed"
-	FOUND=$(find /tmp/flclash-core-unpack -type f -name 'sing-box' | head -n1)
+	tar -xzf "$WORK/core.bin" -C "$WORK/unpack" || fail "untar failed"
+	FOUND=$(find "$WORK/unpack" -type f -name 'sing-box' | head -n1)
 	[ -n "$FOUND" ] || fail "sing-box binary not found in archive"
 	cp "$FOUND" "$TMP"
 fi
@@ -147,11 +161,13 @@ chmod 755 "$TMP"
 # version probe below now only runs on a verified (or explicitly unverified)
 # artifact, never before the check.
 if command -v sha256sum >/dev/null 2>&1; then
-	if fetch_url "${ASSET_URL}.sha256" /tmp/flclash-core.sha256 2>/dev/null \
-		&& [ -s /tmp/flclash-core.sha256 ]; then
-		WANT=$(awk '{print $1}' /tmp/flclash-core.sha256 | head -n1)
-		GOT=$(sha256sum /tmp/flclash-core-new.bin | awk '{print $1}')
-		[ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || fail "sha256 mismatch (expected $WANT, got $GOT)"
+	if fetch_url "${ASSET_URL}.sha256" "$WORK/core.sha256" 2>/dev/null \
+		&& [ -s "$WORK/core.sha256" ]; then
+		WANT=$(awk '{print $1}' "$WORK/core.sha256" | head -n1)
+		GOT=$(sha256sum "$WORK/core.bin" | awk '{print $1}')
+		if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
+			fail "sha256 mismatch (expected $WANT, got $GOT)"
+		fi
 		echo "[update] sha256 verified"
 	else
 		echo "[update] WARNING: no .sha256 asset found; integrity relies on HTTPS"

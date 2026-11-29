@@ -40,6 +40,90 @@ pub fn percent_decode_plus(s: &str) -> String {
     percent_decode(&s.replace('+', " "))
 }
 
+/// `http://` / `https://` 在 `text[i..]` 处的长度（大小写不敏感），否则 None。
+fn scheme_at(bytes: &[u8], i: usize) -> Option<usize> {
+    let tail = bytes.get(i..)?;
+    const HTTPS: &[u8] = b"https://";
+    const HTTP: &[u8] = b"http://";
+    if tail.len() >= HTTPS.len() && tail[..HTTPS.len()].eq_ignore_ascii_case(HTTPS) {
+        return Some(HTTPS.len());
+    }
+    if tail.len() >= HTTP.len() && tail[..HTTP.len()].eq_ignore_ascii_case(HTTP) {
+        return Some(HTTP.len());
+    }
+    None
+}
+
+/// 把 URL 收缩为 `scheme://host[:port]/path`，剥掉 userinfo / query / fragment。
+/// 订阅链接常把 token 放在 query 或 fragment 里，错误信息不能把它们回显到 UI
+/// 或日志。非 URL 输入统一返回 `<url>`。
+pub fn redact_url(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let Some(scheme_len) = scheme_at(bytes, 0) else {
+        return "<url>".to_string();
+    };
+    let scheme = &url[..scheme_len - 3]; // "http" / "https"，去掉 "://"
+    let rest = &url[scheme_len..];
+    let authority_end = rest
+        .find(|c| matches!(c, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    // `https://user:token@host/path` 的 userinfo 必须整段丢掉，否则 token 仍在。
+    let host = authority.rsplit('@').next().unwrap_or("");
+    if host.is_empty() {
+        return "<url>".to_string();
+    }
+    let tail = &rest[authority_end..];
+    let path = tail
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .split('#')
+        .next()
+        .unwrap_or("");
+    format!("{scheme}://{host}{path}")
+}
+
+/// 把自由文本里出现的每个 http(s) URL 替换成脱敏形式，其余文字原样保留。
+/// 用于 `task.error` / `last_error` 这类由下游拼装、可能夹带订阅地址的字段。
+pub fn redact_error(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if scheme_at(bytes, i).is_some() {
+            let rest = &text[i..];
+            let end = rest
+                .char_indices()
+                .find(|(_, c)| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ',' | ';' | ')' | ']' | '}')
+                })
+                .map(|(idx, _)| idx)
+                .unwrap_or(rest.len());
+            let mut url = &rest[..end];
+            let mut suffix = "";
+            // `fetch <url>: ...` 里的冒号属于句子而非 URL，剥掉再还原。
+            while let Some(last) = url.chars().last() {
+                if matches!(last, '.' | ',' | ';' | ':' | '!' | ')' | ']' | '}' | '"' | '\'') {
+                    let cut = url.len() - last.len_utf8();
+                    suffix = &url[cut..];
+                    url = &url[..cut];
+                } else {
+                    break;
+                }
+            }
+            out.push_str(&redact_url(url));
+            out.push_str(suffix);
+            i += end;
+        } else {
+            let ch = text[i..].chars().next().expect("char boundary");
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// Dechunks a chunked-transfer body.
 fn dechunk(mut data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
@@ -221,15 +305,16 @@ async fn fetch_once(
     if let Some(agent) = user_agent {
         request = request.header(reqwest::header::USER_AGENT, agent);
     }
+    let safe_url = redact_url(url);
     let resp = request
         .send()
         .await
-        .map_err(|e| format!("fetch {}: {}", url, e))?;
+        .map_err(|e| format!("fetch {}: {}", safe_url, e))?;
     if let Some(length) = resp.content_length() {
         if length as usize > MAX_FETCH_BYTES {
             return Err(format!(
                 "fetch {}: response too large ({} bytes)",
-                url, length
+                safe_url, length
             ));
         }
     }
@@ -241,11 +326,11 @@ async fn fetch_once(
     let mut body = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("body {}: {}", url, e))?;
+        let chunk = chunk.map_err(|e| format!("body {}: {}", safe_url, e))?;
         if body.len() + chunk.len() > MAX_FETCH_BYTES {
             return Err(format!(
                 "fetch {}: response exceeds {} MiB",
-                url,
+                safe_url,
                 MAX_FETCH_BYTES >> 20
             ));
         }
@@ -367,5 +452,34 @@ pub async fn cf_trace_v6(timeout_secs: u64) -> Result<Vec<u8>, String> {
 /// Runs a short curl fetch whose body is JSON.
 pub async fn curl_json<T: serde::de::DeserializeOwned>(url: &str, timeout_secs: u64) -> Result<T, String> {
     let (_headers, body) = curl_fetch(url, timeout_secs).await?;
-    serde_json::from_slice(&body).map_err(|e| format!("bad json from {}: {}", url, e))
+    serde_json::from_slice(&body).map_err(|e| format!("bad json from {}: {}", redact_url(url), e))
+}
+
+#[cfg(test)]
+mod redact_tests {
+    use super::*;
+
+    #[test]
+    fn redact_url_strips_userinfo_query_and_fragment() {
+        assert_eq!(
+            redact_url("https://user:tok@sub.example.com:8443/sub/file?token=abc#frag"),
+            "https://sub.example.com:8443/sub/file"
+        );
+        assert_eq!(
+            redact_url("http://example.com/a?token=abc"),
+            "http://example.com/a"
+        );
+        assert_eq!(redact_url("not a url"), "<url>");
+    }
+
+    #[test]
+    fn redact_error_keeps_prose_but_hides_embedded_urls() {
+        let text = "fetch https://u:p@h.example/sub?token=SECRET: timeout";
+        let out = redact_error(text);
+        assert!(!out.contains("SECRET"));
+        assert!(!out.contains("u:p@"));
+        assert!(out.contains("https://h.example/sub"));
+        assert!(out.ends_with(": timeout"));
+        assert_eq!(redact_error("配置预检失败: 缺少字段"), "配置预检失败: 缺少字段");
+    }
 }

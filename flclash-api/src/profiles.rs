@@ -451,7 +451,7 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
             let mut list = load_profiles(st);
             for item in list.iter_mut() {
                 if item.id == id {
-                    item.last_error = err.clone();
+                    item.last_error = crate::ctrl::redact_error(&err);
                 }
             }
             let _ = save_profiles(st, &list);
@@ -464,7 +464,7 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
             let mut list = load_profiles(st);
             for item in list.iter_mut() {
                 if item.id == id {
-                    item.last_error = err.clone();
+                    item.last_error = crate::ctrl::redact_error(&err);
                 }
             }
             let _ = save_profiles(st, &list);
@@ -554,11 +554,13 @@ pub async fn update_all(st: &AppState) -> Value {
             continue;
         }
         let outcome = update_profile(st, &item.id).await;
+        let ok = outcome.is_ok();
+        let error = outcome.err().unwrap_or_default();
         results.push(serde_json::json!({
             "id": item.id,
             "name": item.name,
-            "ok": outcome.is_ok(),
-            "error": outcome.err().unwrap_or_default(),
+            "ok": ok,
+            "error": crate::ctrl::redact_error(&error),
         }));
     }
     serde_json::json!({"updated": results.len(), "results": results})

@@ -310,6 +310,9 @@ window.FlClashComm = (function () {
       attempts = 0;
       lastServerFrame = Date.now();
       setTransport('websocket');
+      /* teardownSocket() clears both interval handles on every reconnect, so
+       * the watchdog and ack loop must be restarted for each new socket. */
+      startHeartbeat();
       send({ type: 'hello', protocol: PROTOCOL, capabilities: canGzip() ? ['gzip+base64'] : [], resume: meta.lastSequence, client: 'webui' });
       if (cfg.secret) send({ type: 'auth', secret: cfg.secret });
       syncSubscriptions();

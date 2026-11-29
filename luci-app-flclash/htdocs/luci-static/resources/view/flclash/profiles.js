@@ -24,6 +24,19 @@ function updatedText(value) {
 	return String(value).trim();
 }
 
+/* A subscription URL embeds the access token in its path/query. The list
+ * only needs to identify the host; the full value stays in the edit dialog,
+ * so neither the text nor the tooltip leaks it. */
+function maskedProfileUrl(value) {
+	const raw = String(value || '').trim();
+	if (!raw)
+		return '';
+	const parts = raw.match(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]+)(.*)$/);
+	if (!parts)
+		return '••••';
+	return parts[1] + (parts[2] ? '/••••' : '');
+}
+
 function metaLine(profile) {
 	const parts = [];
 	if (profile.updatedAt)
@@ -136,7 +149,7 @@ return view.extend({
 					]),
 					E('td', { 'class': 'td flclash-url' }, [
 						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
-						profile.url ? E('div', {}, E('small', { 'title': profile.url }, profile.url)) : ''
+						profile.url ? E('div', {}, E('small', {}, maskedProfileUrl(profile.url))) : ''
 					]),
 					E('td', { 'class': 'td' }, [ trafficBar(profile) ]),
 					E('td', { 'class': 'td' }, E('small', {}, metaLine(profile) || '—')),

@@ -1,16 +1,12 @@
 [package]
 name = "flclash-api"
-version = "1.6.23"
+version = "1.6.24"
 edition = "2021"
 description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local mihomo controller and serves the static WebUI from the same origin."
 
 [[bin]]
 name = "flclash-api"
 path = "src/main.rs"
-
-[[bin]]
-name = "flclash-core-bridge"
-path = "src/bin/flclash-core-bridge.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "process", "sync", "fs", "signal"] }

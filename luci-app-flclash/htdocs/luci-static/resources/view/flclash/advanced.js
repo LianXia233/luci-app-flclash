@@ -294,6 +294,22 @@ function renderRulesPanel() {
 
 /* ---------------------------------------------------------- Backup panel */
 
+/* Every upload gets a fresh destination: a predictable /tmp name can be
+ * pre-planted as a symlink by another local user. The uploader creates the
+ * file with O_EXCL and luci.flclash re-checks the exact path before use. */
+function snapshotUploadPath() {
+	const bytes = new Uint8Array(16);
+	if (window.crypto && window.crypto.getRandomValues)
+		window.crypto.getRandomValues(bytes);
+	else
+		for (let i = 0; i < bytes.length; i++)
+			bytes[i] = Math.floor(Math.random() * 256);
+	let hex = '';
+	for (let i = 0; i < bytes.length; i++)
+		hex += ('0' + bytes[i].toString(16)).slice(-2);
+	return '/tmp/flclash-upload-' + hex + '.tar.gz';
+}
+
 function renderBackupPanel() {
 	const body = E('tbody');
 	const controller = this;
@@ -351,10 +367,11 @@ function renderBackupPanel() {
 			fileInput.value = '';
 			return;
 		}
-		ui.uploadFile('/tmp/flclash-upload.tar.gz', fileInput)
+		const path = snapshotUploadPath();
+		ui.uploadFile(path, fileInput)
 			.then(() => {
 				fileInput.value = '';
-				return fc.run(fc.uploadSnapshot, {}, 240000);
+				return fc.run(fc.uploadSnapshot, { path: path }, 240000);
 			})
 			.then(() => {
 				fc.notifyOk(_('Snapshot uploaded and restored.'));

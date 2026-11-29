@@ -103,7 +103,9 @@ fn header(name: &str, size: usize) -> Vec<u8> {
     };
     h[0..base.len()].copy_from_slice(base);
     h[345..345 + prefix.len()].copy_from_slice(prefix);
-    h[100..108].copy_from_slice(&pad_octal(0o644, 8));
+    // 备份里含订阅链接、节点密码与 API secret，tar 项也按 0600 归档，避免
+    // 用户把 .tar.gz 解到 umask 022 的目录后密钥变成 world-readable。
+    h[100..108].copy_from_slice(&pad_octal(0o600, 8));
     h[108..116].copy_from_slice(&pad_octal(0, 8));
     h[116..124].copy_from_slice(&pad_octal(0, 8));
     h[124..136].copy_from_slice(&pad_octal(size as u64, 12));
@@ -190,24 +192,117 @@ fn read_file(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-/// Drops `option secret`/`list secret` from a `uci export` body. The API
-/// secret lives in a 0600 file now; a snapshot taken from an older install
+/// 键名含这些片段即视为敏感值。`*_file` 是路径而非密钥，保留下来（例如
+/// `option secret_file` 指向 0600 的 API secret 文件）。
+fn is_sensitive_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    if key.ends_with("_file") || key.ends_with("-file") {
+        return false;
+    }
+    ["secret", "token", "password", "passwd", "credential"]
+        .iter()
+        .any(|s| key.contains(s))
+}
+
+const REDACTED: &str = "***REDACTED***";
+
+/// Drops `option secret`/`token`/`password` etc. from a `uci export` body. The
+/// API secret lives in a 0600 file now; a snapshot taken from an older install
 /// (or restored from one) must not put it back into world-readable UCI.
 fn strip_uci_secret(data: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(data);
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("option secret ")
-            || trimmed.starts_with("option secret=")
-            || trimmed.starts_with("list secret ")
-        {
+        let key = trimmed
+            .strip_prefix("option ")
+            .or_else(|| trimmed.strip_prefix("list "))
+            .and_then(|rest| rest.split(|c: char| c.is_whitespace() || c == '=').next())
+            .unwrap_or("");
+        if is_sensitive_key(key) {
             continue;
         }
-        out.push_str(line);
+        out.push_str(&crate::ctrl::redact_error(line));
         out.push('\n');
     }
     out.into_bytes()
+}
+
+/// JSON 递归脱敏：敏感键的值整体替换，其余字符串里的 URL 走统一 redact。
+fn sanitize_json(data: &[u8]) -> Option<Vec<u8>> {
+    fn walk(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    if is_sensitive_key(key) {
+                        *child = Value::String(REDACTED.into());
+                    } else {
+                        walk(child);
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item);
+                }
+            }
+            Value::String(text) => {
+                let safe = crate::ctrl::redact_error(text);
+                if safe != *text {
+                    *text = safe;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value: Value = serde_json::from_slice(data).ok()?;
+    walk(&mut value);
+    serde_json::to_vec_pretty(&value).ok()
+}
+
+/// YAML/文本的逐行脱敏：找到 `key: value`，敏感键只保留键名并把值替换为
+/// 占位符；其余行仅把夹带的订阅 URL 脱敏。作为 JSON 解析失败时的兜底。
+fn sanitize_text(data: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(data);
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let content = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        let extra = trimmed.len() - content.len();
+        let mut written = false;
+        for (idx, ch) in content.char_indices() {
+            if ch != ':' || (idx + 1 != content.len() && !content.as_bytes()[idx + 1].is_ascii_whitespace()) {
+                continue;
+            }
+            let key = content[..idx].trim().trim_matches(['"', '\'']);
+            if is_sensitive_key(key) {
+                out.push_str(&line[..indent + extra]);
+                out.push_str(&content[..idx]);
+                out.push_str(": \"");
+                out.push_str(REDACTED);
+                out.push_str("\"\n");
+                written = true;
+            }
+            break;
+        }
+        if !written {
+            out.push_str(&crate::ctrl::redact_error(line));
+            out.push('\n');
+        }
+    }
+    out.into_bytes()
+}
+
+/// 按文件类型选择脱敏策略。
+fn sanitize_entry(name: &str, data: Vec<u8>) -> Vec<u8> {
+    if name.ends_with(".json") {
+        sanitize_json(&data).unwrap_or_else(|| sanitize_text(&data))
+    } else if name.ends_with(".yaml") || name.ends_with(".yml") {
+        sanitize_text(&data)
+    } else {
+        data
+    }
 }
 
 /// Collects the whitelisted files that exist under `data_dir`.
@@ -215,7 +310,7 @@ pub fn collect(data_dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut entries = Vec::new();
     for name in ["config.yaml", "profiles.json", "mixin.yaml", "index.json"] {
         if let Some(data) = read_file(&data_dir.join(name)) {
-            entries.push((name.to_string(), data));
+            entries.push((name.to_string(), sanitize_entry(name, data)));
         }
     }
     if let Ok(list) = std::fs::read_dir(data_dir.join("profiles")) {
@@ -230,7 +325,7 @@ pub fn collect(data_dir: &Path) -> Vec<(String, Vec<u8>)> {
                 continue;
             }
             if let Some(data) = read_file(&path) {
-                entries.push((format!("profiles/{}", file_name), data));
+                entries.push((format!("profiles/{}", file_name), sanitize_entry(file_name, data)));
             }
         }
     }
@@ -513,6 +608,34 @@ mod tests {
         let err = restore(&st, &bytes).unwrap_err();
         assert!(err.contains("YAML"));
         let _ = std::fs::remove_dir_all("/tmp/flclash-backup-test");
+    }
+
+    #[test]
+    fn tar_entry_mode_is_0600() {
+        let tar = pack(&[("config.yaml".to_string(), b"a: 1\n".to_vec())]);
+        // gzip 包：解压后读 ustar mode 字段 [100..108]。
+        use flate2::read::GzDecoder;
+        let mut raw = Vec::new();
+        GzDecoder::new(&tar[..]).read_to_end(&mut raw).unwrap();
+        assert_eq!(octal(&raw[100..108]), 0o600);
+    }
+
+    #[test]
+    fn sanitize_strips_secrets_and_subscription_tokens() {
+        let json = br#"[{"name":"sub","url":"https://u:tok@sub.example.com/x?token=SECRET#f","token":"abc","nested":{"password":"p"}}]"#;
+        let out = String::from_utf8(sanitize_json(json).unwrap()).unwrap();
+        assert!(!out.contains("SECRET"));
+        assert!(!out.contains("u:tok@"));
+        assert!(!out.contains("abc"));
+        assert!(!out.contains("\"p\""));
+        assert!(out.contains("https://sub.example.com/x"));
+
+        let yaml = b"proxies:\n  - name: n\n    password: SUPERSECRET\n    server: https://doh.example/dns-query?token=LEAK\n";
+        let out = String::from_utf8(sanitize_text(yaml)).unwrap();
+        assert!(!out.contains("SUPERSECRET"));
+        assert!(!out.contains("LEAK"));
+        assert!(out.contains("REDACTED"));
+        assert!(out.contains("https://doh.example/dns-query"));
     }
 
     #[test]

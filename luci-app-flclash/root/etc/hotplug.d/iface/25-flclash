@@ -6,6 +6,16 @@
 
 [ -x /usr/libexec/flclash/proxy-sync ] || exit 0
 
+# Generation fence: a stop/restart bumps this counter, so a debounced sync
+# queued before the stop becomes a no-op instead of re-arming interception.
+FLCLASH_GEN=/var/run/flclash/generation
+flclash_gen() {
+	local n
+	n=$(cat "$FLCLASH_GEN" 2>/dev/null || echo 0)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	printf '%s\n' "$n"
+}
+
 case "$ACTION" in
 	ifup|ifupdate|ifdown) ;;
 	*) exit 0 ;;
@@ -16,5 +26,6 @@ case "$INTERFACE" in
 	*) exit 0 ;;
 esac
 
-( sleep 2; /usr/libexec/flclash/proxy-sync >/dev/null 2>&1 ) &
+gen=$(flclash_gen)
+( sleep 2; [ "$(flclash_gen)" = "$gen" ] && /usr/libexec/flclash/proxy-sync >/dev/null 2>&1 ) &
 exit 0

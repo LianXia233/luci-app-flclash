@@ -24,13 +24,26 @@ CONF=flclash
 RUN_DIR=/var/run/flclash
 DATA_DIR=/etc/flclash
 LOG_DIR=$RUN_DIR
-LOG_SNAPSHOT=$DATA_DIR/logring.log
+# The API writes its ring to $LOG_DIR in tmpfs; the snapshot used to be copied
+# into /etc/flclash on every clean stop (flash wear + stale logs). Keep both in
+# /var/run so nothing persistent is written just to hold a log buffer.
+LOG_SNAPSHOT=$RUN_DIR/logring.log
 JUMP_TOKENS=$RUN_DIR/jump.tokens
-CORE_SOCKET=$RUN_DIR/core.sock
 PROXY_RULES=/usr/libexec/flclash/proxy-rules.sh
+FLCLASH_GEN=$RUN_DIR/generation
 
 # Generated configs carry proxy credentials; never publish them 0644.
 umask 077
+
+# Read the generation fence token without forking proxy-rules.sh (its startup
+# itself forks uci/ip/nft many times). Detached sync jobs capture this value
+# when scheduled and ignore themselves once a stop/restart bumps the counter.
+flclash_gen() {
+	local n
+	n=$(cat "$FLCLASH_GEN" 2>/dev/null || echo 0)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	printf '%s\n' "$n"
+}
 
 config_get_default() {
 	local value
@@ -120,7 +133,7 @@ start_service() {
 	config_load "$CONF"
 
 	local core_enabled api_enabled core_type core_mode config_file controller
-	local listen ui data secret_file require_secret legacy secret
+	local listen ui data secret_file require_secret legacy secret gen
 
 	config_get_bool core_enabled main enabled 0
 	config_get_bool api_enabled api enabled 1
@@ -138,10 +151,10 @@ start_service() {
 	# --- runtime directories (tmpfs) -------------------------------------
 	mkdir -p "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	chmod 0700 "$RUN_DIR" "$LOG_DIR" 2>/dev/null
-	# Restore the last clean-stop snapshot before the API opens the ring.
-	if [ ! -e "$LOG_DIR/logring.log" ] && [ -e "$LOG_SNAPSHOT" ]; then
-		cp -f "$LOG_SNAPSHOT" "$LOG_DIR/logring.log" 2>/dev/null
-	fi
+	# The ring lives entirely in tmpfs: ensure it exists with private perms
+	# before the API opens it, and write no /etc/flclash snapshot on stop.
+	[ -e "$LOG_SNAPSHOT" ] || : > "$LOG_SNAPSHOT" 2>/dev/null
+	chmod 0600 "$LOG_SNAPSHOT" 2>/dev/null
 	[ -x /usr/libexec/flclash/runtime-init.sh ] && /usr/libexec/flclash/runtime-init.sh
 
 	# --- API secret: 0600 file, migrated once from legacy UCI ------------
@@ -183,8 +196,12 @@ start_service() {
 			# start a healthy setup; it disables only the mode that cannot work.
 			/usr/libexec/flclash/preflight.sh || logger -t flclash "preflight reported a degraded environment"
 			# A killed core can leave TUN policy routing behind. The old
-			# instance is already stopped on restart, so clean first.
-			[ -x "$PROXY_RULES" ] && "$PROXY_RULES" purge >/dev/null 2>&1
+			# instance is already stopped on restart, so clean first. On a UCI
+			# reload procd may keep the core running (no parameter change);
+			# purging then would rip TUN/routes out from under a live core.
+			if [ "${FLCLASH_RELOAD:-0}" != "1" ] && [ -x "$PROXY_RULES" ]; then
+				"$PROXY_RULES" purge >/dev/null 2>&1
+			fi
 			# Write the device-critical keys (TUN block, dns.ipv6, ports) into
 			# config.yaml before the process starts, so the core boots straight
 			# into the right takeover mode.
@@ -272,8 +289,13 @@ start_service() {
 			procd_close_instance
 
 			# Converge after the controller and listeners are ready. Detached so
-			# procd startup is not blocked by DNS/Geo initialization.
-			( sleep 5; [ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1 ) &
+			# procd startup is not blocked by DNS/Geo initialization. Capture the
+			# generation now: a stop/restart before the timer fires bumps it and
+			# makes this job a no-op instead of re-arming a stopped stack.
+			if [ "${FLCLASH_RELOAD:-0}" != "1" ]; then
+				gen=$(flclash_gen)
+				( sleep 5; [ "$(flclash_gen)" = "$gen" ] && [ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1 ) &
+			fi
 		fi
 	fi
 
@@ -323,15 +345,15 @@ stop_service() {
 	# procd has already signalled the instances; tear the live rules down
 	# without clearing the UCI wish so the next boot can restore the takeover.
 	config_load "$CONF"
+	# FIRST: invalidate every detached sync scheduled by start_service and mark
+	# the live state off. A job that wakes up mid-teardown then sees a stale
+	# token (and off state) and cannot re-arm interception behind our back.
+	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" deactivate >/dev/null 2>&1
 	if [ -x "$PROXY_RULES" ]; then
 		"$PROXY_RULES" teardown >/dev/null 2>&1
 		"$PROXY_RULES" purge >/dev/null 2>&1
 	fi
-	# Keep the 512 KiB ring across a clean stop/reboot; /var/run is tmpfs.
-	if [ -e "$LOG_DIR/logring.log" ]; then
-		cp -f "$LOG_DIR/logring.log" "$LOG_SNAPSHOT" 2>/dev/null
-		chmod 0600 "$LOG_SNAPSHOT" 2>/dev/null
-	fi
+	# The ring stays in tmpfs; no persistent snapshot is written on stop.
 	rm -f "$RUN_DIR/core.sock" "$RUN_DIR/singbox.json" "$RUN_DIR/singbox.json.new"
 }
 
@@ -343,10 +365,14 @@ service_triggers() {
 }
 
 reload_service() {
-	# procd replaces the instance table and only restarts instances whose
-	# command/environment changed, so an option tweak restarts the core but
-	# keeps the API/WebUI process (and its WebSocket sessions) alive.
-	start
+	# Parameter comparison is procd's job: `start` replaces the instance table
+	# and only restarts instances whose command/environment actually changed,
+	# keeping the API/WebUI process (and its WebSocket sessions) alive. The
+	# flag suppresses the cold-start purge and the detached sync; a reload must
+	# never rip TUN/routes out from under a still-running core or race the
+	# generation fence with a background reconcile.
+	FLCLASH_RELOAD=1 start
+	# Exactly one synchronous re-converge, no purge, no background job.
 	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1
 }
 

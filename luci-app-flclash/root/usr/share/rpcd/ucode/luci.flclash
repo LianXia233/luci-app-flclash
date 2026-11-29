@@ -25,7 +25,11 @@ const API_BASE = 'http://127.0.0.1:9098/flclash/api';
 const SECRET_FILE = '/etc/flclash/api.secret';
 const CURL_CONF = '/var/run/flclash/curl-auth.conf';
 const JUMP_TOKENS = '/var/run/flclash/jump.tokens';
-const UPLOAD_FILE = '/tmp/flclash-upload.tar.gz';
+/* Snapshot uploads land at a fresh random path for every request. A fixed
+ * name could be pre-planted as a symlink by another local user; the uploader
+ * creates the file exclusively (O_EXCL) and upload_snapshot() re-checks it
+ * with lstat() before forwarding the bytes. */
+const UPLOAD_PREFIX = '/tmp/flclash-upload-';
 const MAX_JUMP_TOKENS = 64;
 
 const SITES = {
@@ -71,6 +75,12 @@ function read_line(path) {
 
 function valid_id(value) {
 	return type(value) === 'string' && length(value) > 0 && length(value) <= 128 && match(value, /^[A-Za-z0-9_-]+$/);
+}
+
+function valid_upload_path(value) {
+	return type(value) === 'string' &&
+		substr(value, 0, length(UPLOAD_PREFIX)) === UPLOAD_PREFIX &&
+		match(substr(value, length(UPLOAD_PREFIX)), /^[A-Za-z0-9]{32}\.tar\.gz$/);
 }
 
 function valid_name(value) {
@@ -1427,14 +1437,24 @@ const methods = {
 	},
 
 	upload_snapshot: {
-		call: function () {
-			const st = lstat(UPLOAD_FILE);
+		args: { path: 'path' },
+		call: function (req) {
+			const path = (req != null && req.args != null) ? '' + (req.args.path || '') : '';
+			if (!valid_upload_path(path))
+				return { error: 'invalid upload path' };
+			/* lstat (not stat) so a symlink at the random path is rejected:
+			 * the uploader creates the file with O_EXCL, never via a link. */
+			const st = lstat(path);
 			if (!st || st.type != 'file' || st.size <= 0)
 				return { error: 'uploaded file is missing' };
-			if (st.size > 24 * 1024 * 1024)
+			if (st.size > 24 * 1024 * 1024) {
+				system('rm -f ' + shquote(path));
 				return { error: 'backup exceeds 24 MiB' };
-			const res = api_request('POST', '/backup/upload', null, 'application/gzip', UPLOAD_FILE);
-			system('rm -f ' + UPLOAD_FILE);
+			}
+			const res = api_request('POST', '/backup/upload', null, 'application/gzip', path);
+			/* The path is quoted and validated, so this cannot touch anything
+			 * outside the upload glob. Always remove it, success or failure. */
+			system('rm -f ' + shquote(path));
 			return task_result(res);
 		}
 	},

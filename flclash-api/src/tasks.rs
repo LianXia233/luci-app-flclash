@@ -137,6 +137,8 @@ impl TaskHandle {
     }
 
     pub fn fail(&self, error: &str) {
+        // 统一收口：任何任务错误里夹带的订阅 URL 都不能把 token 回显到 UI。
+        let error = crate::ctrl::redact_error(error);
         self.patch(|task| {
             task["state"] = json!("failed");
             task["finishedAt"] = json!(now_millis());

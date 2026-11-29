@@ -99,14 +99,29 @@
               ui.$('[data-confirm]', body).addEventListener('click', function () {
                 const name = ui.$('#edit-name', body).value.trim();
                 const url = ui.$('#edit-url', body).value.trim();
-                const minutes = Number(ui.$('#edit-interval', body).value) || 0;
+                const timeout = Number(ui.$('#edit-timeout', body).value);
+                const retry = Number(ui.$('#edit-retry', body).value);
+                const minutes = Number(ui.$('#edit-interval', body).value);
+                /* HTML min/max attributes do not stop a pasted value. */
+                if (!Number.isInteger(timeout) || timeout < 5 || timeout > 300) {
+                  ui.toast('下载超时需在 5-300 秒之间', 'error');
+                  return;
+                }
+                if (!Number.isInteger(retry) || retry < 0 || retry > 5) {
+                  ui.toast('失败重试次数需在 0-5 之间', 'error');
+                  return;
+                }
+                if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10080) {
+                  ui.toast('自动更新间隔需在 0-10080 分钟之间', 'error');
+                  return;
+                }
                 const patch = {
                   name: name,
                   url: url,
                   interval: minutes * 60,
                   userAgent: ui.$('#edit-ua', body).value.trim(),
-                  timeout: Number(ui.$('#edit-timeout', body).value) || 45,
-                  retry: Number(ui.$('#edit-retry', body).value) || 0
+                  timeout: timeout,
+                  retry: retry
                 };
                 api.editProfile(id, patch)
                   .then(function () { helpers.markSaved(); close(); ui.toast('配置已保存', 'ok'); return ctx.reloadProfiles(); })

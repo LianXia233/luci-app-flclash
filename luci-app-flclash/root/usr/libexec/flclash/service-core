@@ -7,15 +7,31 @@
 # via ubus, so the API/WebUI process is never interrupted.
 
 CONF=flclash
-RUN_DIR=/var/run/flclash
 RULES=/usr/libexec/flclash/proxy-rules.sh
+FLCLASH_GEN=/var/run/flclash/generation
+
+# Read the generation fence token without forking proxy-rules.sh. Detached
+# sync jobs capture it when scheduled and skip themselves if a stop/restart
+# bumps the counter before their timer expires.
+flclash_gen() {
+	local n
+	n=$(cat "$FLCLASH_GEN" 2>/dev/null || echo 0)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	printf '%s\n' "$n"
+}
 
 core_delete() {
+	# FIRST: mark the live state off and invalidate syncs scheduled by earlier
+	# start/restart calls, so a late job cannot re-arm rules after the core is
+	# deleted. Must precede the ubus delete and the new token capture below.
+	[ -x "$RULES" ] && "$RULES" deactivate >/dev/null 2>&1
 	ubus call service delete "{\"name\":\"$CONF\",\"instance\":\"core\"}" >/dev/null 2>&1
 	sleep 1
 	# procd kills the core after the delete; the delayed sync removes stale
-	# REDIRECT/TUN artifacts without clearing the UCI wish.
-	( sleep 2; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+	# REDIRECT/TUN artifacts without clearing the UCI wish. Capture the token
+	# AFTER deactivate() so this job is valid until the next stop/restart.
+	gen=$(flclash_gen)
+	( sleep 2; [ "$(flclash_gen)" = "$gen" ] && [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
 }
 
 case "$1" in
@@ -23,7 +39,8 @@ case "$1" in
 		uci -q set "$CONF.main.enabled"='1'
 		uci -q commit "$CONF"
 		FLCLASH_LOCK_HELD=1 /etc/init.d/$CONF start >/dev/null 2>&1
-		( sleep 5; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+		gen=$(flclash_gen)
+		( sleep 5; [ "$(flclash_gen)" = "$gen" ] && [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
 		;;
 	stop)
 		core_delete
@@ -33,7 +50,8 @@ case "$1" in
 		uci -q set "$CONF.main.enabled"='1'
 		uci -q commit "$CONF"
 		FLCLASH_LOCK_HELD=1 /etc/init.d/$CONF start >/dev/null 2>&1
-		( sleep 5; [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
+		gen=$(flclash_gen)
+		( sleep 5; [ "$(flclash_gen)" = "$gen" ] && [ -x "$RULES" ] && "$RULES" sync >/dev/null 2>&1 ) &
 		;;
 	*)
 		echo "usage: $0 start|stop|restart" >&2

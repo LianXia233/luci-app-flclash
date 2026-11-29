@@ -407,10 +407,18 @@
 
     ui.$('[data-act="save"]', root).addEventListener('click', function (event) {
       const button = event.currentTarget;
+      /* The input carries min/max, but a typed or pasted value can still
+       * bypass them; validate before sending anything to the backend. */
+      const port = Number(controls.mixedPort.value);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        ui.toast('混合端口需在 1-65535 之间', 'error');
+        controls.mixedPort.focus();
+        return;
+      }
       button.disabled = true;
       const patch = {
         mode: controls.mode.value,
-        mixedPort: Number(controls.mixedPort.value) || 7892,
+        mixedPort: port,
         logLevel: controls.logLevel.value,
         allowLan: controls.allowLan.classList.contains('is-on'),
         ipv6: controls.ipv6.classList.contains('is-on'),

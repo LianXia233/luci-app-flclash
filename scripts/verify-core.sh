@@ -43,7 +43,7 @@ for f in "$DIR"/mihomo "$DIR"/mihomo-*; do
   fi
 
   if command -v go >/dev/null 2>&1; then
-    echo -n "  INFO  "
+    printf '  INFO  '
     go version -m "$f" 2>/dev/null | grep -E 'go1\.|tags=' | head -4 | tr '\n' ' '
     echo
   fi

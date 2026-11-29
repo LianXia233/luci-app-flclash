@@ -94,7 +94,11 @@ uci -q get flclash.proxy.quic >/dev/null 2>&1 || uci set flclash.proxy.quic='pro
 # symlink was removed). Keep that contract on upgrade instead of letting the
 # first boot after the package upgrade arm a transparent proxy by itself.
 if [ "$(uci -q get flclash.main.migrated_1_6)" != "1" ]; then
-	if [ -e /etc/rc.d/S*flclash-core ] 2>/dev/null; then
+	legacy_autostart=0
+	for link in /etc/rc.d/S*flclash-core; do
+		[ -e "$link" ] && legacy_autostart=1
+	done
+	if [ "$legacy_autostart" = "1" ]; then
 		uci set flclash.main.enabled='1'
 	else
 		uci set flclash.main.enabled='0'

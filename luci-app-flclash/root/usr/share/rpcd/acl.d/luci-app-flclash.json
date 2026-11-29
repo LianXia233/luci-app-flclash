@@ -37,9 +37,8 @@
 					"upload_snapshot", "clean_logs"
 				]
 			},
-			"uci": [ "flclash" ],
 			"file": {
-				"/tmp/flclash-upload.tar.gz": [ "write" ]
+				"/tmp/flclash-upload-*.tar.gz": [ "write" ]
 			}
 		}
 	}

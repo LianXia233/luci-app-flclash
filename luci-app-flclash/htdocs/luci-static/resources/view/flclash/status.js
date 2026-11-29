@@ -589,6 +589,7 @@ return view.extend({
 		let clearCutoff = null;
 		let viewCleared = false;
 		let keywordTimer = null;
+		let logTimer = null;
 		let scrollGuard = false;
 
 		function baseEntries() {
@@ -822,8 +823,9 @@ return view.extend({
 		poll.add(refreshAll, 5);
 		poll.add(pollUpdateStatus, 2);
 		/* Do not rely on LuCI poll alone for the log stream: a dedicated
-		 * timer keeps tailing even if the page's shared poll is paused. */
-		setInterval(() => {
+		 * timer keeps tailing even if the page's shared poll is paused.
+		 * Keep the handle so cleanup() can stop it on navigation. */
+		logTimer = setInterval(() => {
 			if (!document.hidden)
 				refreshLogs();
 		}, 2500);
@@ -836,6 +838,24 @@ return view.extend({
 				body
 			]);
 		}
+
+		/* LuCI keeps view instances alive after navigation. Wire cleanup to
+		 * the hash change (and let a host-provided cleanup hook call it too)
+		 * so the dedicated log timer, the keyword debounce and both poll
+		 * entries never outlive this page. */
+		const onLeave = () => controller.cleanup();
+		controller.cleanup = function () {
+			window.removeEventListener('hashchange', onLeave);
+			if (logTimer)
+				clearInterval(logTimer);
+			logTimer = null;
+			if (keywordTimer)
+				clearTimeout(keywordTimer);
+			keywordTimer = null;
+			poll.remove(refreshAll);
+			poll.remove(pollUpdateStatus);
+		};
+		window.addEventListener('hashchange', onLeave);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			stylesheet(),

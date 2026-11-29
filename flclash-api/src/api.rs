@@ -44,7 +44,8 @@ fn ok_raw(body: Vec<u8>) -> Response {
 }
 
 fn fail_json(status: StatusCode, err: &str) -> Response {
-    (status, axum::Json(json!({"error": err}))).into_response()
+    // 与 task.error 共用同一套脱敏，避免订阅 token 顺着 HTTP 错误回显。
+    (status, axum::Json(json!({"error": crate::ctrl::redact_error(err)}))).into_response()
 }
 
 fn bad_gateway(err: &str) -> Response {
@@ -1587,6 +1588,83 @@ pub async fn core_switch(State(st): State<Arc<AppState>>, body: Bytes) -> Respon
     }
 }
 
+/// 严格校验更新镜像前缀。README 约定镜像是"拼在完整 URL 前的前缀"，所以它
+/// 必须是干净的 http(s) 地址：不能带 userinfo / 控制字符 / query / fragment /
+/// 路径遍历。尤其 `https://github.com@evil.com/` 这类写法会让朴素的前缀判断
+/// 以为 host 是 github.com，实际却把更新流量投毒到 evil.com，必须拒绝。
+/// 公网与自建（含 LAN）主机都允许，保留 README 里的自建镜像能力。
+fn validate_mirror(value: &str) -> Result<(), String> {
+    let mirror = value.trim();
+    if mirror.is_empty() {
+        return Ok(());
+    }
+    if mirror.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("mirror 不能包含控制字符或空白".into());
+    }
+    let rest = if let Some(r) = mirror
+        .strip_prefix("https://")
+        .or_else(|| mirror.strip_prefix("HTTPS://"))
+    {
+        r
+    } else if let Some(r) = mirror
+        .strip_prefix("http://")
+        .or_else(|| mirror.strip_prefix("HTTP://"))
+    {
+        r
+    } else {
+        return Err("mirror 必须是 http(s):// 前缀".into());
+    };
+    let authority_end = rest
+        .find(|c| matches!(c, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        // userinfo 既不合法，也可能把假 host 藏在 `真实域名@恶意域名` 里。
+        return Err("mirror 主机非法（不能有 userinfo）".into());
+    }
+    let (host, port, ipv6) = if let Some(inner) = authority.strip_prefix('[') {
+        let end = inner.find(']').ok_or_else(|| "mirror IPv6 主机格式错误".to_string())?;
+        let host = &inner[..end];
+        let tail = &inner[end + 1..];
+        let port = if tail.is_empty() {
+            None
+        } else {
+            Some(tail.strip_prefix(':').ok_or_else(|| "mirror 端口格式错误".to_string())?)
+        };
+        (host, port, true)
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        (host, Some(port), false)
+    } else {
+        (authority, None, false)
+    };
+    if host.is_empty() {
+        return Err("mirror 缺少主机名".into());
+    }
+    let host_ok = if ipv6 {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        host.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    };
+    if !host_ok {
+        return Err("mirror 主机名非法".into());
+    }
+    if let Some(port) = port {
+        if port.is_empty() || port.parse::<u16>().is_err() {
+            return Err("mirror 端口非法".into());
+        }
+    }
+    let tail = &rest[authority_end..];
+    if tail.contains('?') || tail.contains('#') {
+        return Err("mirror 不能包含 query/fragment".into());
+    }
+    let lower = tail.to_ascii_lowercase();
+    if tail.contains("..") || tail.contains('\\') || lower.contains("%2e") || lower.contains("%5c") {
+        return Err("mirror 路径不能包含遍历".into());
+    }
+    Ok(())
+}
+
 pub async fn core_update(State(_st): State<Arc<AppState>>, body: Bytes) -> Response {
     let data = match body_json(&body).await {
         Ok(v) => v,
@@ -1595,11 +1673,8 @@ pub async fn core_update(State(_st): State<Arc<AppState>>, body: Bytes) -> Respo
     let core = data.get("core").and_then(|v| v.as_str()).unwrap_or("");
     if let Some(mirror) = data.get("mirror").and_then(|v| v.as_str()) {
         let mirror = mirror.trim();
-        if !mirror.is_empty()
-            && (!(mirror.starts_with("http://") || mirror.starts_with("https://"))
-                || mirror.chars().any(|c| c.is_control()))
-        {
-            return fail_json(StatusCode::BAD_REQUEST, "mirror 必须是 http(s):// 前缀");
+        if let Err(err) = validate_mirror(mirror) {
+            return fail_json(StatusCode::BAD_REQUEST, &err);
         }
         let set = std::process::Command::new("uci")
             .args(["set", &format!("flclash.update.mirror={mirror}")])
@@ -2185,6 +2260,43 @@ pub async fn backup_delete(State(st): State<Arc<AppState>>, Path(name): Path<Str
             ok_json(json!({"ok": true}))
         }
         Err(err) => fail_json(StatusCode::NOT_FOUND, &err),
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_https_http_and_self_hosted_mirrors() {
+        for value in [
+            "https://ghfast.top/",
+            "http://192.168.1.10:8080/mirror/",
+            "https://mirror.example.net/a/b",
+            "",
+        ] {
+            assert!(validate_mirror(value).is_ok(), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_host_poisoning_and_traversal() {
+        for value in [
+            "https://github.com@evil.com/",
+            "https://user:pass@mirror.example/",
+            "ftp://mirror.example/",
+            "https:///missing-host",
+            "https://mirror.example:99999/",
+            "https://mirror.example/../",
+            "https://mirror.example/%2e%2e/",
+            "https://mirror.example/?token=abc",
+            "https://mirror.example/#frag",
+            "https://mirror.example/\r\nX: 1",
+            "https://mirror.example/ has space",
+            "https://[bad-ipv6]/",
+        ] {
+            assert!(validate_mirror(value).is_err(), "{value}");
+        }
     }
 }
 

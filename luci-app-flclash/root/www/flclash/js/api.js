@@ -64,6 +64,10 @@ window.FlClashAPI = (function () {
     let response;
     try {
       response = await fetch(url(path), init);
+    } catch (error) {
+      if (error && error.name === 'AbortError')
+        throw new Error('请求超时，请检查后端是否可达');
+      throw new Error('网络请求失败：' + (error && error.message ? error.message : String(error)));
     } finally {
       guard.done();
     }
@@ -272,9 +276,14 @@ window.FlClashAPI = (function () {
       if (cfg.mock && mock && typeof mock.backupUpload === 'function') return mock.backupUpload(bytes);
       const headers = { 'Content-Type': 'application/gzip', Accept: 'application/json' };
       if (cfg.secret) headers['X-FlClash-Secret'] = cfg.secret;
-      const response = await fetch(url('/backup/upload'), {
-        method: 'POST', body: bytes, headers: headers, credentials: 'same-origin'
-      });
+      let response;
+      try {
+        response = await fetch(url('/backup/upload'), {
+          method: 'POST', body: bytes, headers: headers, credentials: 'same-origin'
+        });
+      } catch (error) {
+        throw new Error('上传失败：' + (error && error.message ? error.message : String(error)));
+      }
       if (response.status === 401) {
         if (!retried && await auth.ask('密钥错误，请重新输入。'))
           return window.FlClashAPI.backupUpload(bytes, true);
@@ -289,9 +298,14 @@ window.FlClashAPI = (function () {
     backupDownload: async function (name, retried) {
       const headers = { Accept: 'application/gzip' };
       if (cfg.secret) headers['X-FlClash-Secret'] = cfg.secret;
-      const response = await fetch(url('/backup/download/' + encodeURIComponent(name)), {
-        headers: headers, credentials: 'same-origin', cache: 'no-store'
-      });
+      let response;
+      try {
+        response = await fetch(url('/backup/download/' + encodeURIComponent(name)), {
+          headers: headers, credentials: 'same-origin', cache: 'no-store'
+        });
+      } catch (error) {
+        throw new Error('下载失败：' + (error && error.message ? error.message : String(error)));
+      }
       if (response.status === 401) {
         if (!retried && await auth.ask('密钥错误，请重新输入。'))
           return window.FlClashAPI.backupDownload(name, true);

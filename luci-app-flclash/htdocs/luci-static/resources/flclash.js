@@ -24,24 +24,25 @@ function decl(method, params, opts) {
 
 	const fn = rpc.declare(spec);
 
+	/* A synchronous throw from rpc.declare() used to bypass every .catch()
+	 * in the views. Always hand back a promise, and never log the payload:
+	 * it can contain a subscription URL or the API key. */
+	function invoke(ctx, args) {
+		try {
+			return Promise.resolve(fn.apply(ctx, args));
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+
 	return function() {
 		let args = Array.prototype.slice.call(arguments);
 		const arg0 = args[0];
 
 		/* rpc.declare() without a params list drops every argument on the way
-		 * out: the request carries an empty parameter array, so the rpcd
-		 * handler sees `req.args == {}` and rejects the payload. That is how
-		 * import_profile answered "only http(s) subscriptions or supported
-		 * share links are accepted" for every valid subscription URL. Keep the
-		 * no-params path for argument-less calls, but make a forgotten params
-		 * list loud instead of returning blank data. */
-		if (!params || !params.length) {
-			if (arg0 && typeof(arg0) === 'object' && !Array.isArray(arg0) &&
-			    Object.keys(arg0).length > 0)
-				console.error('flclash: ' + method + '() declares no params, dropping ' +
-					JSON.stringify(arg0));
-			return fn.apply(this, args);
-		}
+		 * out, so this path is only for argument-less calls. */
+		if (!params || !params.length)
+			return invoke(this, args);
 
 		/* rpc.declare() copies positional arguments into the named parameter list
 		 * (params[name] = args[index]). Callers that pass a single object — the
@@ -52,7 +53,7 @@ function decl(method, params, opts) {
 		if (args.length === 1 && arg0 && typeof(arg0) === 'object' && !Array.isArray(arg0))
 			args = params.map((name) => arg0[name]);
 
-		return fn.apply(this, args);
+		return invoke(this, args);
 	};
 }
 
@@ -109,7 +110,7 @@ const callers = {
 	createSnapshot: decl('create_snapshot', [ 'label' ]),
 	restoreSnapshot: decl('restore_snapshot', [ 'name' ]),
 	deleteSnapshot: decl('delete_snapshot', [ 'name' ]),
-	uploadSnapshot: decl('upload_snapshot'),
+	uploadSnapshot: decl('upload_snapshot', [ 'path' ]),
 	cleanLogs: decl('clean_logs')
 };
 
