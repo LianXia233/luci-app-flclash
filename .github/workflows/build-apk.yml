@@ -29,7 +29,6 @@ on:
       - 'flclash-api/**'
       - 'scripts/**'
       - '.github/workflows/build-apk.yml'
-      - 'README.md'
 
 permissions:
   contents: write
@@ -102,7 +101,33 @@ jobs:
           targets: ${{ matrix.rust_target }}
           components: rustfmt
 
-      - name: Rust tests + static musl build (official SDK)
+      # Cache both the crate registry and the target dir. A version-only
+      # release reuses all dependency artifacts; the source crate itself is
+      # cheap to rebuild. Separate keys per musl target avoid cross-target
+      # cache poisoning (same target dir shape, different object files).
+      - name: Cache Rust registry and target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            flclash-api/target
+          key: cargo-${{ matrix.rust_target }}-${{ hashFiles('flclash-api/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.rust_target }}-
+
+      # Host tests are architecture-independent. Running them once on x86-64
+      # instead of recompiling the same test harness for aarch64 cuts one
+      # full test build out of the critical path. The arm job still builds.
+      - name: Rust tests (host, x86-64 only)
+        if: matrix.platform == 'x86-64'
+        working-directory: flclash-api
+        run: |
+          set -euo pipefail
+          cargo --version
+          rustc --version --verbose
+          cargo test --locked
+
+      - name: Static musl build (official Rust SDK)
         working-directory: flclash-api
         env:
           # ring (via reqwest/rustls) compiles C for the musl target, so cc-rs
@@ -116,8 +141,6 @@ jobs:
           RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
-          cargo --version
-          rustc --version --verbose
           # Fail fast with a clear message if the per-target C compiler is missing.
           case "${RUST_TARGET}" in
             x86_64-unknown-linux-musl)
@@ -127,7 +150,6 @@ jobs:
           esac
           musl-gcc --version | head -1 || true
           aarch64-linux-gnu-gcc --version | head -1 || true
-          cargo test --locked
           cargo build --release --locked --target "${{ matrix.rust_target }}" --bins
           for b in flclash-api flclash-core-bridge; do
             f="target/${{ matrix.rust_target }}/release/$b"
@@ -218,11 +240,93 @@ jobs:
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
+  # 1b) Geo rule data (arch-independent, fetched ONCE per run)
+  # -------------------------------------------------------------------------
+  geo:
+    name: Geo rule data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-fluxdown
+        with:
+          version: ${{ env.FLUXDOWN_VERSION }}
+
+      - name: Fetch Geo rule data (mihomo dat/metadb + sing-box .srs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          geo_dir="$GITHUB_WORKSPACE/geo-data/etc/flclash"
+          mkdir -p "$geo_dir"
+
+          api="https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/tags/latest"
+          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" "$api")
+          echo "meta-rules release: $(printf '%s' "$rel" | jq -r .tag_name)"
+
+          fetch_asset() {
+            local name="$1" dest="$2"
+            local url digest size dl_file ok base
+            url=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .browser_download_url')
+            digest=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.digest // "")')
+            size=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.size // 0)')
+            test -n "$url" -a "$url" != "null" || { echo "asset $name not found"; exit 1; }
+
+            dl_file="$RUNNER_TEMP/$name"
+            rm -f "$dl_file"
+            local fd=(--local -d "$RUNNER_TEMP" -o "$name" -s 8)
+            if [ -n "$digest" ] && [ "$digest" != "null" ]; then
+              fd+=(--checksum "${digest/:/=}")
+            fi
+
+            ok=0
+            for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
+              if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
+              rm -f "$dl_file"
+              echo "retrying $name via ${base:-direct}"
+            done
+            [ "$ok" = 1 ] || { echo "$name download failed (direct and mirrors)"; exit 1; }
+
+            # FluxDown verifies the digest; the size check catches a mirror
+            # that returns a valid but wrong release asset when digest missing.
+            if [ -n "$size" ] && [ "$size" != "0" ]; then
+              got=$(stat -c%s "$dl_file")
+              [ "$got" = "$size" ] || { echo "$name size mismatch: $got != $size"; exit 1; }
+            fi
+            mv "$dl_file" "$dest"
+            echo "bundled $dest ($(stat -c%s "$dest") bytes)"
+          }
+          fetch_asset geoip.metadb "$geo_dir/geoip.metadb"
+          fetch_asset geosite.dat  "$geo_dir/GeoSite.dat"
+
+          # sing-box binary rule sets (no release digest upstream; verified by
+          # size thresholds and sing-box rule-set match on the device updater).
+          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -o "$geo_dir/geoip-cn.srs" \
+            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -o "$geo_dir/geosite-cn.srs" \
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set-unstable/geosite-cn.srs"
+          for srs in "$geo_dir/geoip-cn.srs" "$geo_dir/geosite-cn.srs"; do
+            test "$(stat -c%s "$srs")" -gt 20000 || { echo "srs too small: $srs"; exit 1; }
+          done
+          ls -lh "$geo_dir"
+
+      - name: Upload Geo data
+        uses: actions/upload-artifact@v6
+        with:
+          name: geo-data
+          path: geo-data/etc/flclash
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
   # 2) ONE package per (distro, arch) — SDK only assembles, never builds Rust
   # -------------------------------------------------------------------------
   package:
     name: ${{ matrix.format }} ${{ matrix.distro }} / ${{ matrix.arch }}
-    needs: binaries
+    needs: [binaries, geo]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -461,29 +565,29 @@ jobs:
           esac
           test -f sdk/rules.mk
 
-      - name: Update feeds (luci feed provides luci.mk and po2lmo)
+      # Do NOT clone the whole luci feed (14+ seconds per matrix job just for
+      # luci.mk + the po2lmo sources). Pin the raw files instead: the package
+      # only needs luci.mk to emit the main package, and the .lmo is prebuilt
+      # below, so the luci-i18n subpackage is deliberately not built.
+      - name: Bootstrap luci.mk + po2lmo (no feed clone)
         working-directory: sdk
         run: |
           set -euo pipefail
-          # git.openwrt.org is occasionally flaky on CI; the GitHub mirror is
-          # content-identical for the release branches.
-          sed -i 's|https://git.openwrt.org/project/luci.git|https://github.com/openwrt/luci.git|' feeds.conf.default 2>/dev/null || true
-          ./scripts/feeds update luci
-          test -f feeds/luci/luci.mk || { echo "luci.mk missing from luci feed"; exit 1; }
-
-      - name: Bootstrap po2lmo host tool (for zh_Hans .lmo)
-        working-directory: sdk
-        run: |
-          set -euo pipefail
-          # luci.mk compiles po/zh_Hans into a luci-i18n sub-package and calls
-          # the bare `po2lmo` host tool. SDKs rarely ship it prebuilt, so build
-          # it from the feed exactly like luci-base's src/Makefile does:
-          #   lemon -> lib/plural_formula.c, then po2lmo.c + lib/lmo.c +
-          #   lib/plural_formula.c. Missing po2lmo is a hard error because the
-          #   sub-package build would fail the whole compile.
           src=feeds/luci/modules/luci-base/src
-          test -f "$src/po2lmo.c" || { echo "luci-base sources missing from the luci feed"; exit 1; }
-          mkdir -p staging_dir/host/bin
+          base=https://raw.githubusercontent.com/openwrt/luci/openwrt-24.10
+          mkdir -p "$src/lib" "$src/contrib" staging_dir/host/bin
+          curl -fsSL --retry 5 --retry-all-errors --max-time 60 \
+            -o feeds/luci/luci.mk "$base/luci.mk"
+          for f in po2lmo.c lib/lmo.c lib/lmo.h lib/plural_formula.y contrib/lemon.c contrib/lempar.c; do
+            curl -fsSL --retry 5 --retry-all-errors --max-time 60 \
+              -o "$src/$f" "$base/modules/luci-base/src/$f"
+          done
+          # This package has no src/ and ships a prebuilt .lmo, so the host
+          # toolchain deps that luci.mk declares are dead weight; dropping the
+          # line avoids missing-dependency warnings and any host rebuild.
+          sed -i '/^PKG_BUILD_DEPENDS += lua\/host luci-base\/host/d' feeds/luci/luci.mk
+          test -f feeds/luci/luci.mk || { echo "luci.mk bootstrap failed"; exit 1; }
+
           if [ ! -x staging_dir/host/bin/po2lmo ]; then
             (
               cd "$src"
@@ -507,64 +611,12 @@ jobs:
             luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo
           ls -l luci-app-flclash/root/usr/lib/lua/luci/i18n/
 
-      # Bundle Geo rule data so the cores never need an online download to
-      # pass `mihomo -t` / start with GEOSITE/GEOIP rules: mihomo reads
-      # geoip.metadb + GeoSite.dat from its home dir, sing-box reads the
-      # .srs sets from /etc/flclash. The status page offers manual updates.
-      - name: Bundle Geo rule data (mihomo dat/metadb + sing-box .srs)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          geo_dir=luci-app-flclash/root/etc/flclash
-          mkdir -p "$geo_dir"
-
-          api="https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/tags/latest"
-          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
-            -H "Authorization: Bearer $GH_TOKEN" "$api")
-          fetch_asset() {
-            local name="$1" dest="$2"
-            local url digest size
-            url=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .browser_download_url')
-            digest=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.digest // "")')
-            size=$(printf '%s' "$rel" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | (.size // 0)')
-            test -n "$url" -a "$url" != "null" || { echo "asset $name not found"; exit 1; }
-            local dl="$RUNNER_TEMP/$name"
-            local fd=(--local -d "$RUNNER_TEMP" -o "$name" -s 8)
-            if [ -n "$digest" ] && [ "$digest" != "null" ]; then
-              fd+=(--checksum "${digest/:/=}")
-            fi
-            # Same asset through the CN accelerators when GitHub itself is slow
-          # on the runner; the digest check makes every attempt trustworthy.
-          ok=0
-          for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
-            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
-            rm -f "$dl_file"
-            echo "retrying mihomo asset via ${base:-direct}"
-          done
-          [ "$ok" = 1 ] || { echo "mihomo download failed (direct and mirrors)"; exit 1; }
-            if [ -n "$size" ] && [ "$size" != "0" ]; then
-              got=$(stat -c%s "$dl")
-              [ "$got" = "$size" ] || { echo "size mismatch for $name"; exit 1; }
-            fi
-            mv "$dl" "$dest"
-            echo "bundled $dest ($(stat -c%s "$dest") bytes)"
-          }
-          fetch_asset geoip.metadb "$geo_dir/geoip.metadb"
-          fetch_asset geosite.dat  "$geo_dir/GeoSite.dat"
-
-          # sing-box binary rule sets (no release digest upstream; verified by
-          # size thresholds and sing-box rule-set match on the device updater).
-          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
-            -o "$geo_dir/geoip-cn.srs" \
-            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
-          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
-            -o "$geo_dir/geosite-cn.srs" \
-            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set-unstable/geosite-cn.srs"
-          for srs in "$geo_dir/geoip-cn.srs" "$geo_dir/geosite-cn.srs"; do
-            test "$(stat -c%s "$srs")" -gt 20000 || { echo "srs too small: $srs"; exit 1; }
-          done
-          ls -l "$geo_dir"
+      # Geo data is arch-independent and was fetched once by the `geo` job.
+      - name: Fetch Geo rule data (shared artifact)
+        uses: actions/download-artifact@v7 # node24
+        with:
+          name: geo-data
+          path: luci-app-flclash/root/etc/flclash
 
       - name: Fetch prebuilt binaries (no compilation here)
         uses: actions/download-artifact@v7 # node24
@@ -597,6 +649,10 @@ jobs:
           cp -a luci-app-flclash sdk/package/luci-app-flclash
           # Belt and braces: the OP SDK must never see Rust sources.
           rm -rf sdk/package/luci-app-flclash/flclash-api
+          # The .lmo is already in root; dropping po/ stops luci.mk from
+          # emitting a second luci-i18n-flclash-zh-cn sub-package and from
+          # invoking po2lmo during the package compile.
+          rm -rf sdk/package/luci-app-flclash/po
           test -f sdk/package/luci-app-flclash/root/usr/bin/mihomo
           test -f sdk/package/luci-app-flclash/root/usr/bin/flclash-api
           test -f sdk/package/luci-app-flclash/htdocs/luci-static/resources/flclash.js

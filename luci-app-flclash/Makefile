@@ -90,7 +90,7 @@ define Build/Compile
 	elif command -v po2lmo >/dev/null 2>&1; then \
 		po="$$(command -v po2lmo)"; \
 	fi; \
-	if [ -n "$$po" ]; then \
+	if [ -n "$$po" ] && [ -f $(CURDIR)/po/zh_Hans/flclash.po ]; then \
 		"$$po" $(CURDIR)/po/zh_Hans/flclash.po \
 			$(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo; \
 	else \
