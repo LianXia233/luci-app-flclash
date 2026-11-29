@@ -13,7 +13,119 @@
 'require flclash.compat';
 'require flclash as fc';
 
-const LOG_LINES = 160;
+const LOG_LINES = 240;
+/* syslog lines look like:
+ *   Sun Nov 29 12:58:11 2026 daemon.err sing-box[22478]: \x1b[31mERROR\x1b[0m...
+ * The core writes ANSI colours to stderr; a <textarea> showed them raw, so
+ * strip them before parsing/rendering. */
+const LOG_ANSI_RE = /\x1b\[[0-9;]*m/g;
+const LOG_SYSLOG_RE = /^(\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(\S+)\s+([^:]+):\s?(.*)$/;
+const LOG_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+const LOG_LEVEL_LABEL = { error: 'ERROR', warning: 'WARN', info: 'INFO', debug: 'DEBUG' };
+
+function pad2(n) {
+	return (n < 10 ? '0' : '') + n;
+}
+
+function logLevelFromFacility(facility) {
+	switch ((facility || '').split('.').pop()) {
+	case 'emerg':
+	case 'alert':
+	case 'crit':
+	case 'err':
+	case 'error':
+		return 'error';
+	case 'warning':
+	case 'warn':
+		return 'warning';
+	case 'debug':
+		return 'debug';
+	default:
+		return 'info';
+	}
+}
+
+function logLevelFromMessage(message) {
+	const m = message.match(/^\s*(?:\[\s*)?(FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\b/i);
+	if (!m)
+		return null;
+	switch (m[1].toUpperCase()) {
+	case 'FATAL':
+	case 'ERROR':
+		return 'error';
+	case 'WARNING':
+	case 'WARN':
+		return 'warning';
+	case 'DEBUG':
+	case 'TRACE':
+		return 'debug';
+	default:
+		return 'info';
+	}
+}
+
+function parseLogLine(line) {
+	const text = line.replace(LOG_ANSI_RE, '').replace(/\r$/, '');
+	const m = text.match(LOG_SYSLOG_RE);
+	if (!m)
+		return null;
+	const stamp = m[1];
+	const facility = m[2];
+	const tag = m[3].trim();
+	const rawMessage = m[4] || '';
+	const sourceMatch = tag.match(/^(.+?)(?:\[(\d+)\])?$/);
+	const source = sourceMatch ? sourceMatch[1] : tag;
+	const pid = sourceMatch && sourceMatch[2] ? sourceMatch[2] : '';
+	const level = logLevelFromMessage(rawMessage) || logLevelFromFacility(facility);
+	const message = rawMessage.replace(/^\s*(?:\[\s*)?(?:FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\s*\]?\s*/i, '');
+	const tm = stamp.match(/(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})/);
+	const month = tm ? LOG_MONTHS[tm[1]] : 0;
+	const key = tm
+		? tm[6] + pad2(month + 1) + pad2(Number(tm[2])) +
+			tm[3] + tm[4] + tm[5]
+		: stamp;
+	return {
+		stamp: stamp,
+		time: tm ? tm[3] + ':' + tm[4] + ':' + tm[5] : stamp,
+		key: key,
+		facility: facility,
+		source: source,
+		pid: pid,
+		level: level,
+		message: message || '—',
+		raw: text
+	};
+}
+
+function parseLogLines(lines) {
+	const entries = [];
+	let current = null;
+	for (const line of lines || []) {
+		const clean = line.replace(LOG_ANSI_RE, '').replace(/\r$/, '');
+		if (!clean.trim())
+			continue;
+		const entry = parseLogLine(clean);
+		if (entry) {
+			entries.push(entry);
+			current = entry;
+		}
+		else if (current) {
+			/* Continuations (stack traces, wrapped JSON) have no syslog
+			 * prefix; keep them attached to the row they belong to. */
+			current.message += '\n' + clean;
+			current.raw += '\n' + clean;
+		}
+	}
+	return entries;
+}
+
+function logSourceClass(source) {
+	if (/flclash-api/i.test(source))
+		return 'is-api';
+	if (/sing-box|mihomo|flclash-core/i.test(source))
+		return 'is-core';
+	return 'is-app';
+}
 
 function stylesheet() {
 	return E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') });
@@ -188,14 +300,19 @@ return view.extend({
 			const geoip = (versions && versions.geoip) || null;
 			const geosite = (versions && versions.geosite) || null;
 			const api = (status && status.api_version) || (versions && versions.api) || '—';
-			const core = (status && status.core_version) || '';
+			const mihomo = (versions && versions.mihomo) || '';
+			const singbox = (versions && versions.singbox) || '';
+			const activeType = (status && status.core_type) || '';
+			const core = ((status && status.core_version) || '').replace(/^(sing-box|mihomo)\s+/i, '');
 			dom.content(versionNode, E('div', { 'class': 'flclash-kv' }, [
 				kv(_('API'), api),
-				kv(_('mihomo'), (versions && versions.mihomo) || _('not installed')),
-				kv(_('sing-box'), (versions && versions.singbox) || _('not installed')),
+				kv(_('mihomo'), mihomo ? (/^v/i.test(mihomo) ? mihomo : 'v' + mihomo) : _('not installed')),
+				kv(_('sing-box'), singbox || _('not installed')),
 				kv(_('geoip-cn.srs'), geoip ? fc.fmtBytes(geoip.size) : _('missing')),
 				kv(_('geosite-cn.srs'), geosite ? fc.fmtBytes(geosite.size) : _('missing')),
-				kv(_('Core release'), core || '—')
+				kv(_('Active core'), activeType
+					? activeType + (core ? ' · ' + core : '')
+					: (core || '—'))
 			]));
 		}
 
@@ -321,46 +438,285 @@ return view.extend({
 		}
 
 		/* ---------------------------------------------------------------- logs */
-		const logArea = E('textarea', {
-			'class': 'cbi-input-textarea flclash-logbox', 'readonly': true, 'wrap': 'soft',
-			'spellcheck': 'false'
-		}, _('Loading...'));
+		const logView = E('div', {
+			'class': 'flclash-logview', 'role': 'log', 'tabindex': '0',
+			'aria-label': _('Service log')
+		}, E('div', { 'class': 'flclash-log-empty' }, _('Loading...')));
+		const logStats = E('span', { 'class': 'flclash-log-stats', 'aria-live': 'polite' });
+		const logLive = E('span', { 'class': 'flclash-log-live is-live' });
 		const logKeyword = E('input', {
-			'class': 'cbi-input-text', 'placeholder': _('Filter keyword, e.g. error'),
-			'style': 'min-width:14rem',
-			'input': () => refreshLogs()
+			'class': 'cbi-input-text flclash-log-search',
+			'placeholder': _('Filter keyword, e.g. error'),
+			'input': () => {
+				if (keywordTimer)
+					clearTimeout(keywordTimer);
+				keywordTimer = setTimeout(() => renderLogs(), 180);
+			}
 		});
-		const logSource = E('select', { 'class': 'cbi-input-select', 'change': () => refreshLogs() }, [
+		const logSource = E('select', { 'class': 'cbi-input-select flclash-log-source-select', 'change': () => {
+			/* A different source is a different tail: do not carry the old
+			 * "clear view" cutoff into it. */
+			clearCutoff = null;
+			viewCleared = false;
+			lastRaw = '';
+			refreshLogs(true);
+		} }, [
 			E('option', { 'value': 'all' }, _('All')),
 			E('option', { 'value': 'core' }, _('Core (mihomo/sing-box)')),
 			E('option', { 'value': 'api' }, _('API backend'))
 		]);
-		let lastLog = '';
+		const logLevel = E('select', { 'class': 'cbi-input-select flclash-log-level-select', 'change': () => renderLogs() }, [
+			E('option', { 'value': 'all' }, _('All levels')),
+			E('option', { 'value': 'error' }, _('Error')),
+			E('option', { 'value': 'warning' }, _('Warning')),
+			E('option', { 'value': 'info' }, _('Info')),
+			E('option', { 'value': 'debug' }, _('Debug'))
+		]);
+		const logPauseBtn = E('button', {
+			'class': 'btn cbi-button flclash-log-btn',
+			'click': ui.createHandlerFn(controller, () => {
+				logPaused = !logPaused;
+				paintPause();
+				if (!logPaused)
+					refreshLogs(true);
+			})
+		});
+		const logScrollBtn = E('button', {
+			'class': 'btn cbi-button flclash-log-btn',
+			'click': ui.createHandlerFn(controller, () => {
+				autoScroll = !autoScroll;
+				paintScrollBtn();
+				if (autoScroll)
+					scrollToBottom();
+			})
+		});
+		const logCopyBtn = E('button', {
+			'class': 'btn cbi-button flclash-log-btn',
+			'click': ui.createHandlerFn(controller, copyLogs)
+		}, [ _('Copy') ]);
+		const logClearBtn = E('button', {
+			'class': 'btn cbi-button flclash-log-btn',
+			'click': ui.createHandlerFn(controller, () => {
+				clearCutoff = rawEntries.length
+					? rawEntries[rawEntries.length - 1].key : null;
+				viewCleared = true;
+				renderLogs();
+			})
+		}, [ _('Clear view') ]);
 
-		function refreshLogs() {
+		const logColumns = E('div', { 'class': 'flclash-log-columns' }, [
+			E('span', {}, _('Time')),
+			E('span', {}, _('Level')),
+			E('span', {}, _('Source')),
+			E('span', {}, _('Message'))
+		]);
+
+		const logMeta = E('div', { 'class': 'flclash-log-meta' }, [logLive, logStats]);
+		const logTools = E('div', { 'class': 'flclash-log-tools' }, [
+			E('div', { 'class': 'flclash-log-filter' }, [
+				logKeyword, logSource, logLevel
+			]),
+			E('div', { 'class': 'flclash-log-actions' }, [
+				logPauseBtn, logScrollBtn, logCopyBtn, logClearBtn
+			])
+		]);
+
+		let rawEntries = [];
+		let lastRaw = '';
+		let logPaused = false;
+		let autoScroll = true;
+		let clearCutoff = null;
+		let viewCleared = false;
+		let keywordTimer = null;
+		let scrollGuard = false;
+
+		function baseEntries() {
+			return clearCutoff == null
+				? rawEntries
+				: rawEntries.filter((entry) => entry.key > clearCutoff);
+		}
+
+		function filteredEntries() {
+			const base = baseEntries();
+			const keyword = (logKeyword.value || '').trim().toLowerCase();
+			const level = logLevel.value || 'all';
+			return base.filter((entry) => {
+				if (level !== 'all' && entry.level !== level)
+					return false;
+				if (keyword && entry.raw.toLowerCase().indexOf(keyword) < 0)
+					return false;
+				return true;
+			});
+		}
+
+		function paintLogStats(visible, baseLength) {
+			const errors = visible.filter((entry) => entry.level === 'error').length;
+			const warnings = visible.filter((entry) => entry.level === 'warning').length;
+			const nodes = [
+				E('span', {}, visible.length === baseLength
+					? _('%d lines').format(baseLength)
+					: _('%d of %d lines').format(visible.length, baseLength))
+			];
+			if (errors)
+				nodes.push(E('span', { 'class': 'flclash-log-stat is-error' },
+					_('%d errors').format(errors)));
+			if (warnings)
+				nodes.push(E('span', { 'class': 'flclash-log-stat is-warning' },
+					_('%d warnings').format(warnings)));
+			dom.content(logStats, nodes);
+		}
+
+		function paintPause() {
+			dom.content(logPauseBtn, logPaused ? _('Resume') : _('Pause'));
+			logPauseBtn.setAttribute('aria-pressed', logPaused ? 'true' : 'false');
+			logPauseBtn.classList.toggle('is-on', logPaused);
+			dom.content(logLive, [
+				E('i', { 'class': 'flclash-log-dot' }),
+				logPaused ? _('Paused') : _('Live')
+			]);
+			logLive.className = 'flclash-log-live ' + (logPaused ? 'is-paused' : 'is-live');
+		}
+
+		function paintScrollBtn() {
+			dom.content(logScrollBtn, autoScroll
+				? _('Auto-scroll: on') : _('Auto-scroll: off'));
+			logScrollBtn.setAttribute('aria-pressed', autoScroll ? 'true' : 'false');
+			logScrollBtn.classList.toggle('is-on', autoScroll);
+		}
+
+		function scrollToBottom() {
+			if (!logView.scrollHeight)
+				return;
+			scrollGuard = true;
+			logView.scrollTop = logView.scrollHeight;
+			setTimeout(() => { scrollGuard = false; }, 80);
+		}
+
+		logView.addEventListener('scroll', () => {
+			if (scrollGuard)
+				return;
+			const atBottom = logView.scrollTop + logView.clientHeight >= logView.scrollHeight - 8;
+			if (!atBottom && autoScroll) {
+				autoScroll = false;
+				paintScrollBtn();
+			}
+		});
+
+		function logRow(entry) {
+			return E('div', {
+				'class': 'flclash-log-row is-' + entry.level,
+				'title': entry.stamp
+			}, [
+				E('time', { 'class': 'flclash-log-time' }, entry.time),
+				E('span', { 'class': 'flclash-log-level is-' + entry.level },
+					LOG_LEVEL_LABEL[entry.level] || entry.level.toUpperCase()),
+				E('span', {
+					'class': 'flclash-log-source ' + logSourceClass(entry.source),
+					'title': entry.pid ? entry.source + '[' + entry.pid + ']' : entry.source
+				}, entry.source),
+				E('span', { 'class': 'flclash-log-msg' }, entry.message)
+			]);
+		}
+
+		function renderLogs() {
+			const base = baseEntries();
+			const visible = filteredEntries();
+			paintLogStats(visible, base.length);
+			logCopyBtn.disabled = visible.length === 0;
+
+			if (!visible.length) {
+				let text;
+				if (viewCleared)
+					text = _('View cleared. Waiting for new log lines…');
+				else if (base.length)
+					text = _('No matching log lines.');
+				else
+					text = _('No log lines.');
+				dom.content(logView, E('div', { 'class': 'flclash-log-empty' }, text));
+				return;
+			}
+
+			dom.content(logView, visible.map(logRow));
+			if (autoScroll)
+				scrollToBottom();
+		}
+
+		function refreshLogs(force) {
+			if (logPaused && !force)
+				return Promise.resolve();
 			return L.resolveDefault(fc.logs({
 				/* strings on purpose: the rpcd method declares string args (no
 				 * numeric type could satisfy both the view and `ubus call`) */
 				lines: String(LOG_LINES),
-				keyword: logKeyword.value || '',
+				/* Filtering happens in the view: no RPC on every keystroke, and
+				 * the line/filter counts stay consistent. */
+				keyword: '',
 				source: logSource.value || 'all'
 			}), { lines: [] }).then((res) => {
 				if (res && res.error) {
-					logArea.value = _('Log read failed: %s').format(res.error);
+					lastRaw = '';
+					dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
+						_('Log read failed: %s').format(res.error)));
 					return;
 				}
-				const text = ((res && res.lines) || []).join('\n');
-				if (text === lastLog)
+				const lines = (res && res.lines) || [];
+				const raw = lines.join('\n');
+				if (raw === lastRaw)
 					return;
-				lastLog = text;
-				const stick = logArea.scrollTop + logArea.clientHeight >= logArea.scrollHeight - 8;
-				logArea.value = text || _('No matching log lines.');
-				if (stick)
-					logArea.scrollTop = logArea.scrollHeight;
+				lastRaw = raw;
+				rawEntries = parseLogLines(lines);
+				if (viewCleared && clearCutoff == null && rawEntries.length)
+					clearCutoff = rawEntries[rawEntries.length - 1].key;
+				renderLogs();
 			}).catch((error) => {
-				logArea.value = _('Log read failed: %s').format(error);
+				lastRaw = '';
+				dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
+					_('Log read failed: %s').format(error)));
 			});
 		}
+
+		function copyFallback(text) {
+			return new Promise((resolve, reject) => {
+				const area = E('textarea', {
+					'style': 'position:fixed;left:-9999px;top:0;opacity:0'
+				});
+				area.value = text;
+				document.body.appendChild(area);
+				area.focus();
+				area.select();
+				try {
+					if (!document.execCommand('copy'))
+						throw new Error('execCommand returned false');
+					resolve();
+				}
+				catch (error) {
+					reject(error);
+				}
+				finally {
+					area.parentNode.removeChild(area);
+				}
+			});
+		}
+
+		function copyText(text) {
+			if (navigator.clipboard && window.isSecureContext)
+				return navigator.clipboard.writeText(text).catch(() => copyFallback(text));
+			return copyFallback(text);
+		}
+
+		function copyLogs() {
+			const visible = filteredEntries();
+			if (!visible.length) {
+				fc.notifyOk(_('No log lines to copy.'));
+				return;
+			}
+			copyText(visible.map((entry) => entry.raw).join('\n'))
+				.then(() => fc.notifyOk(_('Log copied.')))
+				.catch(fc.notifyError);
+		}
+
+		paintPause();
+		paintScrollBtn();
 
 		/* ------------------------------------------------------------- layout */
 
@@ -448,16 +804,11 @@ return view.extend({
 				healthNode,
 				E('div', { 'style': 'margin-top:12px' }, [ runtimeNode ])
 			])),
-			block(_('Logs'), E('div', {}, [
-				E('div', { 'class': 'flclash-toolbar' }, [
-					logKeyword, logSource, E('span', { 'class': 'flclash-fill' }),
-					E('button', {
-						'class': 'btn cbi-button',
-						'click': ui.createHandlerFn(controller, () =>
-							fc.run(fc.cleanLogs).then(refreshLogs))
-					}, [ _('Clear logs') ])
-				]),
-				logArea
+			block(_('Logs'), E('div', { 'class': 'flclash-log-panel' }, [
+				logMeta,
+				logTools,
+				logColumns,
+				logView
 			]))
 		]);
 	},

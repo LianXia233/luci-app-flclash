@@ -446,6 +446,22 @@ function core_version() {
 	return cached;
 }
 
+/* `mihomo version` starts the binary and creates a config when none exists;
+ * -v is the safe, side-effect-free form. Keep both core versions independent
+ * from the active core: `core_version()` returns the running core's version
+ * (sing-box here), which used to be displayed under the mihomo row too. */
+function mihomo_version() {
+	const raw = trim(run('/usr/bin/mihomo -v 2>&1 | head -n 1'));
+	const m = match(raw, /v([0-9][0-9A-Za-z.+-]*)/);
+	return m ? m[1] : '';
+}
+
+function singbox_version() {
+	const raw = trim(run('/usr/bin/sing-box version 2>&1 | head -n 1'));
+	const m = match(raw, /^sing-box version\s+(\S+)/);
+	return m ? m[1] : '';
+}
+
 function nft_table_present(table) {
 	return system('nft list table ' + table + ' >/dev/null 2>&1') == 0;
 }
@@ -603,8 +619,6 @@ const methods = {
 	get_versions: {
 		call: function () {
 			const ctx = uci_cursor();
-			const singbox = run('/usr/bin/sing-box version 2>/dev/null | head -n 1');
-			const sb_parts = split(trim(singbox), ' ');
 			const api_status_obj = api_status();
 			const stat_size = function (path) {
 				const st = lstat(path);
@@ -613,8 +627,8 @@ const methods = {
 			return {
 				api: (api_status_obj && api_status_obj.apiVersion) ? api_status_obj.apiVersion : '',
 				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
-				mihomo: core_version(),
-				singbox: (length(sb_parts) >= 3) ? sb_parts[2] : '',
+				mihomo: mihomo_version(),
+				singbox: singbox_version(),
 				geoip: stat_size(DATA_DIR + '/geoip-cn.srs'),
 				geosite: stat_size(DATA_DIR + '/geosite-cn.srs'),
 				ruleset_dir: DATA_DIR

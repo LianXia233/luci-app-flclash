@@ -2025,6 +2025,10 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     cfg["experimental"]["cache_file"] = json!({
         "enabled": true,
         "path": "/tmp/flclash-singbox-cache.db",
+        // FakeIP mappings are only persisted when this is enabled. Without it
+        // sing-box 1.15 logs "missing fakeip record" for every lookup whose
+        // mapping was created before the last core restart.
+        "store_fakeip": true,
     });
     if !rule_sets.is_empty() {
         cfg["route"]["rule_set"] = json!(rule_sets);
@@ -2187,6 +2191,10 @@ rules:
         assert!(v["route"].get("rule_set").is_none());
         let servers = v["dns"]["servers"].as_array().unwrap();
         assert!(servers.iter().any(|s| s["type"] == "fakeip"));
+        // FakeIP must survive a core restart, otherwise sing-box 1.15 floods
+        // the log with "missing fakeip record" after every restart.
+        assert_eq!(v["experimental"]["cache_file"]["enabled"], json!(true));
+        assert_eq!(v["experimental"]["cache_file"]["store_fakeip"], json!(true));
         // The fake-ip filter must use the real resolver, not the fakeip server.
         let dns_rules = v["dns"]["rules"].as_array().unwrap();
         assert!(dns_rules.iter().any(

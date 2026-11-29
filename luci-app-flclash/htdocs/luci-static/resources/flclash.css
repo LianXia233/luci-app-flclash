@@ -286,15 +286,266 @@ table.flclash-table td.flclash-actions .btn {
 	font-size: 90%;
 }
 
-.flclash-logbox {
+/* Log panel: a terminal-like list instead of a textarea. Syslog prefixes are
+ * split into fixed time/level/source columns, ANSI colours are stripped by
+ * the view, and long kernel messages wrap below the metadata on phones. */
+.flclash-log-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+}
+
+.flclash-log-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 6px 14px;
+	min-width: 0;
+	font-size: .84em;
+}
+
+.flclash-log-live {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: .82em;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.flclash-log-live.is-live {
+	background: rgba(47, 160, 90, .11);
+	color: #278a4b;
+}
+
+.flclash-log-live.is-paused {
+	background: rgba(183, 121, 31, .12);
+	color: #a15c00;
+}
+
+.flclash-log-dot {
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex: 0 0 auto;
+}
+
+.flclash-log-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 13px;
+	align-items: center;
+	opacity: .62;
+	font-variant-numeric: tabular-nums;
+}
+
+.flclash-log-stat {
+	font-weight: 600;
+}
+
+.flclash-log-stat.is-error {
+	color: #d9534f;
+	opacity: 1;
+}
+
+.flclash-log-stat.is-warning {
+	color: #b7791f;
+	opacity: 1;
+}
+
+.flclash-log-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+
+.flclash-log-filter {
+	display: grid;
+	grid-template-columns: minmax(10rem, 1fr) auto auto;
+	gap: 8px;
+	align-items: center;
+	flex: 1 1 26rem;
+	min-width: 0;
+}
+
+.flclash-log-search,
+.flclash-log-source-select,
+.flclash-log-level-select {
 	width: 100%;
-	height: 320px;
-	font-family: monospace;
-	font-size: 12px;
-	line-height: 1.45;
-	white-space: pre;
-	overflow: auto;
-	resize: vertical;
+	min-width: 0;
+}
+
+.flclash-log-source-select {
+	width: auto;
+	min-width: 9.5rem;
+}
+
+.flclash-log-level-select {
+	width: auto;
+	min-width: 7.5rem;
+}
+
+.flclash-log-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	justify-content: flex-end;
+}
+
+.flclash-log-btn {
+	height: 32px;
+	padding: 4px 10px;
+	font-size: .88em;
+	line-height: 1.2;
+	white-space: nowrap;
+}
+
+.flclash-log-btn.is-on {
+	border-color: rgba(47, 124, 246, .45);
+	background: rgba(47, 124, 246, .1);
+	color: #2f7cf6;
+}
+
+.flclash-log-columns {
+	display: grid;
+	grid-template-columns: 5.6rem 4.6rem 8.5rem minmax(0, 1fr);
+	gap: 0 10px;
+	padding: 0 10px 2px;
+	font-size: .75em;
+	letter-spacing: .03em;
+	text-transform: uppercase;
+	opacity: .45;
+}
+
+.flclash-logview {
+	height: 360px;
+	max-height: 56vh;
+	min-height: 180px;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
+	border: 1px solid rgba(127, 127, 127, .22);
+	border-radius: 10px;
+	background: rgba(127, 127, 127, .045);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+.flclash-logview:focus {
+	outline: 2px solid rgba(47, 124, 246, .35);
+	outline-offset: 1px;
+}
+
+.flclash-log-row {
+	display: grid;
+	grid-template-columns: 5.6rem 4.6rem 8.5rem minmax(0, 1fr);
+	gap: 0 10px;
+	align-items: start;
+	min-width: 0;
+	padding: 6px 10px;
+	border-bottom: 1px solid rgba(127, 127, 127, .09);
+}
+
+.flclash-log-row:nth-child(even) {
+	background: rgba(127, 127, 127, .045);
+}
+
+.flclash-log-row:hover {
+	background: rgba(47, 124, 246, .06);
+}
+
+.flclash-log-time {
+	color: rgba(127, 127, 127, .9);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.flclash-log-level {
+	display: inline-block;
+	justify-self: start;
+	min-width: 3.9rem;
+	padding: 0 5px;
+	border-radius: 4px;
+	font-size: .82em;
+	font-weight: 700;
+	letter-spacing: .02em;
+	line-height: 1.55;
+	text-align: center;
+	white-space: nowrap;
+}
+
+.flclash-log-level.is-error {
+	color: #c0392b;
+	background: rgba(192, 57, 43, .13);
+}
+
+.flclash-log-level.is-warning {
+	color: #9a5a00;
+	background: rgba(183, 121, 31, .14);
+}
+
+.flclash-log-level.is-info {
+	color: #1d63c9;
+	background: rgba(47, 124, 246, .12);
+}
+
+.flclash-log-level.is-debug {
+	color: #6b7280;
+	background: rgba(127, 127, 127, .14);
+}
+
+.flclash-log-source {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: .88em;
+}
+
+.flclash-log-source.is-core {
+	color: #2f7cf6;
+}
+
+.flclash-log-source.is-api {
+	color: #8b5cf6;
+}
+
+.flclash-log-source.is-app {
+	color: rgba(127, 127, 127, .9);
+}
+
+.flclash-log-msg {
+	min-width: 0;
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.flclash-log-empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 160px;
+	padding: 24px;
+	color: rgba(127, 127, 127, .8);
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-size: .9em;
+	text-align: center;
+}
+
+.flclash-log-empty.is-error {
+	color: #d9534f;
 }
 
 /* Connectivity list: a three-column grid with the URL folded under the site
@@ -505,12 +756,80 @@ table.flclash-table td.flclash-actions .btn {
 		min-width: 0;
 	}
 
-	.flclash-logbox {
+	/* Logs: stack filters and actions, hide the desktop column header, and
+	 * move the message under time/level/source so long lines stay readable. */
+	.flclash-log-meta {
+		align-items: flex-start;
+	}
+
+	.flclash-log-stats {
+		gap: 3px 10px;
+	}
+
+	.flclash-log-tools {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.flclash-log-filter {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		flex: none;
+	}
+
+	.flclash-log-search {
+		grid-column: 1 / -1;
+	}
+
+	.flclash-log-source-select,
+	.flclash-log-level-select {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.flclash-log-actions {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+	}
+
+	.flclash-log-actions .btn {
+		width: 100%;
+		margin: 0;
+	}
+
+	.flclash-log-columns {
+		display: none;
+	}
+
+	.flclash-logview {
 		height: 46vh;
-		padding: 8px;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		overflow-x: hidden;
+		max-height: none;
+		min-height: 220px;
+		font-size: 11.5px;
+	}
+
+	.flclash-log-row {
+		grid-template-columns: auto auto minmax(0, 1fr);
+		gap: 2px 7px;
+		padding: 7px 9px;
+	}
+
+	.flclash-log-time {
+		grid-column: 1;
+	}
+
+	.flclash-log-level {
+		grid-column: 2;
+		min-width: 0;
+	}
+
+	.flclash-log-source {
+		grid-column: 3;
+	}
+
+	.flclash-log-msg {
+		grid-column: 1 / -1;
+		padding-top: 1px;
 	}
 
 	/* Node / profile cards created by the theme's responsive tables: tighten
