@@ -395,5 +395,6 @@ cat /lib/upgrade/keep.d/luci-app-flclash                 # config + profiles + a
 - 内核：[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)（官方 Release 二进制）。
 - 备选内核与转换目标：[SagerNet/sing-box](https://github.com/SagerNet/sing-box)。
 - LuCI 架构参照：[luci-app-homeproxy](https://github.com/ImmortalWrt/homeproxy)。
+- WebUI 参考：[Vialibrex/FlClash](https://github.com/Vialibrex/FlClash)。
 
 > 本项目不收集订阅或设备凭据。出口 IP 归属展示会向 `www.cloudflare.com` 等公共 IP 服务发起查询（暴露当前出口 IP）；其余数据仅保存在设备本地。
