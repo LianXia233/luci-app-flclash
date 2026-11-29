@@ -548,12 +548,21 @@ return view.extend({
 		const logClearBtn = E('button', {
 			'class': 'btn cbi-button flclash-log-btn',
 			'click': ui.createHandlerFn(controller, () => {
-				clearCutoff = rawEntries.length
-					? rawEntries[rawEntries.length - 1].key : null;
-				viewCleared = true;
-				renderLogs();
+				return L.resolveDefault(fc.cleanLogs(), {}).then((res) => {
+					if (res && res.error) {
+						fc.notifyError(res.error);
+						return;
+					}
+					rawEntries = [];
+					lastRaw = '';
+					lastBytes = 0;
+					clearCutoff = null;
+					viewCleared = false;
+					renderLogs();
+					fc.notifyOk(_('Logs cleared.'));
+				}).catch(fc.notifyError);
 			})
-		}, [ _('Clear view') ]);
+		}, [ _('Clear logs') ]);
 
 		const logColumns = E('div', { 'class': 'flclash-log-columns' }, [
 			E('span', {}, _('Time')),
@@ -574,6 +583,7 @@ return view.extend({
 
 		let rawEntries = [];
 		let lastRaw = '';
+		let lastBytes = 0;
 		let logPaused = false;
 		let autoScroll = true;
 		let clearCutoff = null;
@@ -728,15 +738,18 @@ return view.extend({
 				}
 				const lines = (res && res.lines) || [];
 				const raw = lines.join('\n');
-				if (raw === lastRaw)
+				const bytes = (res && res.cache_bytes) ? res.cache_bytes : 0;
+				if (raw === lastRaw && bytes === lastBytes)
 					return;
 				lastRaw = raw;
+				lastBytes = bytes;
 				rawEntries = parseLogLines(lines);
 				if (viewCleared && clearCutoff == null && rawEntries.length)
 					clearCutoff = rawEntries[rawEntries.length - 1].key;
 				renderLogs();
 			}).catch((error) => {
 				lastRaw = '';
+				lastBytes = 0;
 				dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 					_('Log read failed: %s').format(error)));
 			});
@@ -807,8 +820,13 @@ return view.extend({
 
 		refreshAll();
 		poll.add(refreshAll, 5);
-		poll.add(refreshLogs, 4);
 		poll.add(pollUpdateStatus, 2);
+		/* Do not rely on LuCI poll alone for the log stream: a dedicated
+		 * timer keeps tailing even if the page's shared poll is paused. */
+		setInterval(() => {
+			if (!document.hidden)
+				refreshLogs();
+		}, 2500);
 		refreshLogs();
 		runTests();
 

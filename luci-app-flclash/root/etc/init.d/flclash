@@ -139,9 +139,8 @@ start_service() {
 	mkdir -p "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	chmod 0700 "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	# Restore the last clean-stop snapshot before the API opens the ring.
-	if [ ! -s "$LOG_DIR/logring.log" ] && [ -s "$LOG_SNAPSHOT" ]; then
+	if [ ! -e "$LOG_DIR/logring.log" ] && [ -e "$LOG_SNAPSHOT" ]; then
 		cp -f "$LOG_SNAPSHOT" "$LOG_DIR/logring.log" 2>/dev/null
-		chmod 0600 "$LOG_DIR/logring.log" 2>/dev/null
 	fi
 	[ -x /usr/libexec/flclash/runtime-init.sh ] && /usr/libexec/flclash/runtime-init.sh
 
@@ -304,7 +303,7 @@ stop_service() {
 		"$PROXY_RULES" purge >/dev/null 2>&1
 	fi
 	# Keep the 512 KiB ring across a clean stop/reboot; /var/run is tmpfs.
-	if [ -s "$LOG_DIR/logring.log" ]; then
+	if [ -e "$LOG_DIR/logring.log" ]; then
 		cp -f "$LOG_DIR/logring.log" "$LOG_SNAPSHOT" 2>/dev/null
 		chmod 0600 "$LOG_SNAPSHOT" 2>/dev/null
 	fi

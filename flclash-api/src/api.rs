@@ -1175,6 +1175,13 @@ pub async fn logs(State(st): State<Arc<AppState>>) -> Response {
 /// GET /logs/raw — tail of the 512 KiB file-backed syslog ring. The LuCI
 /// page parses the same `<weekday> <month> <day> ...` lines as `logread`, but
 /// no longer depends on the 128 KiB system log_size.
+pub async fn logs_clear(State(st): State<Arc<AppState>>) -> Response {
+    let mut ring = st.log_ring.lock().unwrap();
+    ring.clear();
+    let persisted = ring.persist().is_ok();
+    ok_json(json!({"ok": true, "bytes": ring.bytes(), "persisted": persisted}))
+}
+
 pub async fn logs_raw(
     State(st): State<Arc<AppState>>,
     Query(query): Query<std::collections::HashMap<String, String>>,

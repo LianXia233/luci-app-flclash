@@ -656,13 +656,16 @@ const methods = {
 					source = req.args.source;
 			}
 			let raw = '';
+			let cache_ok = false;
 			/* Prefer the API's 512 KiB file-backed ring; it survives an API
 			 * restart and is much larger than the 128 KiB system syslog. */
 			const cached = api_get('/logs/raw?lines=' + (lines * 3) + '&source=' + source);
 			if (!cached.error && type(cached.data) === 'object' && cached.data != null
-				&& type(cached.data.lines) === 'array' && length(cached.data.lines) > 0)
+				&& type(cached.data.lines) === 'array') {
+				cache_ok = true;
 				raw = join('\n', cached.data.lines);
-			if (length(raw) == 0) {
+			}
+			if (!cache_ok) {
 				let pattern = 'flclash|mihomo|sing-box';
 				if (source == 'api')
 					pattern = 'flclash-api';
@@ -686,7 +689,12 @@ const methods = {
 					push(trimmed, out[i]);
 				out = trimmed;
 			}
-			return { lines: out };
+			return {
+				lines: out,
+				cache: cache_ok ? 'ring' : 'syslog',
+				cache_bytes: cache_ok ? cached.data.bytes : 0,
+				cache_limit: cache_ok ? cached.data.limit : 0
+			};
 		}
 	},
 
@@ -1432,9 +1440,12 @@ const methods = {
 
 	clean_logs: {
 		call: function () {
+			const res = api_body('/logs/clear', {}, 'POST');
 			for (let name in ['core.log', 'singbox.log', 'api.log'])
 				system('rm -f ' + shquote(RUN_DIR + '/' + name));
-			return { ok: true };
+			if (res.error)
+				return { error: 'cannot clear log ring: ' + res.error };
+			return { ok: true, bytes: (res.data != null) ? res.data.bytes : 0 };
 		}
 	}
 };

@@ -885,3 +885,31 @@ jobs:
             release/*.ipk
             release/sha256sums.txt
           fail_on_unmatched_files: true
+
+      - name: Keep only the current release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${PKG_VERSION}"
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+          echo "keep release/tag: $TAG"
+
+          # Delete every older GitHub release, including its assets.
+          curl -fsSL "${auth[@]}" "$API/releases?per_page=100" \
+            | jq -r --arg keep "$TAG" '.[] | select(.tag_name != $keep) | [.id, .tag_name] | @tsv' \
+            | while IFS=$'\t' read -r id tag; do
+                echo "delete release $tag ($id)"
+                curl -sS -X DELETE "${auth[@]}" "$API/releases/$id" -o /dev/null || true
+              done
+
+          # Remove the matching git tags too (release deletion leaves tags).
+          curl -fsSL "${auth[@]}" "$API/git/refs/tags?per_page=100" \
+            | jq -r --arg keep "refs/tags/$TAG" '.[] | select(.ref != $keep) | .ref | sub("^refs/"; "")' \
+            | while IFS= read -r ref; do
+                echo "delete tag $ref"
+                curl -sS -X DELETE "${auth[@]}" "$API/git/refs/$ref" -o /dev/null || true
+              done
+
+          echo "remaining release: $TAG"

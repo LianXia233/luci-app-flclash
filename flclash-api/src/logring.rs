@@ -26,15 +26,18 @@ pub struct LogRing {
     path: PathBuf,
     lines: VecDeque<String>,
     bytes: usize,
+    existed: bool,
 }
 
 impl LogRing {
     pub fn load(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
+        let existed = path.exists();
         let mut ring = Self {
             path,
             lines: VecDeque::new(),
             bytes: 0,
+            existed,
         };
         if let Ok(text) = fs::read_to_string(&ring.path) {
             for line in text.lines() {
@@ -65,6 +68,18 @@ impl LogRing {
 
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
+    }
+
+    /// True when a ring file existed at startup. An existing empty file is the
+    /// "cleared by the user" marker, so it must not be re-seeded from `logread`.
+    pub fn existed(&self) -> bool {
+        self.existed
+    }
+
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.bytes = 0;
+        self.existed = true;
     }
 
     pub fn bytes(&self) -> usize {
@@ -166,11 +181,12 @@ async fn seed(st: &AppState) {
 /// mirror it at most every 500 ms so a crash loses no more than half a second.
 pub fn spawn(st: Arc<AppState>) {
     tokio::spawn(async move {
-        {
-            let empty = st.log_ring.lock().map(|r| r.is_empty()).unwrap_or(true);
-            if empty {
-                seed(&st).await;
-            }
+        let should_seed = {
+            let ring = st.log_ring.lock().unwrap();
+            ring.is_empty() && !ring.existed()
+        };
+        if should_seed {
+            seed(&st).await;
         }
 
         loop {
@@ -228,6 +244,21 @@ mod tests {
         }
         assert!(ring.bytes() <= LOG_RING_BYTES);
         assert!(!ring.is_empty());
+    }
+
+    #[test]
+    fn clear_survives_reload_as_an_empty_store() {
+        let path = std::env::temp_dir().join(format!("flclash-logring-clear-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let mut ring = LogRing::load(&path);
+        ring.push("Sun Nov 29 13:00:00 2026 daemon.err sing-box[1]: ERROR old".into());
+        ring.persist().unwrap();
+        ring.clear();
+        ring.persist().unwrap();
+        let reloaded = LogRing::load(&path);
+        assert!(reloaded.is_empty());
+        assert!(reloaded.existed());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

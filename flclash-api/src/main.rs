@@ -256,6 +256,7 @@ async fn main() {
         .route("/connections/{id}", delete(api::connection_close))
         .route("/logs", get(api::logs))
         .route("/logs/raw", get(api::logs_raw))
+        .route("/logs/clear", post(api::logs_clear))
         .route("/tasks", get(api::tasks_list))
         .route("/tasks/{id}", get(api::task_get))
         .route("/core/capabilities", get(api::core_capabilities))
