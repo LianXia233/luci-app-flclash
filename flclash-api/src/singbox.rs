@@ -396,9 +396,11 @@ fn supports_transport(typ: &str) -> bool {
 }
 
 /// Node addresses on networks where the provider publishes an AAAA record but
-/// the IPv4 anycast is blocked: Clash's `ip-version: ipv6-prefer` asks for an
-/// IPv6 dial, and sing-box 1.12+ dropped the outbound `domain_strategy` knob,
-/// so resolve the domain once at conversion time and emit the IPv6 literal.
+/// the IPv4 anycast is blocked. sing-box 1.12+ dropped the outbound
+/// `domain_strategy` knob, so resolve the domain through the subscription's
+/// own airport DoH once at conversion time and emit the literal. This applies
+/// to every domain node, not only the ones with `ip-version: ipv6-prefer`:
+/// providers commonly omit that key while their IPv4 endpoints stay blocked.
 fn first_v6(host: &str) -> Option<String> {
     use std::net::ToSocketAddrs;
     let probe = format!("{}:0", host);
@@ -411,9 +413,9 @@ fn first_v6(host: &str) -> Option<String> {
 
 
 thread_local! {
-    /// Outbounds whose Clash source asked for `ip-version: ipv6-prefer` but
-    /// whose server is still a domain: (tag, domain, port). Resolved in one
-    /// batch after all proxies are converted.
+    /// Outbounds whose server is still a domain: (tag, domain, port).
+    /// Resolved in one batch after all proxies are converted, but only for
+    /// subscriptions that publish their own `proxy-server-nameserver`.
     static IPV6_TARGETS: std::cell::RefCell<Vec<(String, String, i64)>> =
         std::cell::RefCell::new(Vec::new());
 }
@@ -667,11 +669,7 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
 
 fn common(typ: &str, name: &str, y: &Y) -> J {
     let server = ystr(y, "server").unwrap_or_default();
-    let ipv6_prefer = ystr(y, "ip-version")
-        .or_else(|| ystr(y, "ip_version"))
-        .map(|v| v.trim().to_ascii_lowercase().starts_with("ipv6"))
-        .unwrap_or(false);
-    if ipv6_prefer && !is_ip(&server) {
+    if !is_ip(&server) {
         IPV6_TARGETS.with(|c| {
             c.borrow_mut().push((name.to_string(), server.clone(), port_of(y)))
         });

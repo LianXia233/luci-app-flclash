@@ -222,7 +222,8 @@ return view.extend({
 			E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(this, () => {
-					const group = state.active ? groupByName(state.active) : state.groups[0];
+					const group = state.active ? groupByName(state.active)
+						: (state.groups.find((g) => g.name !== 'GLOBAL') || state.groups[0]);
 					if (!group) {
 						fc.notifyError(_('No proxy group available.'));
 						return;

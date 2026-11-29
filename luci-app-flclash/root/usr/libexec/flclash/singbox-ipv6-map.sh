@@ -1,6 +1,6 @@
 #!/bin/sh
-# Learn the reachable IPv6 endpoint of `ip-version: ipv6-prefer` proxies from
-# the *running* mihomo core and rewrite the sing-box outbounds with it.
+# Learn the reachable IPv6 endpoint of domain-based proxies from the
+# *running* mihomo core and rewrite the sing-box outbounds with it.
 #
 # Why: some providers publish A/AAAA only through their own private DoH.
 # mihomo resolves them, but sing-box 1.12+ has no outbound domain_strategy and
@@ -18,7 +18,6 @@ SECRET="$(cat /etc/flclash/api.secret 2>/dev/null || true)"
 PORT="$(awk '/^mixed-port:/{print $2; exit}' "$IN" 2>/dev/null)"
 [ -n "${PORT:-}" ] || PORT=7892
 
-grep -qE '^[[:space:]]*ip-version:[[:space:]]*"?ipv6' "$IN" 2>/dev/null || exit 0
 # Only subscriptions that actually publish their own resolver participate.
 # A profile without proxy-server-nameserver must never inherit another
 # profile's learned addresses.
