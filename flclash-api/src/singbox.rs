@@ -409,16 +409,187 @@ fn first_v6(host: &str) -> Option<String> {
         .map(|sa| sa.ip().to_string())
 }
 
+
+thread_local! {
+    /// Outbounds whose Clash source asked for `ip-version: ipv6-prefer` but
+    /// whose server is still a domain: (tag, domain, port). Resolved in one
+    /// batch after all proxies are converted.
+    static IPV6_TARGETS: std::cell::RefCell<Vec<(String, String, i64)>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
+/// Build an RFC 1035 AAAA query for one domain.
+fn dns_query_aaaa(domain: &str) -> Vec<u8> {
+    let mut q = Vec::with_capacity(32);
+    q.extend_from_slice(&[0x11, 0x22, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    for label in domain.split('.').filter(|l| !l.is_empty()) {
+        let n = label.len().min(63);
+        q.push(n as u8);
+        q.extend_from_slice(&label.as_bytes()[..n]);
+    }
+    q.push(0);
+    q.extend_from_slice(&[0x00, 0x1c, 0x00, 0x01]); // QTYPE AAAA, QCLASS IN
+    q
+}
+
+/// Parse AAAA answers out of a DNS wire response.
+fn parse_aaaa(resp: &[u8]) -> Vec<String> {
+    if resp.len() < 12 {
+        return Vec::new();
+    }
+    let qd = u16::from_be_bytes([resp[4], resp[5]]) as usize;
+    let an = u16::from_be_bytes([resp[6], resp[7]]) as usize;
+    let mut off = 12usize;
+    let skip_name = |off: &mut usize| -> bool {
+        while *off < resp.len() {
+            let b = resp[*off];
+            if b & 0xc0 == 0xc0 {
+                *off += 2;
+                return *off <= resp.len();
+            }
+            if b == 0 {
+                *off += 1;
+                return true;
+            }
+            *off += 1 + b as usize;
+        }
+        false
+    };
+    for _ in 0..qd {
+        if !skip_name(&mut off) || off + 4 > resp.len() {
+            return Vec::new();
+        }
+        off += 4;
+    }
+    let mut out = Vec::new();
+    for _ in 0..an {
+        if !skip_name(&mut off) || off + 10 > resp.len() {
+            break;
+        }
+        let typ = u16::from_be_bytes([resp[off], resp[off + 1]]);
+        let rdlen = u16::from_be_bytes([resp[off + 8], resp[off + 9]]) as usize;
+        off += 10;
+        if off + rdlen > resp.len() {
+            break;
+        }
+        if typ == 28 && rdlen == 16 {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&resp[off..off + 16]);
+            out.push(std::net::Ipv6Addr::from(b).to_string());
+        }
+        off += rdlen;
+    }
+    out
+}
+
+fn airport_servers(doc: &Y, key: &str) -> Vec<String> {
+    let Some(dns) = doc.get("dns") else { return Vec::new() };
+    let Some(v) = dns.get(key) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut push = |s: &str| {
+        let s = s.trim().trim_matches('"').trim();
+        if s.starts_with("https://") && !out.iter().any(|x: &String| x == s) {
+            out.push(s.to_string());
+        }
+    };
+    match v {
+        Y::String(s) => push(s),
+        Y::Sequence(seq) => {
+            for i in seq {
+                if let Some(s) = i.as_str() {
+                    push(s);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Query the airport's own DoH (`proxy-server-nameserver`) for AAAA.
+fn doh_aaaa(server: &str, domain: &str) -> Vec<String> {
+    use base64::Engine;
+    let wire = dns_query_aaaa(domain);
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&wire);
+    let ok = std::process::Command::new("curl")
+        .args([
+            "-sS", "-m", "6", "--get", "--data-urlencode", &format!("dns={b64}"),
+            "-H", "accept: application/dns-message", server,
+        ])
+        .output();
+    match ok {
+        Ok(o) if o.status.success() && !o.stdout.is_empty() => parse_aaaa(&o.stdout),
+        _ => Vec::new(),
+    }
+}
+
+/// Replace domain servers of ipv6-prefer outbounds with an AAAA that actually
+/// accepts a TCP connection on that proxy port. Airport DNS often returns
+/// several AAAA records and only one is reachable from this network, so
+/// probing beats blindly taking the first record.
+fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
+    let targets = IPV6_TARGETS.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    if targets.is_empty() {
+        return;
+    }
+    let servers: Vec<String> = {
+        let a = airport_servers(doc, "proxy-server-nameserver");
+        if a.is_empty() { airport_servers(doc, "nameserver") } else { a }
+    };
+    let mut candidates: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut chosen: std::collections::HashMap<(String, i64), Option<String>> =
+        std::collections::HashMap::new();
+    for (tag, domain, port) in targets {
+        let key = (domain.clone(), port);
+        let pick = if let Some(v) = chosen.get(&key) {
+            v.clone()
+        } else {
+            let list = candidates.entry(domain.clone()).or_insert_with(|| {
+                let mut list = Vec::new();
+                for s in &servers {
+                    list = doh_aaaa(s, &domain);
+                    if !list.is_empty() {
+                        break;
+                    }
+                }
+                if list.is_empty() {
+                    if let Some(v6) = first_v6(&domain) {
+                        list.push(v6);
+                    }
+                }
+                list
+            });
+            let mut found = None;
+            for ip in list.iter() {
+                if let Ok(addr) = format!("[{ip}]:{port}").parse::<std::net::SocketAddr>() {
+                    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1200)).is_ok() {
+                        found = Some(ip.clone());
+                        break;
+                    }
+                }
+            }
+            chosen.insert(key, found.clone());
+            found
+        };
+        if let Some(ip) = pick {
+            if let Some(o) = outbounds.iter_mut().find(|o| o.get("tag").and_then(|v| v.as_str()) == Some(tag.as_str())) {
+                o["server"] = json!(ip);
+            }
+        }
+    }
+}
+
 fn common(typ: &str, name: &str, y: &Y) -> J {
-    let mut server = ystr(y, "server").unwrap_or_default();
+    let server = ystr(y, "server").unwrap_or_default();
     let ipv6_prefer = ystr(y, "ip-version")
         .or_else(|| ystr(y, "ip_version"))
         .map(|v| v.trim().to_ascii_lowercase().starts_with("ipv6"))
         .unwrap_or(false);
     if ipv6_prefer && !is_ip(&server) {
-        if let Some(v6) = first_v6(&server) {
-            server = v6;
-        }
+        IPV6_TARGETS.with(|c| {
+            c.borrow_mut().push((name.to_string(), server.clone(), port_of(y)))
+        });
     }
     let mut o = json!({
         "type": typ,
@@ -1494,6 +1665,7 @@ fn ipv6_kernel_disabled() -> bool {
 
 fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     let doc: Y = serde_yaml::from_str(yaml).map_err(|e| format!("YAML 解析失败: {}", e))?;
+    IPV6_TARGETS.with(|c| c.borrow_mut().clear());
     if !doc.is_mapping() {
         return Err("config.yaml 顶层必须是映射".into());
     }
@@ -1744,6 +1916,8 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         }
     }
 
+    apply_ipv6_targets(&mut outbounds, &doc);
+
     let mut cfg = json!({
         "log": {"level": singbox_log_level(&log_level)},
         "inbounds": inbounds,
@@ -1841,6 +2015,16 @@ rules:
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn parses_airport_doh_aaaa_response() {
+        let bytes: Vec<u8> = (0..178)
+            .map(|i| u8::from_str_radix(&"12348180000100050000000106636e6e642d32057374756978036f726700001c0001c00c000500010000000a000906636e6e642d34c013c02e001c0001000000f300102406da16022d04016468814342e52773c02e001c0001000000f300102406da1814c06d005b15ec6661446841c02e001c0001000000f3001026003c1500000000200076fffe887b2bc02e001c0001000000f3001026003c18000000002000cbfffee4756d0000291000000000000000"[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
+        let addrs = parse_aaaa(&bytes);
+        assert!(addrs.iter().any(|a| a == "2600:3c15::2000:76ff:fe88:7b2b"), "{addrs:?}");
+        assert_eq!(addrs.len(), 4);
     }
 
     #[test]
