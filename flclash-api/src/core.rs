@@ -7,6 +7,18 @@
 
 use serde_json::{json, Value};
 
+/// Whether the proxy core is allowed to start. The API process always runs;
+/// only the core is gated by `flclash.main.enabled`. Subscription imports use
+/// this to decide whether the local proxy is a usable fetch path.
+pub fn proxy_enabled() -> bool {
+    std::process::Command::new("uci")
+        .args(["-q", "get", "flclash.main.enabled"])
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim() == "1")
+        .unwrap_or(false)
+}
+
 /// Reads the configured core from UCI (`flclash.main.core_type`), defaulting
 /// to mihomo (the only binary shipped in the package).
 pub fn configured_core() -> String {

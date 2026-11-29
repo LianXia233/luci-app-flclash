@@ -192,6 +192,68 @@ fn http_client() -> &'static reqwest::Client {
     })
 }
 
+/// Direct client with the proxy environment ignored. The API process is
+/// started with HTTP(S)_PROXY pointing at the local core so subscription
+/// downloads can use the proxy when it is up; when `enabled=0` that port is
+/// closed, and the same import otherwise fails with "error sending request".
+fn http_client_direct() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent("clash.meta/v1.19.0")
+            .redirect(redirect_policy())
+            .local_address(Some(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)))
+            .no_proxy()
+            .build()
+            .expect("direct reqwest client")
+    })
+}
+
+async fn fetch_once(
+    client: &reqwest::Client,
+    url: &str,
+    timeout_secs: u64,
+    user_agent: Option<&str>,
+) -> Result<(Vec<String>, Vec<u8>), String> {
+    use futures_util::StreamExt;
+
+    let mut request = client.get(url).timeout(Duration::from_secs(timeout_secs));
+    if let Some(agent) = user_agent {
+        request = request.header(reqwest::header::USER_AGENT, agent);
+    }
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| format!("fetch {}: {}", url, e))?;
+    if let Some(length) = resp.content_length() {
+        if length as usize > MAX_FETCH_BYTES {
+            return Err(format!(
+                "fetch {}: response too large ({} bytes)",
+                url, length
+            ));
+        }
+    }
+    let headers: Vec<String> = resp
+        .headers()
+        .iter()
+        .map(|(k, v)| format!("{}: {}", k.as_str(), v.to_str().unwrap_or("<binary>")))
+        .collect();
+    let mut body = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("body {}: {}", url, e))?;
+        if body.len() + chunk.len() > MAX_FETCH_BYTES {
+            return Err(format!(
+                "fetch {}: response exceeds {} MiB",
+                url,
+                MAX_FETCH_BYTES >> 20
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((headers, body))
+}
+
 /// Redirect policy shared by every client: each hop re-passes the same host
 /// checks the initial URL faced. Policy::limited() alone let a hostile
 /// subscription server 302 the fetch at 127.0.0.1:9098/... (or any
@@ -223,45 +285,23 @@ pub async fn curl_fetch_ua(
     timeout_secs: u64,
     user_agent: Option<&str>,
 ) -> Result<(Vec<String>, Vec<u8>), String> {
-    use futures_util::StreamExt;
-
-    let mut request = http_client().get(url).timeout(Duration::from_secs(timeout_secs));
-    if let Some(agent) = user_agent {
-        request = request.header(reqwest::header::USER_AGENT, agent);
-    }
-    let resp = request
-        .send()
-        .await
-        .map_err(|e| format!("fetch {}: {}", url, e))?;
-    if let Some(length) = resp.content_length() {
-        if length as usize > MAX_FETCH_BYTES {
-            return Err(format!(
-                "fetch {}: response too large ({} bytes)",
-                url, length
-            ));
+    // When the core is disabled the local proxy port is closed. Try the
+    // direct client first in that case; otherwise keep using the proxy (the
+    // whole point of routing airport downloads through the selected core) and
+    // fall back to direct if the controller is down or the proxy rejects it.
+    let (first, second) = if crate::core::proxy_enabled() {
+        (http_client(), http_client_direct())
+    } else {
+        (http_client_direct(), http_client())
+    };
+    let mut last_err = String::new();
+    for client in [first, second] {
+        match fetch_once(client, url, timeout_secs, user_agent).await {
+            Ok(value) => return Ok(value),
+            Err(err) => last_err = err,
         }
     }
-    let headers: Vec<String> = resp
-        .headers()
-        .iter()
-        .map(|(k, v)| format!("{}: {}", k.as_str(), v.to_str().unwrap_or("<binary>")))
-        .collect();
-    // Stream instead of `resp.bytes()`: a chunked response has no
-    // content-length, so the cap must be enforced while reading.
-    let mut body = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("body {}: {}", url, e))?;
-        if body.len() + chunk.len() > MAX_FETCH_BYTES {
-            return Err(format!(
-                "fetch {}: response exceeds {} MiB",
-                url,
-                MAX_FETCH_BYTES >> 20
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok((headers, body))
+    Err(last_err)
 }
 
 /// Backwards-compatible wrapper with the built-in clash.meta UA.
