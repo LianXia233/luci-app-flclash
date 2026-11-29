@@ -199,6 +199,11 @@ fn profile_counts(path: &Path) -> (usize, usize, usize) {
 }
 
 /// Renders one profile payload with real counters from its file.
+/// Subscriptions that sniff on a well-known client UA reject an empty one, so
+/// an unset user agent means "behave like the core" (`clash.meta`) instead of
+/// sending no UA at all and getting a 403 / an HTML error page back.
+pub const DEFAULT_UA: &str = "clash.meta";
+
 pub fn profile_payload(st: &AppState, item: &Profile) -> Value {
     let expire_days = if item.expire > 0 {
         let remaining = (item.expire - now_secs()) / 86400;
@@ -285,7 +290,7 @@ pub async fn import_profile(
         used: meta.used,
         total: meta.total,
         expire: meta.expire,
-        user_agent: user_agent.unwrap_or("").to_string(),
+        user_agent: user_agent.unwrap_or(DEFAULT_UA).to_string(),
         timeout: 45,
         retry: 1,
         last_error: String::new(),
@@ -315,7 +320,7 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
     }
     validate_subscription_url(&target.url)?;
     let ua = if target.user_agent.trim().is_empty() {
-        None
+        Some(DEFAULT_UA)
     } else {
         Some(target.user_agent.as_str())
     };

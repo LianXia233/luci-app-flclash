@@ -38,6 +38,10 @@ if [ -x /usr/bin/flclash-api ] \
 		-e 's/"method"[[:space:]]*:[[:space:]]*"chacha20"/"method": "chacha20-ietf-poly1305"/g' \
 		-e 's/"method"[[:space:]]*:[[:space:]]*"chacha20-ietf"/"method": "chacha20-ietf-poly1305"/g' \
 		"$OUT"
+	# sing-box refuses to start when a urltest interval exceeds its
+	# idle_timeout (30m by default), and it aborts the *whole* core, not just
+	# the group. Clamp by pinning a generous idle_timeout on every urltest.
+	sed -i -E 's/("interval"[[:space:]]*:[[:space:]]*"[0-9]+s")/\1, "idle_timeout": "86400s"/g' "$OUT"
 	exit 0
 fi
 

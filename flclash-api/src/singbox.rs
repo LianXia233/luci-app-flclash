@@ -395,11 +395,35 @@ fn supports_transport(typ: &str) -> bool {
     matches!(typ, "vmess" | "vless" | "trojan")
 }
 
+/// Node addresses on networks where the provider publishes an AAAA record but
+/// the IPv4 anycast is blocked: Clash's `ip-version: ipv6-prefer` asks for an
+/// IPv6 dial, and sing-box 1.12+ dropped the outbound `domain_strategy` knob,
+/// so resolve the domain once at conversion time and emit the IPv6 literal.
+fn first_v6(host: &str) -> Option<String> {
+    use std::net::ToSocketAddrs;
+    let probe = format!("{}:0", host);
+    probe
+        .to_socket_addrs()
+        .ok()?
+        .find(|sa| sa.is_ipv6())
+        .map(|sa| sa.ip().to_string())
+}
+
 fn common(typ: &str, name: &str, y: &Y) -> J {
+    let mut server = ystr(y, "server").unwrap_or_default();
+    let ipv6_prefer = ystr(y, "ip-version")
+        .or_else(|| ystr(y, "ip_version"))
+        .map(|v| v.trim().to_ascii_lowercase().starts_with("ipv6"))
+        .unwrap_or(false);
+    if ipv6_prefer && !is_ip(&server) {
+        if let Some(v6) = first_v6(&server) {
+            server = v6;
+        }
+    }
     let mut o = json!({
         "type": typ,
         "tag": name,
-        "server": ystr(y, "server").unwrap_or_default(),
+        "server": server,
         "server_port": port_of(y),
     });
     {
@@ -773,12 +797,18 @@ fn group_to_outbound(def: &GroupDef, members: Vec<String>) -> Option<J> {
             } else {
                 def.url.clone()
             };
+            // sing-box refuses to start when interval > idle_timeout (it
+            // aborts the whole core, not just the group). Clamp the probe
+            // interval and always emit an idle_timeout that can contain it.
+            let interval = def.interval.clamp(1, 3600);
+            let idle = interval.max(1800);
             let mut o = json!({
                 "type": "urltest",
                 "tag": def.name,
                 "outbounds": members,
                 "url": url,
-                "interval": format!("{}s", def.interval.max(1)),
+                "interval": format!("{}s", interval),
+                "idle_timeout": format!("{}s", idle),
             });
             if def.tolerance > 0 {
                 o["tolerance"] = json!(def.tolerance);

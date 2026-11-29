@@ -204,6 +204,12 @@
   }
 
   function markOffline(error) {
+    /* A 401 is a wrong/missing key, not a dead backend: the API client has
+     * already re-asked for the key, so never label it "后端不可达" here. */
+    if (error && error.status === 401) {
+      ui.toast('密钥错误，请重新输入 WebUI 登录密钥', 'error');
+      return;
+    }
     if (state.offline) return;
     state.offline = true;
     ui.toast('后端不可达: ' + (error && error.message ? error.message : '网络错误'), 'error');

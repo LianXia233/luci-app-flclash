@@ -43,7 +43,8 @@ window.FlClashAPI = (function () {
     return { signal: controller.signal, done: function () { window.clearTimeout(timer); } };
   }
 
-  async function request(path, options, retried) {
+  async function request(path, options, attempt) {
+    attempt = attempt || 0;
     const init = Object.assign({
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -68,9 +69,22 @@ window.FlClashAPI = (function () {
     }
 
     if (!response.ok) {
-      if (response.status === 401 && !retried) {
-        const ok = await auth.ask('该设备要求 API 密钥，请输入后继续（可在 LuCI 查看 flclash.api.secret）。');
-        if (ok) return request(path, options, true);
+      if (response.status === 401) {
+        /* Wrong or missing key is an auth problem, never "backend unreachable":
+         * drop the stale key, ask again with an explicit reason, and only give
+         * up after two attempts so a typos-heavy phone keyboard still works. */
+        if (attempt < 2) {
+          cfg.secret = '';
+          try { window.sessionStorage.removeItem('flclash.secret'); } catch (error) { /* ignore */ }
+          const ok = await auth.ask(attempt === 0
+            ? '请输入 WebUI 登录密钥。'
+            : '密钥错误，请重新输入。');
+          if (ok) return request(path, options, attempt + 1);
+        }
+        const denied = new Error('密钥错误');
+        denied.status = 401;
+        denied.auth = true;
+        throw denied;
       }
       let detail = response.statusText;
       try {
@@ -261,8 +275,10 @@ window.FlClashAPI = (function () {
       const response = await fetch(url('/backup/upload'), {
         method: 'POST', body: bytes, headers: headers, credentials: 'same-origin'
       });
-      if (response.status === 401 && !retried && await auth.ask()) {
-        return window.FlClashAPI.backupUpload(bytes, true);
+      if (response.status === 401) {
+        if (!retried && await auth.ask('密钥错误，请重新输入。'))
+          return window.FlClashAPI.backupUpload(bytes, true);
+        const denied = new Error('密钥错误'); denied.status = 401; denied.auth = true; throw denied;
       }
       const payload = await response.json().catch(function () { return {}; });
       if (!response.ok) throw new Error(payload.error || '恢复失败');
@@ -276,8 +292,10 @@ window.FlClashAPI = (function () {
       const response = await fetch(url('/backup/download/' + encodeURIComponent(name)), {
         headers: headers, credentials: 'same-origin', cache: 'no-store'
       });
-      if (response.status === 401 && !retried && await auth.ask()) {
-        return window.FlClashAPI.backupDownload(name, true);
+      if (response.status === 401) {
+        if (!retried && await auth.ask('密钥错误，请重新输入。'))
+          return window.FlClashAPI.backupDownload(name, true);
+        const denied = new Error('密钥错误'); denied.status = 401; denied.auth = true; throw denied;
       }
       if (!response.ok) throw new Error('下载失败 (' + response.status + ')');
       return response.blob();

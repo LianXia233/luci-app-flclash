@@ -958,8 +958,8 @@ msgstr "重定向 / TPROXY"
 msgid "Manual node selection"
 msgstr "手动指定节点"
 #: # htdocs/luci-static/resources/view/flclash/client.js
-msgid "Pick a selector group and a node; the choice is applied to the running core immediately. Picking an auto group hands re-selection back to the core."
-msgstr "选择一个可切换组与节点，立即作用于正在运行的内核；选择自动组则交还内核自动挑选。"
+msgid "Pick a group and a node; it applies immediately, and an auto group hands selection back to the core."
+msgstr "选择组与节点即刻生效；选择自动组即交还内核自动挑选。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "Proxy group"
 msgstr "代理组"
@@ -981,3 +981,24 @@ msgstr "请先选择代理组和节点。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "Node switched: %s"
 msgstr "已切换节点：%s"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "WebUI login key"
+msgstr "WebUI 登录密钥"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Key required by every WebUI client; rotating it signs out open sessions."
+msgstr "WebUI 客户端必须携带的密钥；更换后已打开的会话会退出。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "New key, 16-64 chars"
+msgstr "新密钥，16–64 位"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Leave empty to keep it; 16-64 chars; takes effect immediately."
+msgstr "留空则不改；16–64 位；立即生效。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Generate"
+msgstr "生成"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "Type or generate a key first."
+msgstr "请先输入或生成一个密钥。"
+#: # htdocs/luci-static/resources/view/flclash/client.js
+msgid "WebUI key updated."
+msgstr "WebUI 登录密钥已更新。"

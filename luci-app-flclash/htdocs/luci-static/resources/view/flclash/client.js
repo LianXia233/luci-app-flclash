@@ -69,6 +69,70 @@ function serviceStrip(status, container, controller) {
 	return container;
 }
 
+/* WebUI/API key: masked value + rotate form. The full secret is never
+ * rendered — rotate to a new one (typed or generated) and hand it to clients. */
+function webuiSecretBox(controller) {
+	const chip = E('span', { 'class': 'label' }, _('Collecting data...'));
+	const input = E('input', {
+		'class': 'cbi-input-text',
+		'style': 'min-width:14rem',
+		'type': 'text',
+		'autocomplete': 'off',
+		'spellcheck': 'false',
+		'placeholder': _('New key, 16-64 chars')
+	});
+	const hint = E('span', { 'class': 'cbi-section-descr' }, _('Leave empty to keep it; 16-64 chars; takes effect immediately.'));
+	const wrap = E('div', { 'class': 'flclash-toolbar', 'style': 'gap:8px;margin:0' }, [
+		chip, input
+	]);
+
+	function apply(secret) {
+		return Promise.resolve(fc.run(fc.setSecret, { secret: secret })).then((res) => {
+			if (res && res.masked)
+				dom.content(chip, _('Current: %s').format(res.masked));
+			input.value = '';
+			fc.notifyOk(_('WebUI key updated.'));
+			return refresh();
+		}).catch((error) => fc.notifyError(error));
+	}
+
+	const generate = E('button', {
+		'class': 'btn cbi-button',
+		'click': ui.createHandlerFn(controller, () => {
+			const bytes = new Uint8Array(16);
+			window.crypto.getRandomValues(bytes);
+			const hex = Array.prototype.map.call(bytes, (b) => ('0' + b.toString(16)).slice(-2)).join('');
+			input.value = hex;
+			input.focus();
+			input.select();
+		})
+	}, [ _('Generate') ]);
+
+	const save = E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'click': ui.createHandlerFn(controller, () => {
+			const secret = String(input.value || '').trim();
+			if (!secret)
+				return Promise.resolve(fc.notifyError(_('Type or generate a key first.')));
+			return apply(secret);
+		})
+	}, [ _('Apply') ]);
+
+	wrap.appendChild(generate);
+	wrap.appendChild(save);
+	wrap.appendChild(hint);
+
+	function refresh() {
+		return L.resolveDefault(fc.secretMeta(), {}).then((meta) => {
+			dom.content(chip, meta && meta.configured
+				? _('Current: %s').format(meta.masked)
+				: _('Not configured'));
+		});
+	}
+
+	return { element: wrap, refresh: refresh };
+}
+
 /* ---------------------------------------------------------------- manual node
  *
  * The service tab used to only expose the on/off switch, so choosing a node
@@ -202,7 +266,7 @@ return view.extend({
 	render: function (data) {
 		const status = data[1] || {};
 		const proxies = data[2] || {};
-		let m, s, o, ss, so, enhancedOption, picker;
+		let m, s, o, ss, so, enhancedOption, picker, secretBox;
 
 		m = new form.Map('flclash', _('FlClash — Client Settings'),
 			_('Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply.'));
@@ -231,9 +295,16 @@ return view.extend({
 		 * "the core is on, but which node is it using?" gets asked. */
 		picker = manualNodePicker(proxies, this);
 		o = s.taboption('service', form.DummyValue, '_manual_node', _('Manual node selection'),
-			_('Pick a selector group and a node; the choice is applied to the running core immediately. Picking an auto group hands re-selection back to the core.'));
+			_('Pick a group and a node; it applies immediately, and an auto group hands selection back to the core.'));
 		o.cfgvalue = function () {
 			return picker.element;
+		};
+
+		secretBox = webuiSecretBox(this);
+		o = s.taboption('service', form.DummyValue, '_webui_key', _('WebUI login key'),
+			_('Key required by every WebUI client; rotating it signs out open sessions.'));
+		o.cfgvalue = function () {
+			return secretBox.element;
 		};
 
 		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
@@ -439,6 +510,7 @@ return view.extend({
 		}).then((node) => {
 			const refresh = () => L.resolveDefault(fc.status(), {}).then((st) => {
 				serviceStrip(st, strip, stripController);
+				secretBox.refresh();
 				return L.resolveDefault(fc.proxies(), null).then((px) => {
 					if (px && !px.error)
 						picker.update(px);

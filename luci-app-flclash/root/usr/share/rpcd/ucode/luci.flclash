@@ -420,6 +420,17 @@ function active_profile() {
 	return null;
 }
 
+/* Re-create the procd `api` instance instead of only killing its process:
+ * procd keeps the environment of a respawned instance, so the API would keep
+ * the old FLCLASH_API_SECRET in memory. Deleting the instance makes procd
+ * drop it, and `start` re-declares it from the (freshly written) secret file
+ * while the `core` instance keeps running untouched. */
+function restart_api() {
+	system('ubus call service delete ' + "'" + '{"name":"flclash","instance":"api"}' + "'" + ' >/dev/null 2>&1');
+	system('/etc/init.d/flclash start >/dev/null 2>&1');
+	return 0;
+}
+
 function api_status() {
 	const res = api_get('/status');
 	return (res.error || type(res.data) !== 'object') ? null : res.data;
@@ -791,6 +802,41 @@ const methods = {
 				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
 				webui_path: path,
 				api_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098)
+			};
+		}
+	},
+
+	get_secret_meta: {
+		call: function () {
+			const secret = read_line(SECRET_FILE);
+			const n = length(secret);
+			return {
+				configured: n >= 16,
+				length: n,
+				masked: (n >= 8) ? substr(secret, 0, 2) + '••••••' + substr(secret, n - 2) : ''
+			};
+		}
+	},
+
+	/* Rotating the long-term key: write the 0600 file, drop every outstanding
+	 * jump token (they are bound to the old key's session), then kill the API
+	 * process alone — procd respawns it in a second and the proxy core keeps
+	 * running, so a credential change never interrupts traffic. */
+	set_secret: {
+		args: { secret: 'secret' },
+		call: function (req) {
+			const secret = (req != null && req.args != null && req.args.secret != null) ? '' + req.args.secret : '';
+			if (length(secret) < 16 || length(secret) > 64)
+				return { error: 'the key must be 16-64 characters' };
+			if (!match(secret, /^[A-Za-z0-9._~!@#$%^&*+=:,?\/-]+$/))
+				return { error: 'only letters, digits and ._~!@#$%^&*+=:,?/- are accepted' };
+			writefile(SECRET_FILE, secret);
+			system('chmod 600 ' + SECRET_FILE);
+			system('rm -f ' + JUMP_TOKENS);
+			restart_api();
+			return {
+				ok: true,
+				masked: substr(secret, 0, 2) + '••••••' + substr(secret, length(secret) - 2)
 			};
 		}
 	},

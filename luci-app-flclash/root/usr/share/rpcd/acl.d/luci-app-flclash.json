@@ -13,7 +13,7 @@
 					"list_proxies", "list_rules", "list_rule_providers",
 					"get_dns_config", "query_dns", "list_dns_queries",
 					"list_snapshots", "get_mixin", "get_task",
-					"get_update_status", "webui_token"
+					"get_update_status", "webui_token", "get_secret_meta"
 				]
 			},
 			"uci": [ "flclash" ],
@@ -24,7 +24,7 @@
 		"write": {
 			"ubus": {
 				"flclash": [
-					"set_service", "save_client", "save_dns", "apply",
+					"set_service", "set_secret", "save_client", "save_dns", "apply",
 					"switch_core", "update_core", "update_geo",
 					"import_profile", "import_local_profile", "update_profile",
 					"update_all_profiles", "apply_profile", "patch_profile",

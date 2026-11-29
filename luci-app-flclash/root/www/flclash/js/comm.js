@@ -254,7 +254,7 @@ window.FlClashComm = (function () {
       authAsking = false;
       if (!ok) {
         closedByAuth = true;
-        meta.lastError = '实时通道需要 API 密钥';
+        meta.lastError = 'WebUI 登录密钥无效';
         setTransport('rest');
         return;
       }
@@ -336,7 +336,7 @@ window.FlClashComm = (function () {
         meta.connecting = false;
         setTransport('rest');
         if (!closedByAuth) {
-          requestAuth('实时通道要求 API 密钥，请输入后继续。');
+          requestAuth('密钥错误，请重新输入 WebUI 登录密钥。');
         } else {
           meta.lastError = 'WebSocket 认证失败';
           if (window.FlClashUI) window.FlClashUI.toast('实时通道认证失败，已回退到轮询', 'error');
@@ -409,7 +409,7 @@ window.FlClashComm = (function () {
     }
     if (type === 'auth.required') {
       if (cfg.secret) send({ type: 'auth', secret: cfg.secret });
-      else requestAuth('后端要求 API 密钥，请输入后继续。');
+      else requestAuth('密钥错误，请重新输入 WebUI 登录密钥。');
       return;
     }
     if (type === 'ping') {
