@@ -2029,6 +2029,10 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         // sing-box 1.15 logs "missing fakeip record" for every lookup whose
         // mapping was created before the last core restart.
         "store_fakeip": true,
+        // 1.15 buffers cache writes and flush_interval is disabled by default.
+        // The service restarts the core frequently, so flush periodically to
+        // keep the fake-ip table durable across restarts.
+        "flush_interval": "10s",
     });
     if !rule_sets.is_empty() {
         cfg["route"]["rule_set"] = json!(rule_sets);
@@ -2195,6 +2199,7 @@ rules:
         // the log with "missing fakeip record" after every restart.
         assert_eq!(v["experimental"]["cache_file"]["enabled"], json!(true));
         assert_eq!(v["experimental"]["cache_file"]["store_fakeip"], json!(true));
+        assert_eq!(v["experimental"]["cache_file"]["flush_interval"], json!("10s"));
         // The fake-ip filter must use the real resolver, not the fakeip server.
         let dns_rules = v["dns"]["rules"].as_array().unwrap();
         assert!(dns_rules.iter().any(

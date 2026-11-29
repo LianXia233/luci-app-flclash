@@ -19,7 +19,7 @@ const LOG_LINES = 240;
  * The core writes ANSI colours to stderr; a <textarea> showed them raw, so
  * strip them before parsing/rendering. */
 const LOG_ANSI_RE = /\x1b\[[0-9;]*m/g;
-const LOG_SYSLOG_RE = /^(\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(\S+)\s+([^:]+):\s?(.*)$/;
+const LOG_SYSLOG_RE = /^(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(\S+)\s+([^:]+):\s?(.*)$/;
 const LOG_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const LOG_LEVEL_LABEL = { error: 'ERROR', warning: 'WARN', info: 'INFO', debug: 'DEBUG' };
 
@@ -47,21 +47,39 @@ function logLevelFromFacility(facility) {
 
 function logLevelFromMessage(message) {
 	const m = message.match(/^\s*(?:\[\s*)?(FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\b/i);
-	if (!m)
-		return null;
-	switch (m[1].toUpperCase()) {
-	case 'FATAL':
-	case 'ERROR':
-		return 'error';
-	case 'WARNING':
-	case 'WARN':
-		return 'warning';
-	case 'DEBUG':
-	case 'TRACE':
-		return 'debug';
-	default:
-		return 'info';
+	if (m) {
+		switch (m[1].toUpperCase()) {
+		case 'FATAL':
+		case 'ERROR':
+			return 'error';
+		case 'WARNING':
+		case 'WARN':
+			return 'warning';
+		case 'DEBUG':
+		case 'TRACE':
+			return 'debug';
+		default:
+			return 'info';
+		}
 	}
+	/* mihomo's logfmt lines carry their own level and reach syslog via stderr,
+	 * so the daemon.err facility alone would mark every line as an error. */
+	const kv = message.match(/\blevel=(debug|info|warn|warning|error|fatal)\b/i);
+	if (kv) {
+		switch (kv[1].toLowerCase()) {
+		case 'error':
+		case 'fatal':
+			return 'error';
+		case 'warn':
+		case 'warning':
+			return 'warning';
+		case 'debug':
+			return 'debug';
+		default:
+			return 'info';
+		}
+	}
+	return null;
 }
 
 function parseLogLine(line) {
@@ -76,7 +94,11 @@ function parseLogLine(line) {
 	const sourceMatch = tag.match(/^(.+?)(?:\[(\d+)\])?$/);
 	const source = sourceMatch ? sourceMatch[1] : tag;
 	const pid = sourceMatch && sourceMatch[2] ? sourceMatch[2] : '';
-	const level = logLevelFromMessage(rawMessage) || logLevelFromFacility(facility);
+	const innerLevel = logLevelFromMessage(rawMessage);
+	const level = innerLevel || (source === 'flclash-api'
+		? (/\b(error|failed|panic|fatal)\b/i.test(rawMessage) ? 'error'
+			: (/\bwarn(?:ing)?\b/i.test(rawMessage) ? 'warning' : 'info'))
+		: logLevelFromFacility(facility));
 	const message = rawMessage.replace(/^\s*(?:\[\s*)?(?:FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\s*\]?\s*/i, '');
 	const tm = stamp.match(/(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})/);
 	const month = tm ? LOG_MONTHS[tm[1]] : 0;
@@ -125,6 +147,35 @@ function logSourceClass(source) {
 	if (/sing-box|mihomo|flclash-core/i.test(source))
 		return 'is-core';
 	return 'is-app';
+}
+
+/* Collapse consecutive repeats (the fake-ip errors and direct dial timeouts
+ * repeat every few seconds) into one row with an xN counter. The sing-box
+ * leading `[uptime] [id duration]` tuple differs on every line, so exclude it
+ * from the comparison key while keeping it in the displayed message. */
+function logSignature(entry) {
+	const body = entry.message.replace(/^\[\d+\]\s+\[[^\]]+\]\s*/, '');
+	return entry.level + '\u0000' + entry.source + '\u0000' + body;
+}
+
+function foldEntries(entries) {
+	const out = [];
+	for (const entry of entries) {
+		const signature = logSignature(entry);
+		const prev = out[out.length - 1];
+		if (prev && prev.signature === signature) {
+			prev.count++;
+			prev.lastStamp = entry.stamp;
+			prev.raw += '\n' + entry.raw;
+			continue;
+		}
+		out.push(Object.assign({}, entry, {
+			count: 1,
+			lastStamp: entry.stamp,
+			signature: signature
+		}));
+	}
+	return out;
 }
 
 function stylesheet() {
@@ -537,10 +588,9 @@ return view.extend({
 		}
 
 		function filteredEntries() {
-			const base = baseEntries();
 			const keyword = (logKeyword.value || '').trim().toLowerCase();
 			const level = logLevel.value || 'all';
-			return base.filter((entry) => {
+			return foldEntries(baseEntries()).filter((entry) => {
 				if (level !== 'all' && entry.level !== level)
 					return false;
 				if (keyword && entry.raw.toLowerCase().indexOf(keyword) < 0)
@@ -550,12 +600,19 @@ return view.extend({
 		}
 
 		function paintLogStats(visible, baseLength) {
-			const errors = visible.filter((entry) => entry.level === 'error').length;
-			const warnings = visible.filter((entry) => entry.level === 'warning').length;
+			let occurrences = 0, errors = 0, warnings = 0;
+			for (const entry of visible) {
+				const count = entry.count || 1;
+				occurrences += count;
+				if (entry.level === 'error')
+					errors += count;
+				else if (entry.level === 'warning')
+					warnings += count;
+			}
 			const nodes = [
-				E('span', {}, visible.length === baseLength
+				E('span', {}, occurrences === baseLength
 					? _('%d lines').format(baseLength)
-					: _('%d of %d lines').format(visible.length, baseLength))
+					: _('%d of %d lines').format(occurrences, baseLength))
 			];
 			if (errors)
 				nodes.push(E('span', { 'class': 'flclash-log-stat is-error' },
@@ -603,13 +660,23 @@ return view.extend({
 		});
 
 		function logRow(entry) {
+			const count = entry.count || 1;
+			const title = count > 1 ? entry.stamp + ' – ' + entry.lastStamp : entry.stamp;
 			return E('div', {
 				'class': 'flclash-log-row is-' + entry.level,
-				'title': entry.stamp
+				'title': title
 			}, [
 				E('time', { 'class': 'flclash-log-time' }, entry.time),
-				E('span', { 'class': 'flclash-log-level is-' + entry.level },
-					LOG_LEVEL_LABEL[entry.level] || entry.level.toUpperCase()),
+				E('span', { 'class': 'flclash-log-level-cell' }, [
+					E('span', { 'class': 'flclash-log-level is-' + entry.level },
+						LOG_LEVEL_LABEL[entry.level] || entry.level.toUpperCase()),
+					count > 1
+						? E('span', {
+							'class': 'flclash-log-repeat',
+							'title': _('%d repeated lines').format(count)
+						}, '×' + count)
+						: ''
+				]),
 				E('span', {
 					'class': 'flclash-log-source ' + logSourceClass(entry.source),
 					'title': entry.pid ? entry.source + '[' + entry.pid + ']' : entry.source

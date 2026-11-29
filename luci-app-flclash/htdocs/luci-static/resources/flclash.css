@@ -417,7 +417,7 @@ table.flclash-table td.flclash-actions .btn {
 
 .flclash-log-columns {
 	display: grid;
-	grid-template-columns: 5.6rem 4.6rem 8.5rem minmax(0, 1fr);
+	grid-template-columns: 5.6rem 6.4rem 8.5rem minmax(0, 1fr);
 	gap: 0 10px;
 	padding: 0 10px 2px;
 	font-size: .75em;
@@ -449,7 +449,7 @@ table.flclash-table td.flclash-actions .btn {
 
 .flclash-log-row {
 	display: grid;
-	grid-template-columns: 5.6rem 4.6rem 8.5rem minmax(0, 1fr);
+	grid-template-columns: 5.6rem 6.4rem 8.5rem minmax(0, 1fr);
 	gap: 0 10px;
 	align-items: start;
 	min-width: 0;
@@ -468,6 +468,25 @@ table.flclash-table td.flclash-actions .btn {
 .flclash-log-time {
 	color: rgba(127, 127, 127, .9);
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.flclash-log-level-cell {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+.flclash-log-repeat {
+	flex: 0 0 auto;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: rgba(127, 127, 127, .14);
+	color: rgba(127, 127, 127, .95);
+	font-size: .74em;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.7;
 	white-space: nowrap;
 }
 
@@ -818,8 +837,11 @@ table.flclash-table td.flclash-actions .btn {
 		grid-column: 1;
 	}
 
-	.flclash-log-level {
+	.flclash-log-level-cell {
 		grid-column: 2;
+	}
+
+	.flclash-log-level {
 		min-width: 0;
 	}
 

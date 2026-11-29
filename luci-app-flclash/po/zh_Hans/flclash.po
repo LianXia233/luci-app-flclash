@@ -1085,3 +1085,8 @@ msgstr "%d 错误"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "%d warnings"
 msgstr "%d 警告"
+
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Repeated %d lines"
+msgstr "重复 %d 行"
+
