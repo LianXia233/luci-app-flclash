@@ -64,6 +64,9 @@ return view.extend({
 		const state = { profiles: (data && data.profiles) || [], busy: false };
 
 		const tbody = E('tbody', {});
+		/* Kept as a node so paint() can refresh the count too: it was rendered
+		 * once with the initial length and stayed stale after every refresh. */
+		const countLabel = E('small', {}, '');
 		const table = E('table', { 'class': 'table flclash-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
 				E('th', { 'class': 'th flclash-col-mid' }, _('Name')),
@@ -156,6 +159,7 @@ return view.extend({
 				]));
 			}
 			dom.content(tbody, rows);
+			dom.content(countLabel, _('%d profiles').format(state.profiles.length));
 		}
 
 		function refresh() {
@@ -373,7 +377,7 @@ return view.extend({
 			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, _('Refresh'))
 			]),
 			E('span', { 'class': 'flclash-fill' }),
-			E('small', {}, _('%d profiles').format(state.profiles.length))
+			countLabel
 		]);
 
 		paint();
