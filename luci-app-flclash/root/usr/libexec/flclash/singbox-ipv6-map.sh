@@ -54,8 +54,8 @@ if ! fetch; then
 fi
 
 [ -s "$MAP" ] || exit 0
-while read -r p d v6; do
-	[ "$p" = "$PID" ] && [ -n "$d" ] && [ -n "$v6" ] || continue
-	sed -i "s/\"server\": \"$d\"/\"server\": \"$v6\"/g" "$OUT"
-done < "$MAP"
+# The converter already rewrote only the outbounds whose Clash source opted
+# into `ip-version: ipv6-prefer`; this helper only records the learned peer
+# for the shell guard (and for the next conversion). Do not overwrite TWN/SGP-
+# style nodes that did not ask for IPv6.
 exit 0
