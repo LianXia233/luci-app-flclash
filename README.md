@@ -46,7 +46,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / hy2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与一键应用、原始 YAML 编辑与校验。
   - **代理组与节点**：组切换、节点测速（单节点 / 整组）、按延迟排序、目标组智能判定。
   - **高级设置**：`mixin.yaml` 深合并编辑与校验预览、DNS 进阶（fallback / direct-nameserver / proxy-server-nameserver / nameserver-policy / fallback-filter / fake-ip-filter）、Rule Providers 状态与单条更新、规则列表检索、快照备份（创建 / 恢复 / 删除 / 上传恢复）、运行时调优（GOMEMLIMIT / GOGC / TUN stack）。
-  - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存，正常停止快照到 `/etc/flclash/logring.log`、关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
+  - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存，独立 2.5s 定时刷新并按 `cache_bytes` 变化重绘；正常停止快照到 `/etc/flclash/logring.log`，空环文件作为「已清空」标记，API 重启不会回填旧日志；关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
 - **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
@@ -223,10 +223,12 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 | `GET /proxy`、`PUT /proxy/mode`、`POST /proxy/{action}` | 透明代理状态与启停 |
 | `GET/PUT /proxy/acl` | LAN ACL（保存后 `reapply`） |
 | `GET /profiles`、`POST /profiles/import{,-local}`、`/{id}/{update,apply}`、`PATCH /{id}`、`GET/PUT /{id}/raw`、`DELETE /{id}` | 订阅管理（长操作返回 taskId） |
-| `GET/POST /proxies/*` `GET/DELETE /connections*` `GET /logs` `GET /tasks*` | 代理 / 连接 / 日志 / 任务 |
+| `GET/POST /proxies/*` `GET/DELETE /connections*` `GET /logs` `GET /logs/raw` `POST /logs/clear` `GET /tasks*` | 代理 / 连接 / 日志 / 任务 |
 | `GET/PUT /mixin`、`POST /config/validate`、`GET/PUT /config`、`GET /dns/config`、`GET /dns/queries`、`GET /dns/resolve`、`POST /dns/flush` | 配置与 DNS |
 | `GET /providers/{rules,proxies}`、`POST /providers/.../update` | 规则 / 代理提供者 |
 | `GET/POST /backup`、`/backup/{restore,upload,download/{name}}`、`DELETE /backup/{name}`、`GET /diagnostics`、`POST /system/geo` | 备份 / 诊断 / Geo |
+
+`GET /logs` 返回控制器内存历史；`GET /logs/raw?lines=&source=&keyword=` 返回 512 KiB 环尾（`{lines, bytes, limit}`）；`POST /logs/clear` 清空环并写入空文件标记，旧 `core.log/singbox.log/api.log` 由 rpcd `clean_logs` 一并删除。
 
 ## 构建与 CI
 
@@ -241,7 +243,7 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 ### Rust 桥（官方 Rust SDK）
 
 ```bash
-cd flclash-api && cargo test --locked       # 93 项单元/集成测试
+cd flclash-api && cargo test --locked       # 97 项单元/集成测试
 cargo build --release --locked --target aarch64-unknown-linux-musl --bins
 ```
 
@@ -263,7 +265,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
 | ipk | OpenWrt 24.10.x / 23.05.x | aarch64_cortex-a53, x86_64 |
 
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
-- **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布。
+- **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
 版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.19`）。
 
@@ -306,15 +308,15 @@ git config core.hooksPath .githooks                                  # 启用提
 
 ## 验证
 
-仓库内可复现的检查（1.6.0 实测）：
+仓库内可复现的检查（1.6.19 实测）：
 
 | 检查 | 方式 | 结果 |
 | --- | --- | --- |
-| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **93 通过 / 0 失败** |
+| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **97 通过 / 0 失败** |
 | LuCI JS 语法 | `node --check` 六个视图 | 全部通过 |
 | POSIX/ash 语法 | busybox ash `sh -n`（实机 ImmortalWrt SNAPSHOT） | 10 个脚本全部通过 |
 | ucode 编译 | 实机 `ucode` 编译 `luci.flclash` | 通过（含运行期 const 修复） |
-| CI workflow | YAML 解析 | 3 jobs / 10 组矩阵 |
+| CI workflow | YAML 解析 | 5 jobs / 10 组矩阵 |
 | 二进制闸门 | CI binaries/package | ELF / 静态 / 无 `INTERP` / 架构匹配 / 每组合恰好 1 个包 |
 
 ### 实机验证步骤（ImmortalWrt SNAPSHOT · mediatek/filogic · 内核 6.18.60 · aarch64_cortex-a53 实测环境）
@@ -382,7 +384,7 @@ cat /lib/upgrade/keep.d/luci-app-flclash                 # config + profiles + a
 ├── luci-app-flclash/                 # 唯一 BuildPackage（luci.mk，ipk/apk 双格式）
 │   ├── Makefile
 │   ├── htdocs/luci-static/resources/ # flclash.js 公共模块 + view/flclash/{client,profiles,node,advanced,status}.js
-│   ├── po/{templates,zh_Hans}/       # 281 条 i18n（zh_Hans 全译）
+│   ├── po/{templates,zh_Hans}/       # 283 条 i18n（zh_Hans 全译）
 │   └── root/                         # etc(config/init.d/uci-defaults/capabilities/hotplug) + usr(libexec/luci/rpcd/ucode) + lib/upgrade + www/flclash（HTML5 面板）
 └── scripts/                          # build-core.sh（官方内核获取）+ verify-core.sh
 ```
