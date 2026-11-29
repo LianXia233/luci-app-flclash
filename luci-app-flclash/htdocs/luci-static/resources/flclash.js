@@ -24,19 +24,31 @@ function decl(method, params, opts) {
 
 	const fn = rpc.declare(spec);
 
-	/* rpc.declare() copies positional arguments into the named parameter list
-	 * (params[name] = args[index]). Callers that pass a single object — the
-	 * shape every other LuCI app uses — would otherwise send the whole object
-	 * as the *value* of the first parameter: ubus then validates it against a
-	 * string/number slot, answers "Invalid argument" and the page silently
-	 * shows blank results. Normalise object calls into positional scalars. */
-	if (!params || !params.length)
-		return fn;
-
 	return function() {
 		let args = Array.prototype.slice.call(arguments);
 		const arg0 = args[0];
 
+		/* rpc.declare() without a params list drops every argument on the way
+		 * out: the request carries an empty parameter array, so the rpcd
+		 * handler sees `req.args == {}` and rejects the payload. That is how
+		 * import_profile answered "only http(s) subscriptions or supported
+		 * share links are accepted" for every valid subscription URL. Keep the
+		 * no-params path for argument-less calls, but make a forgotten params
+		 * list loud instead of returning blank data. */
+		if (!params || !params.length) {
+			if (arg0 && typeof(arg0) === 'object' && !Array.isArray(arg0) &&
+			    Object.keys(arg0).length > 0)
+				console.error('flclash: ' + method + '() declares no params, dropping ' +
+					JSON.stringify(arg0));
+			return fn.apply(this, args);
+		}
+
+		/* rpc.declare() copies positional arguments into the named parameter list
+		 * (params[name] = args[index]). Callers that pass a single object — the
+		 * shape every other LuCI app uses — would otherwise send the whole object
+		 * as the *value* of the first parameter: ubus then validates it against a
+		 * string/number slot, answers "Invalid argument" and the page silently
+		 * shows blank results. Normalise object calls into positional scalars. */
 		if (args.length === 1 && arg0 && typeof(arg0) === 'object' && !Array.isArray(arg0))
 			args = params.map((name) => arg0[name]);
 
@@ -69,32 +81,32 @@ const callers = {
 	webuiToken: decl('webui_token'),
 	secretMeta: decl('get_secret_meta'),
 	setSecret: decl('set_secret', [ 'secret' ]),
-	setService: decl('set_service'),
-	saveClient: decl('save_client'),
-	saveDns: decl('save_dns'),
+	setService: decl('set_service', [ 'action' ]),
+	saveClient: decl('save_client', [ 'options' ]),
+	saveDns: decl('save_dns', [ 'dns' ]),
 	apply: decl('apply'),
 	switchCore: decl('switch_core', [ 'core' ]),
 	updateCore: decl('update_core', [ 'core' ]),
 	updateGeo: decl('update_geo'),
-	importProfile: decl('import_profile'),
-	importLocalProfile: decl('import_local_profile'),
+	importProfile: decl('import_profile', [ 'url', 'user_agent' ]),
+	importLocalProfile: decl('import_local_profile', [ 'name', 'text' ]),
 	updateProfile: decl('update_profile', [ 'id' ]),
 	updateAllProfiles: decl('update_all_profiles'),
 	applyProfile: decl('apply_profile', [ 'id' ]),
-	patchProfile: decl('patch_profile'),
+	patchProfile: decl('patch_profile', [ 'id', 'patch' ]),
 	deleteProfile: decl('delete_profile', [ 'id' ]),
-	saveProfileRaw: decl('save_profile_raw'),
+	saveProfileRaw: decl('save_profile_raw', [ 'id', 'text' ]),
 	selectProxy: decl('select_proxy', [ 'group', 'name' ]),
 	testProxy: decl('test_proxy', [ 'name', 'group' ]),
 	testGroup: decl('test_group', [ 'group' ]),
 	updateRuleProvider: decl('update_rule_provider', [ 'name' ]),
 	updateProxyProvider: decl('update_proxy_provider', [ 'name' ]),
-	saveAcl: decl('save_acl'),
+	saveAcl: decl('save_acl', [ 'acl' ]),
 	saveMixin: decl('save_mixin', [ 'text' ]),
 	validateConfig: decl('validate_config', [ 'text' ]),
 	flushDns: decl('flush_dns'),
 	closeConnection: decl('close_connection', [ 'id' ]),
-	createSnapshot: decl('create_snapshot'),
+	createSnapshot: decl('create_snapshot', [ 'label' ]),
 	restoreSnapshot: decl('restore_snapshot', [ 'name' ]),
 	deleteSnapshot: decl('delete_snapshot', [ 'name' ]),
 	uploadSnapshot: decl('upload_snapshot'),
