@@ -12,6 +12,7 @@
 'require ui';
 'require dom';
 'require poll';
+'require flclash.compat';
 'require flclash as fc';
 
 /* ------------------------------------------------------------- DNS panel */
@@ -438,7 +439,7 @@ return view.extend({
 		o.render = L.bind(renderBackupPanel, this);
 
 		return m.render().then((node) => E('div', {}, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			node
 		]));
 	}

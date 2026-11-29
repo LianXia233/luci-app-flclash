@@ -10,12 +10,13 @@
 'require poll';
 'require ui';
 'require dom';
+'require flclash.compat';
 'require flclash as fc';
 
 const LOG_LINES = 160;
 
 function stylesheet() {
-	return E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') });
+	return E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') });
 }
 
 function chip(ok, okText, badText) {
@@ -265,28 +266,56 @@ return view.extend({
 			const avail = Number(mem.available_kb) || 0;
 			const used = Math.max(0, total - avail);
 			const pct = total ? Math.min(100, Math.round(used * 100 / total)) : 0;
-			const bar = E('div', { 'class': 'flclash-runtime-bar' }, [
-				total ? E('div', {
-					'class': 'flclash-runtime-fill' + (pct > 85 ? ' is-high' : ''),
-					'style': 'width:' + pct + '%'
-				}) : ''
+			/* One stacked bar: core, API, other used, then still-available.
+			 * RSS values are part of `used`, so clamp them and leave the
+			 * remainder as "other"; a tiny API segment keeps a 2px minimum
+			 * so it stays visible on a phone. */
+			const core = Math.min(used, Number(mem.core_kb) || 0);
+			const api = Math.min(used - core, Number(mem.api_kb) || 0);
+			const other = Math.max(0, used - core - api);
+			const free = Math.max(0, total - used);
+			const seg = (label, cls, kb) => {
+				const p = total ? Math.min(100, kb * 100 / total) : 0;
+				return E('div', {
+					'class': 'flclash-runtime-seg ' + cls,
+					'style': (total && p > 0) ? 'width:' + p.toFixed(3) + '%;' : 'display:none',
+					'title': _('%s: %s').format(label, fc.fmtBytes(kb * 1024))
+				}, '');
+			};
+			const bar = E('div', {
+				'class': 'flclash-runtime-bar',
+				'role': 'img',
+				'aria-label': total
+					? _('Memory: %s used, %s available').format(
+						fc.fmtBytes(used * 1024), fc.fmtBytes(free * 1024))
+					: _('No memory data')
+			}, [
+				seg(_('Core RSS'), 'is-core', core),
+				seg(_('API RSS'), 'is-api', api),
+				seg(_('Other used'), 'is-other', other),
+				seg(_('Available'), 'is-free', free)
 			]);
-			const rss = (label, kb) => E('div', { 'class': 'flclash-runtime-rss-item' }, [
-				E('span', { 'class': 'flclash-k' }, label),
+			const rss = (label, kb, cls) => E('div', { 'class': 'flclash-runtime-rss-item' }, [
+				E('span', { 'class': 'flclash-k' }, [
+					E('i', { 'class': 'flclash-dot ' + cls }),
+					label
+				]),
 				E('strong', {}, fc.fmtBytes((Number(kb) || 0) * 1024))
 			]);
 			dom.content(runtimeNode, E('div', { 'class': 'flclash-runtime' }, [
 				E('div', { 'class': 'flclash-runtime-head' }, [
 					E('span', { 'class': 'flclash-k' }, _('Memory')),
-					E('strong', { 'class': 'flclash-runtime-value' }, total
-						? _('%s / %s').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024))
-						: '—'),
-					E('span', { 'class': 'flclash-runtime-pct' }, total ? pct + '%' : '')
+					E('span', { 'class': 'flclash-runtime-pct' }, total ? pct + '%' : '—')
 				]),
+				E('strong', { 'class': 'flclash-runtime-value' }, total
+					? _('%s / %s').format(fc.fmtBytes(used * 1024), fc.fmtBytes(total * 1024))
+					: '—'),
 				bar,
 				E('div', { 'class': 'flclash-runtime-rss' }, [
-					rss(_('Core RSS'), mem.core_kb),
-					rss(_('API RSS'), mem.api_kb)
+					rss(_('Core RSS'), core, 'is-core'),
+					rss(_('API RSS'), api, 'is-api'),
+					rss(_('Other used'), other, 'is-other'),
+					rss(_('Available'), free, 'is-free')
 				])
 			]));
 		}

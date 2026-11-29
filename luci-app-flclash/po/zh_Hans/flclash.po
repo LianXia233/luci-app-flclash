@@ -11,7 +11,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
-
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "%d days left"
 msgstr "剩余 %d 天"
@@ -937,12 +936,6 @@ msgstr "正在启动…"
 msgid "Log read failed: %s"
 msgstr "日志读取失败：%s"
 #: # htdocs/luci-static/resources/view/flclash/status.js
-msgid "Testing..."
-msgstr "测试中…"
-#: # htdocs/luci-static/resources/view/flclash/status.js
-msgid "Timed out"
-msgstr "超时"
-#: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "Runtime state of the proxy core, the control API and the transparent takeover."
 msgstr "代理内核、控制 API 与透明接管的实时状态。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
@@ -1002,3 +995,15 @@ msgstr "请先输入或生成一个密钥。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "WebUI key updated."
 msgstr "WebUI 登录密钥已更新。"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Available"
+msgstr "可用"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Memory: %s used, %s available"
+msgstr "内存：已用 %s，可用 %s"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "No memory data"
+msgstr "暂无内存数据"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Other used"
+msgstr "其他占用"

@@ -50,10 +50,10 @@
 }
 
 .flclash-runtime-head {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
-	align-items: baseline;
-	column-gap: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
 }
 
 .flclash-runtime-head .flclash-k {
@@ -61,7 +61,8 @@
 }
 
 .flclash-runtime-value {
-	font-size: 1.12em;
+	font-size: 1.35em;
+	line-height: 1.25;
 	font-weight: 600;
 	white-space: nowrap;
 	overflow: hidden;
@@ -78,27 +79,44 @@
 	white-space: nowrap;
 }
 
+/* Stacked memory bar: core / API / other used / available. */
 .flclash-runtime-bar {
-	height: 8px;
-	border-radius: 4px;
+	display: flex;
+	height: 10px;
+	border-radius: 5px;
 	background: rgba(127, 127, 127, .18);
 	overflow: hidden;
 }
 
-.flclash-runtime-fill {
+.flclash-runtime-seg {
+	flex: 0 0 auto;
 	height: 100%;
-	border-radius: inherit;
-	background: #2f7cf6;
-	transition: width .3s ease;
+	min-width: 2px;
 }
 
-.flclash-runtime-fill.is-high {
-	background: #d9534f;
+.flclash-runtime-seg.is-core,
+.flclash-dot.is-core {
+	background: #2f7cf6;
+}
+
+.flclash-runtime-seg.is-api,
+.flclash-dot.is-api {
+	background: #8b5cf6;
+}
+
+.flclash-runtime-seg.is-other,
+.flclash-dot.is-other {
+	background: #35b7a0;
+}
+
+.flclash-runtime-seg.is-free,
+.flclash-dot.is-free {
+	background: #c7ced8;
 }
 
 .flclash-runtime-rss {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 8px 18px;
 	padding-top: 10px;
 	border-top: 1px solid rgba(127, 127, 127, .18);
@@ -106,17 +124,30 @@
 
 .flclash-runtime-rss-item {
 	display: flex;
-	align-items: baseline;
-	justify-content: flex-start;
-	gap: 8px;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
 	min-width: 0;
 }
 
 .flclash-runtime-rss-item .flclash-k {
+	display: flex;
+	align-items: center;
+	gap: 5px;
 	margin: 0;
+	min-width: 0;
+}
+
+.flclash-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex: 0 0 auto;
 }
 
 .flclash-runtime-rss-item strong {
+	font-size: 1.05em;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
@@ -366,6 +397,16 @@ table.flclash-table td.flclash-actions .btn {
 
 /* ------------------------------------------------------------- narrow */
 @media (max-width: 760px) {
+	/* Memory: keep the value on one line and put the four composition
+	 * readouts in a 2x2 grid instead of squeezing them into one row. */
+	.flclash-runtime-value {
+		font-size: 1.15em;
+	}
+
+	.flclash-runtime-rss {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
 	/* Page tabs and inner tab menus: one horizontally scrollable row instead
 	 * of a 2x2 / 2x3 grid of oversized pills. */
 	.vt-pagetabs,

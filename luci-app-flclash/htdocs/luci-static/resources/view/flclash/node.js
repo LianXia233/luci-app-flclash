@@ -11,6 +11,7 @@
 'require ui';
 'require dom';
 'require poll';
+'require flclash.compat';
 'require flclash as fc';
 
 function selectable(group) {
@@ -241,7 +242,7 @@ return view.extend({
 		poll.add(refresh, 5);
 
 		return E('div', { 'class': 'cbi-map' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Proxy Groups')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core.')),

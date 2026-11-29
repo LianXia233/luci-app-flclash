@@ -11,6 +11,7 @@
 'require ui';
 'require dom';
 'require poll';
+'require flclash.compat';
 'require flclash as fc';
 
 /* /profiles reports updatedAt as a human age ("6 分钟前"), not an epoch, so
@@ -321,7 +322,7 @@ return view.extend({
 		poll.add(refresh, 10);
 
 		return E('div', { 'class': 'cbi-map' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),

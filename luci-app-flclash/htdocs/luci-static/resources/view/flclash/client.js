@@ -12,6 +12,7 @@
 'require ui';
 'require poll';
 'require dom';
+'require flclash.compat';
 'require flclash as fc';
 
 const V4_DATATYPE = 'or(ip4addr, cidr4)';
@@ -521,7 +522,7 @@ return view.extend({
 			/* The shared stylesheet is linked once per page; the wrapper keeps
 			 * the link out of the form section markup. */
 			return E('div', {}, [
-				E('link', { 'rel': 'stylesheet', 'href': L.resource('flclash.css') }),
+				E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 				node
 			]);
 		});

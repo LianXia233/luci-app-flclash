@@ -348,6 +348,8 @@ jobs:
           # builds and the package disagree about what is being shipped.
           cv=$(sed -n 's/^version = "\(.*\)"/\1/p' flclash-api/Cargo.toml | head -1)
           test "$cv" = "$v" || { echo "version drift: Makefile=$v Cargo.toml=$cv"; exit 1; }
+          uv=$(sed -n "s/^var FLCLASH_UI_VERSION = '\(.*\)';/\1/p" luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js)
+          test "$uv" = "$v" || { echo "cache stamp drift: Makefile=$v compat.js=$uv"; exit 1; }
           echo "PKG_VERSION=$v" >> "$GITHUB_ENV"
           echo "PKG_RELEASE=$r" >> "$GITHUB_ENV"
           echo "package: luci-app-flclash $v-r$r (${{ matrix.format }})"
@@ -674,6 +676,8 @@ jobs:
           test -n "$r" || r=1
           cv=$(sed -n 's/^version = "\(.*\)"/\1/p' flclash-api/Cargo.toml | head -1)
           test "$cv" = "$v" || { echo "version drift: Makefile=$v Cargo.toml=$cv"; exit 1; }
+          uv=$(sed -n "s/^var FLCLASH_UI_VERSION = '\(.*\)';/\1/p" luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js)
+          test "$uv" = "$v" || { echo "cache stamp drift: Makefile=$v compat.js=$uv"; exit 1; }
           echo "PKG_VERSION=$v" >> "$GITHUB_ENV"
           echo "PKG_RELEASE=$r" >> "$GITHUB_ENV"
           echo "package: luci-app-flclash $v-r$r"
