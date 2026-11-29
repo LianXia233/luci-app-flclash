@@ -49,6 +49,7 @@
             '<div class="row"><span class="profile-name">' + ui.esc(item.name) + '</span>' +
               (item.active ? '<span class="chip is-ok"><i class="chip-dot"></i>使用中</span>' : '') +
               '<span class="chip">' + (isLocal ? '本地' : '订阅') + '</span>' +
+              (item.singboxReady ? '<span class="chip chip-plain">mihomo + sing-box</span>' : '') +
               (item.interval >= 60 ? '<span class="chip chip-plain">自动 ' + Math.round(item.interval / 60) + ' 分钟</span>' : '') + '</div>' +
             '<div class="profile-meta"><span>更新于 ' + ui.esc(item.updatedAt || '—') + '</span>' +
               (item.expireDays ? '<span>剩余 ' + ui.esc(item.expireDays) + ' 天</span>' : '') +
@@ -189,7 +190,7 @@
           '<input id="import-url" class="input" type="url" placeholder="https://… 或 ss:// vmess:// vless:// trojan://" autocomplete="off"></div>' +
         '<div class="field"><label for="import-ua">User-Agent（可选，机场按 UA 下发配置）</label>' +
           '<input id="import-ua" class="input" type="text" placeholder="clash.meta/v1.19.0" autocomplete="off"></div>' +
-        '<p class="sheet-note">支持 Clash/mihomo YAML、base64 节点列表以及 ss:// ssr:// vmess:// vless:// trojan:// hysteria2:// tuic:// 链接,导入时自动转换为内核配置。</p>' +
+        '<p class="sheet-note">支持 Clash/mihomo YAML、base64 节点列表以及 ss:// ssr:// vmess:// vless:// trojan:// hysteria2:// tuic:// 链接,导入时自动转换为内核配置。导入会同时生成 mihomo YAML 与 sing-box JSON；内核停止时也可导入，切换内核直接复用对应配置。</p>' +
         '<div class="sheet-actions"><button class="btn" data-cancel type="button">取消</button>' +
         '<button class="btn is-primary" data-confirm type="button">导入</button></div>',
         function (body, close, helpers) {
@@ -199,8 +200,10 @@
             const value = (urlInput.value || '').trim();
             if (!value) { ui.toast('请输入链接', 'error'); urlInput.focus(); return; }
             ui.$('[data-confirm]', body).disabled = true;
-            api.importProfile(value, (uaInput.value || '').trim())
-              .then(settle)
+            const call = /^https?:\/\//i.test(value)
+              ? api.importProfile(value, (uaInput.value || '').trim())
+              : api.importLocalProfile('share', value);
+            call.then(settle)
               .then(function () {
                 helpers.markSaved();
                 close();

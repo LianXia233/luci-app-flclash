@@ -129,9 +129,14 @@ function valid_bypass_port(value) {
 }
 
 function valid_url(value) {
-	if (type(value) !== 'string' || length(value) > 4096)
+	if (type(value) !== 'string')
 		return false;
-	return match(value, /^(https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic|anytls|socks5?):\/\//);
+	value = trim(value);
+	if (length(value) === 0 || length(value) > 4096)
+		return false;
+	/* Scheme matching is case-insensitive: subscription managers commonly
+	 * emit HTTPS:// and some share apps emit uppercase VMESS://. */
+	return match(lc(value), /^(https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic|anytls|socks5?):\/\//);
 }
 
 function str_list(value, validator, max) {
@@ -1094,7 +1099,9 @@ const methods = {
 	import_profile: {
 		args: { url: 'url', user_agent: 'user_agent' },
 		call: function (req) {
-			const url = (req != null && req.args != null) ? req.args.url : null;
+			let url = (req != null && req.args != null) ? req.args.url : null;
+			if (type(url) === 'string')
+				url = trim(url);
 			if (!valid_url(url))
 				return { error: 'only http(s) subscriptions or supported share links are accepted' };
 			const body = { url: url };

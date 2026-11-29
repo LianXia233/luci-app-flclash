@@ -100,6 +100,7 @@ pub fn host_blocked(host: &str) -> bool {
 
 /// Rejects subscription URLs that point at loopback / link-local addresses.
 pub fn validate_subscription_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
     if url.len() > 2048 {
         return Err("订阅地址过长".into());
     }
@@ -143,7 +144,14 @@ pub fn valid_id(id: &str) -> bool {
 
 /// Safe absolute path for a profile YAML, or `None` for an invalid id.
 pub fn profile_path(st: &AppState, id: &str) -> Option<PathBuf> {
-    valid_id(id).then(|| st.profiles_dir().join(format!("{}.yaml", id)))
+    valid_id(id).then(|| profile_file(st, id))
+}
+
+/// Native sing-box config next to the mihomo YAML. Keeping both files in the
+/// profile directory makes switching cores a copy/validate step instead of a
+/// second conversion of the live config.
+pub fn profile_singbox_path(st: &AppState, id: &str) -> Option<PathBuf> {
+    valid_id(id).then(|| profile_singbox_file(st, id))
 }
 
 fn profile_file(st: &AppState, id: &str) -> PathBuf {
@@ -153,6 +161,107 @@ fn profile_file(st: &AppState, id: &str) -> PathBuf {
         return st.profiles_dir().join("__invalid__");
     }
     st.profiles_dir().join(format!("{}.yaml", id))
+}
+
+fn profile_singbox_file(st: &AppState, id: &str) -> PathBuf {
+    if !valid_id(id) {
+        return st.profiles_dir().join("__invalid__.singbox.json");
+    }
+    st.profiles_dir().join(format!("{}.singbox.json", id))
+}
+
+/// Active sing-box document consumed by init.d. Keeping it beside config.yaml
+/// lets a core switch reuse the last prebuilt document instead of converting
+/// (and potentially failing) while the proxy is disabled.
+pub fn active_singbox_path(st: &AppState) -> PathBuf {
+    st.config_path().with_file_name("config.yaml.singbox.json")
+}
+
+/// Applies user mixin + router invariants and returns the exact YAML that
+/// mihomo would run. Both the mihomo file and its sing-box sibling are built
+/// from this same document, so the two cores cannot drift apart.
+fn render_core_yaml(st: &AppState, yaml: &str) -> Result<(String, Vec<String>), String> {
+    let (merged, touched) = crate::mixin::apply_mixin(&st.data_dir, yaml)
+        .map_err(|e| format!("应用 mixin 失败: {e}"))?;
+    let final_yaml = crate::config::enforce_invariants(&merged)
+        .map_err(|e| format!("应用路由器不变式失败: {e}"))?;
+    let (errors, _warnings) = crate::mixin::validate(&final_yaml);
+    if !errors.is_empty() {
+        return Err(format!("配置校验失败: {}", errors.join("；")));
+    }
+    Ok((final_yaml, touched))
+}
+
+/// Converts a normalized subscription YAML to a native sing-box JSON document.
+/// This is offline: it never starts or checks a core, so importing still
+/// works while the proxy is disabled.
+pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> {
+    let (final_yaml, _) = render_core_yaml(st, yaml)?;
+    crate::singbox::convert(&final_yaml)
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+}
+
+/// Writes both core configs for one profile. The YAML stays the normalized
+/// subscription (raw editing contract); the JSON is a runnable sing-box doc
+/// generated from the same YAML + mixin + router invariants.
+fn write_profile_files(
+    st: &AppState,
+    id: &str,
+    yaml: &str,
+    singbox_json: &str,
+) -> Result<(), String> {
+    std::fs::create_dir_all(st.profiles_dir())
+        .map_err(|e| format!("mkdir profiles: {e}"))?;
+    write_atomic(&profile_file(st, id), yaml.as_bytes())
+        .map_err(|e| format!("write profile yaml: {e}"))?;
+    write_atomic(&profile_singbox_file(st, id), singbox_json.as_bytes())
+        .map_err(|e| format!("write profile sing-box: {e}"))
+}
+
+/// Rebuilds the active profile's sing-box file and the active init.d base from
+/// the current config.yaml. Called after settings saves / applies, so a core
+/// switch can use the prebuilt document directly.
+pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
+    let config = std::fs::read_to_string(st.config_path())
+        .map_err(|e| format!("read config.yaml: {e}"))?;
+    let json = crate::singbox::convert(&config)
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
+    let active = load_profiles(st)
+        .into_iter()
+        .find(|item| item.active)
+        .map(|item| item.id);
+    if let Some(id) = active {
+        if valid_id(&id) {
+            let _ = write_atomic(&profile_singbox_file(st, &id), json.as_bytes());
+        }
+    }
+    write_atomic(&active_singbox_path(st), json.as_bytes())
+        .map_err(|e| format!("write active sing-box: {e}"))
+}
+
+/// Returns a runnable active sing-box document, preferring the prebuilt base
+/// when it is at least as new as config.yaml; otherwise converts the live
+/// config (external edits / first boot / legacy installs).
+pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
+    let config_path = st.config_path();
+    let base_path = active_singbox_path(st);
+    let config_time = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
+    let base_time = std::fs::metadata(&base_path).and_then(|m| m.modified()).ok();
+    let fresh = match (base_time, config_time) {
+        (Some(base), Some(config)) => base >= config,
+        _ => false,
+    };
+    if fresh {
+        if let Ok(text) = std::fs::read_to_string(&base_path) {
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
+        }
+    }
+    let config = std::fs::read_to_string(&config_path)
+        .map_err(|e| format!("read config.yaml: {e}"))?;
+    crate::singbox::convert(&config)
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 
 /// Counts (proxies, groups, rules) for a stored profile, cached by mtime.
@@ -219,6 +328,7 @@ pub fn profile_payload(st: &AppState, item: &Profile) -> Value {
     };
     let path = profile_file(st, &item.id);
     let (proxies, groups, rules) = profile_counts(&path);
+    let singbox_ready = profile_singbox_file(st, &item.id).is_file();
     json!({
         "id": item.id,
         "name": item.name,
@@ -239,6 +349,7 @@ pub fn profile_payload(st: &AppState, item: &Profile) -> Value {
         "proxies": proxies,
         "groups": groups,
         "rules": rules,
+        "singboxReady": singbox_ready,
     })
 }
 
@@ -268,17 +379,16 @@ pub async fn import_profile(
     url: &str,
     user_agent: Option<&str>,
 ) -> Result<Profile, String> {
+    let url = url.trim();
     validate_subscription_url(url)?;
     let (yaml, meta) = fetch_profile(&st.config_path(), url, user_agent, 45, 1).await?;
+    let singbox_json = singbox_for_profile(st, &yaml)?;
     let id = format!("p{}", std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0));
 
-    std::fs::create_dir_all(st.profiles_dir())
-        .map_err(|e| format!("mkdir profiles: {}", e))?;
-    write_atomic(&profile_file(st, &id), yaml.as_bytes())
-        .map_err(|e| format!("write profile: {}", e))?;
+    write_profile_files(st, &id, &yaml, &singbox_json)?;
 
     let item = Profile {
         id: id.clone(),
@@ -345,8 +455,20 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
             return Err(err);
         }
     };
-    write_atomic(&profile_file(st, id), yaml.as_bytes())
-        .map_err(|e| format!("write profile: {}", e))?;
+    let singbox_json = match singbox_for_profile(st, &yaml) {
+        Ok(json) => json,
+        Err(err) => {
+            let mut list = load_profiles(st);
+            for item in list.iter_mut() {
+                if item.id == id {
+                    item.last_error = err.clone();
+                }
+            }
+            let _ = save_profiles(st, &list);
+            return Err(err);
+        }
+    };
+    write_profile_files(st, id, &yaml, &singbox_json)?;
 
     let mut list = load_profiles(st);
     let mut was_active = false;
@@ -387,6 +509,7 @@ pub fn import_local(st: &AppState, name: &str, text: &str) -> Result<Profile, St
     if !errors.is_empty() {
         return Err(format!("配置校验失败: {}", errors.join("；")));
     }
+    let singbox_json = singbox_for_profile(st, &yaml)?;
     let id = format!(
         "p{}",
         std::time::SystemTime::now()
@@ -394,9 +517,7 @@ pub fn import_local(st: &AppState, name: &str, text: &str) -> Result<Profile, St
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     );
-    std::fs::create_dir_all(st.profiles_dir())
-        .map_err(|e| format!("mkdir profiles: {}", e))?;
-    write_atomic(&profile_file(st, &id), yaml.as_bytes())?;
+    write_profile_files(st, &id, &yaml, &singbox_json)?;
     let item = Profile {
         id: id.clone(),
         name: if name.trim().is_empty() {
@@ -500,17 +621,12 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
         .map_err(|_| format!("配置不存在: {}", id))?;
     let converted = crate::convert::convert_subscription(&st.config_path(), &data)
         .map_err(|e| format!("应用失败: {}", e))?;
-    // User mixin (Nikki-style) is applied after conversion, before validation
-    // and the atomic write, so the running config always includes it.
-    let (final_yaml, touched) = crate::mixin::apply_mixin(&st.data_dir, &converted)
-        .map_err(|e| format!("应用失败: {}", e))?;
-    // Router-owned invariants win over subscription and user mixin.
-    let final_yaml = crate::config::enforce_invariants(&final_yaml)
+    // User mixin + router invariants produce the one document both cores are
+    // rendered from: mihomo gets config.yaml, sing-box gets native JSON.
+    let (final_yaml, touched) = render_core_yaml(st, &converted)
         .map_err(|e| format!("应用失败: {e}"))?;
-    let (errors, _warnings) = crate::mixin::validate(&final_yaml);
-    if !errors.is_empty() {
-        return Err(format!("配置校验失败: {}", errors.join("；")));
-    }
+    let singbox_json = crate::singbox::convert(&final_yaml)
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
 
     // Never replace the live config until the core itself accepts the
     // candidate. The bundled IPC core has no `-t`, so preflight drives the
@@ -527,6 +643,16 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
         let _ = crate::config::write_atomic(&last_good, &previous);
     }
     std::fs::rename(&candidate, &config_path).map_err(|e| format!("应用配置失败: {e}"))?;
+    if let Err(err) = write_atomic(&profile_singbox_file(st, id), singbox_json.as_bytes()) {
+        return Err(format!("写入 sing-box 配置失败: {err}"));
+    }
+    if let Err(err) = write_atomic(&active_singbox_path(st), singbox_json.as_bytes()) {
+        return Err(format!("写入活动 sing-box 配置失败: {err}"));
+    }
+    let _ = write_atomic(
+        std::path::Path::new("/tmp/flclash-singbox.json"),
+        singbox_json.as_bytes(),
+    );
     if !touched.is_empty() {
         st.bus.publish(
             "system",
@@ -549,12 +675,19 @@ pub fn delete_profile(st: &AppState, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err(format!("配置不存在: {}", id));
     }
+    let was_active = load_profiles(st)
+        .iter()
+        .any(|item| item.id == id && item.active);
     let list: Vec<Profile> = load_profiles(st)
         .into_iter()
         .filter(|item| item.id != id)
         .collect();
     save_profiles(st, &list)?;
     let _ = std::fs::remove_file(profile_file(st, id));
+    let _ = std::fs::remove_file(profile_singbox_file(st, id));
+    if was_active {
+        let _ = std::fs::remove_file(active_singbox_path(st));
+    }
     Ok(())
 }
 
@@ -597,26 +730,22 @@ async fn wait_core(st: &AppState, seconds: u64) -> bool {
 pub async fn reload_core(st: &AppState) {
     let cfg_path = st.config_path();
     if crate::core::configured_core() == "sing-box" {
-        // Keep the converted JSON in sync with the freshly applied
-        // subscription. Validation uses the same `sing-box check` path as the
-        // core switch; when it fails the previous (working) JSON is kept and
-        // the restart below simply reuses it.
-        match std::fs::read_to_string(&cfg_path) {
-            Ok(yaml) => match crate::singbox::convert(&yaml) {
-                Ok(json) => match crate::preflight::check_singbox_json(&json) {
-                    Ok(()) => {
-                        let _ = crate::config::write_atomic(
-                            std::path::Path::new("/tmp/flclash-singbox.json"),
-                            json.as_bytes(),
-                        );
-                    }
-                    Err(err) => {
-                        eprintln!("flclash: sing-box preflight failed, keeping previous JSON: {err}");
-                    }
-                },
-                Err(err) => eprintln!("flclash: sing-box convert failed: {err}"),
+        // Reuse the prebuilt document when it matches config.yaml. If it is
+        // stale or missing, fall back to converting the live config; a failed
+        // conversion keeps the previous working JSON.
+        match active_singbox_json(st) {
+            Ok(json) => match crate::preflight::check_singbox_json(&json) {
+                Ok(()) => {
+                    let _ = crate::config::write_atomic(
+                        std::path::Path::new("/tmp/flclash-singbox.json"),
+                        json.as_bytes(),
+                    );
+                }
+                Err(err) => {
+                    eprintln!("flclash: sing-box preflight failed, keeping previous JSON: {err}");
+                }
             },
-            Err(err) => eprintln!("flclash: read config.yaml failed: {err}"),
+            Err(err) => eprintln!("flclash: sing-box config unavailable: {err}"),
         }
         // sing-box's clash_api has no reload endpoint: listeners, route rules,
         // DNS and TUN only change with a process restart.
@@ -740,5 +869,7 @@ mod tests {
         assert!(validate_subscription_url("http://0.0.0.0/x").is_err());
         assert!(validate_subscription_url("ftp://example.com/x").is_err());
         assert!(validate_subscription_url("not a url").is_err());
+        assert!(validate_subscription_url("  HTTPS://example.com/sub\n").is_ok());
+        assert!(validate_subscription_url("  https://example.com/sub  ").is_ok());
     }
 }

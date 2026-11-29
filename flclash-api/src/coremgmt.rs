@@ -115,15 +115,18 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
     let previous = active();
     let mut converted = false;
     if core == "sing-box" {
-        let yaml = std::fs::read_to_string(st.config_path())
-            .map_err(|e| format!("读取 config.yaml 失败: {e}"))?;
-        let json_text = crate::singbox::convert(&yaml)
-            .map_err(|err| format!("sing-box 配置转换失败: {err}"))?;
+        // The active profile keeps a native JSON next to its mihomo YAML.
+        // Reuse it when it matches config.yaml; conversion is only the fallback
+        // for legacy installs and externally edited configs.
+        let json_text = crate::profiles::active_singbox_json(st)?;
         // Validate the exact document the init script will run. Without this
         // an unsupported node/rule could be persisted as the active core and
         // leave the router without a working proxy.
         crate::preflight::check_singbox_json(&json_text)
             .map_err(|err| format!("sing-box 配置预检失败: {err}"))?;
+        let active_base = crate::profiles::active_singbox_path(st);
+        crate::config::write_atomic(&active_base, json_text.as_bytes())
+            .map_err(|e| format!("写入活动 sing-box 配置失败: {e}"))?;
         crate::config::write_atomic(std::path::Path::new(SINGBOX_JSON), json_text.as_bytes())
             .map_err(|e| format!("写入 sing-box 配置失败: {e}"))?;
         converted = true;

@@ -1094,3 +1094,6 @@ msgstr "重复 %d 行"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "Logs cleared."
 msgstr "日志已清空。"
+
+msgid "Both mihomo and sing-box configs are generated on import; the core can stay stopped."
+msgstr "导入时同时生成 mihomo 和 sing-box 配置，内核未启用也可导入。"

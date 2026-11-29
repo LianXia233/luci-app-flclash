@@ -2026,6 +2026,15 @@ pub async fn profile_raw_put(
         )
             .into_response();
     }
+    // The raw editor owns both artifacts: a profile whose YAML changed but
+    // whose native sing-box file stayed stale would silently switch back.
+    let singbox_json = match profiles::singbox_for_profile(&st, text) {
+        Ok(json) => json,
+        Err(err) => {
+            let _ = std::fs::remove_file(&candidate);
+            return fail_json(StatusCode::BAD_REQUEST, &err);
+        }
+    };
     // Keep the previous body recoverable before overwriting.
     if let Ok(previous) = std::fs::read(&path) {
         let backup = st.profiles_dir().join(format!("{}.yaml.bak", id));
@@ -2034,6 +2043,14 @@ pub async fn profile_raw_put(
     if let Err(err) = std::fs::rename(&candidate, &path) {
         let _ = std::fs::remove_file(&candidate);
         return fail_json(StatusCode::INTERNAL_SERVER_ERROR, &format!("写入配置失败: {err}"));
+    }
+    if let Some(sb_path) = profiles::profile_singbox_path(&st, &id) {
+        if let Err(err) = crate::config::write_atomic(&sb_path, singbox_json.as_bytes()) {
+            return fail_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("写入 sing-box 配置失败: {err}"),
+            );
+        }
     }
     let active = crate::profiles::load_profiles(&st)
         .iter()

@@ -383,6 +383,11 @@ pub async fn save_config(
             }
             return Err(format!("配置预检失败: {err}"));
         }
+        // Keep the active profile's native sing-box document in step with
+        // config.yaml. Best effort: a subscription the converter cannot map
+        // must not make an otherwise valid settings save fail; reload/switch
+        // fall back to converting config.yaml.
+        let _ = crate::profiles::refresh_active_singbox(st);
     }
     if result.is_ok() && !runtime.is_empty() && !tun_runtime
         && crate::core::configured_core() != "sing-box"

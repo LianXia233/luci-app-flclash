@@ -869,3 +869,31 @@ table.flclash-table td.flclash-actions .btn {
 		gap: 6px;
 	}
 }
+
+/* Import/edit dialogs: LuCI's floating .cbi-value-title pulls the next label
+ * beside the previous input. Use a block field wrapper so each label owns the
+ * row and the control is full-width in both desktop and narrow layouts. */
+.flclash-import-form .flclash-field {
+	display: block;
+	margin: 0 0 14px;
+}
+
+.flclash-import-form .flclash-field:last-child {
+	margin-bottom: 0;
+}
+
+.flclash-import-form .flclash-field-label {
+	display: block;
+	float: none;
+	width: auto;
+	margin: 0 0 6px;
+	font-weight: 600;
+	color: inherit;
+}
+
+.flclash-import-form .flclash-field-input {
+	display: block;
+	width: 100%;
+	max-width: none;
+	box-sizing: border-box;
+}

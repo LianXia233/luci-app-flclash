@@ -905,3 +905,6 @@ msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "valid port or port range"
 msgstr ""
+
+msgid "Both mihomo and sing-box configs are generated on import; the core can stay stopped."
+msgstr ""

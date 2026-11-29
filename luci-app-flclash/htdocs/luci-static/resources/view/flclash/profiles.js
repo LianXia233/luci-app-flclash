@@ -38,6 +38,8 @@ function metaLine(profile) {
 		parts.push(_('%d rules').format(profile.rules));
 	if (profile.interval >= 60)
 		parts.push(_('Auto update every %d min').format(Math.round(profile.interval / 60)));
+	if (profile.singboxReady)
+		parts.push('mihomo + sing-box');
 	return parts.join(' · ');
 }
 
@@ -154,15 +156,33 @@ return view.extend({
 			});
 		}
 
+		function formField(label, control) {
+			/* LuCI's default .cbi-value-title is floated; without a field
+			 * wrapper the next label is pulled onto the same row as the
+			 * previous input. Keep every modal field in its own block. */
+			return E('div', { 'class': 'flclash-field' }, [
+				E('label', { 'class': 'flclash-field-label' }, label),
+				control
+			]);
+		}
+
+		function importRequest(url, userAgent) {
+			const scheme = url.toLowerCase();
+			/* The API's URL importer accepts http(s) subscriptions only;
+			 * share links are converted by the local-import path. */
+			if (scheme.startsWith('http://') || scheme.startsWith('https://'))
+				return fc.run(fc.importProfile, { url: url, user_agent: userAgent }, 240000);
+			return fc.run(fc.importLocalProfile, { name: 'share', text: url }, 240000);
+		}
+
 		function openImport() {
-			const urlInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'https://… or ss:// vmess:// trojan:// hysteria2:// …' });
-			const uaInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'clash.meta/v1.19.0' });
+			const urlInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'placeholder': 'https://… or ss:// vmess:// trojan:// hysteria2:// …' });
+			const uaInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'placeholder': 'clash.meta/v1.19.0' });
 			ui.showModal(_('Import profile'), [
-				E('div', { 'class': 'cbi-section' }, [
-					E('label', { 'class': 'cbi-value-title' }, _('Subscription URL or share link')),
-					urlInput,
-					E('label', { 'class': 'cbi-value-title', 'style': 'margin-top:8px' }, _('User-Agent (optional)')),
-					uaInput
+				E('div', { 'class': 'cbi-section flclash-import-form' }, [
+					formField(_('Subscription URL or share link'), urlInput),
+					formField(_('User-Agent (optional)'), uaInput),
+					E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
 				]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
@@ -174,7 +194,7 @@ return view.extend({
 							if (!url)
 								return;
 							ui.hideModal();
-							runAction(() => fc.run(fc.importProfile, { url: url, user_agent: uaInput.value.trim() }, 240000),
+							runAction(() => importRequest(url, uaInput.value.trim()),
 								_('Profile imported.'));
 						})
 					}, _('Import'))
@@ -186,10 +206,11 @@ return view.extend({
 			const nameInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'local.yaml' });
 			const textArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 14, 'style': 'width:100%;font-family:monospace', 'placeholder': 'Clash YAML or share links, one per line' });
 			ui.showModal(_('Import local profile'), [
-				E('label', { 'class': 'cbi-value-title' }, _('Name')),
-				nameInput,
-				E('label', { 'class': 'cbi-value-title', 'style': 'margin-top:8px' }, _('Content')),
-				textArea,
+				E('div', { 'class': 'flclash-import-form' }, [
+					formField(_('Name'), nameInput),
+					formField(_('Content'), textArea),
+					E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+				]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
 					' ',
@@ -216,13 +237,13 @@ return view.extend({
 			const retryInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'max': 5, 'value': profile.retry || 0 });
 			const intervalInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'value': Math.round((profile.interval || 0) / 60) });
 			ui.showModal(_('Edit profile'), [
-				E('div', { 'class': 'cbi-section' }, [
-					E('label', { 'class': 'cbi-value-title' }, _('Name')), nameInput,
-					E('label', { 'class': 'cbi-value-title' }, _('Subscription URL')), urlInput,
-					E('label', { 'class': 'cbi-value-title' }, _('User-Agent')), uaInput,
-					E('label', { 'class': 'cbi-value-title' }, _('Download timeout (s)')), timeoutInput,
-					E('label', { 'class': 'cbi-value-title' }, _('Retries')), retryInput,
-					E('label', { 'class': 'cbi-value-title' }, _('Auto update (minutes, 0 = off)')), intervalInput
+				E('div', { 'class': 'cbi-section flclash-import-form' }, [
+					formField(_('Name'), nameInput),
+					formField(_('Subscription URL'), urlInput),
+					formField(_('User-Agent'), uaInput),
+					formField(_('Download timeout (s)'), timeoutInput),
+					formField(_('Retries'), retryInput),
+					formField(_('Auto update (minutes, 0 = off)'), intervalInput)
 				]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),

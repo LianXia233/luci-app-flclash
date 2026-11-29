@@ -195,19 +195,40 @@ start_service() {
 				local sb_config=$RUN_DIR/singbox.json
 				local sb_candidate=$RUN_DIR/singbox.json.new
 				local sb_check=$RUN_DIR/singbox-check.log
+				local sb_base="$config_file.singbox.json"
+				local sb_used_base=0
 				rm -f "$sb_candidate"
-				if [ -x /usr/libexec/flclash/singbox-convert.sh ] \
-					&& /usr/libexec/flclash/singbox-convert.sh "$config_file" "$sb_candidate" >/dev/null 2>&1 \
-					&& [ -s "$sb_candidate" ]; then
+				# Prefer the native document generated with the active profile.
+				# It is written after config.yaml on apply/save, so a base that
+				# is not older than config.yaml already carries the current
+				# ports/DNS/TUN/route settings. Fall back to conversion for
+				# legacy installs and externally edited configs.
+				if [ -s "$sb_base" ] && [ ! "$config_file" -nt "$sb_base" ]; then
 					if ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
-						/usr/bin/sing-box check -c "$sb_candidate" >"$sb_check" 2>&1; then
-						mv -f "$sb_candidate" "$sb_config"
+						/usr/bin/sing-box check -c "$sb_base" >"$sb_check" 2>&1; then
+						cp -f "$sb_base" "$sb_candidate"
+						sb_used_base=1
 					else
-						logger -t flclash "sing-box rejected converted config: $(tail -n 3 "$sb_check" 2>/dev/null | tr '\n' ' ')"
-						rm -f "$sb_candidate"
+						logger -t flclash "sing-box rejected prebuilt config: $(tail -n 3 "$sb_check" 2>/dev/null | tr '\n' ' ')"
 					fi
-				else
-					logger -t flclash "sing-box conversion failed; reusing the last converted config"
+				fi
+				if [ "$sb_used_base" = "0" ]; then
+					if [ -x /usr/libexec/flclash/singbox-convert.sh ] \
+						&& /usr/libexec/flclash/singbox-convert.sh "$config_file" "$sb_candidate" >/dev/null 2>&1 \
+						&& [ -s "$sb_candidate" ]; then
+						if ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
+							/usr/bin/sing-box check -c "$sb_candidate" >"$sb_check" 2>&1; then
+							sb_used_base=1
+						else
+							logger -t flclash "sing-box rejected converted config: $(tail -n 3 "$sb_check" 2>/dev/null | tr '\n' ' ')"
+							rm -f "$sb_candidate"
+						fi
+					else
+						logger -t flclash "sing-box conversion failed; reusing the last converted config"
+					fi
+				fi
+				if [ "$sb_used_base" = "1" ]; then
+					mv -f "$sb_candidate" "$sb_config"
 				fi
 				if [ ! -s "$sb_config" ]; then
 					logger -t flclash "no usable sing-box config; core stays stopped"
