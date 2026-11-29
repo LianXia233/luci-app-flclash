@@ -42,6 +42,11 @@ if [ -x /usr/bin/flclash-api ] \
 	# idle_timeout (30m by default), and it aborts the *whole* core, not just
 	# the group. Clamp by pinning a generous idle_timeout on every urltest.
 	sed -i -E 's/("interval"[[:space:]]*:[[:space:]]*"[0-9]+s")/\1, "idle_timeout": "86400s"/g' "$OUT"
+	# ip-version: ipv6-prefer nodes: harvest the IPv6 peer mihomo actually
+	# dials and rewrite the outbound server before sing-box starts.
+	if [ -x /usr/libexec/flclash/singbox-ipv6-map.sh ]; then
+		/usr/libexec/flclash/singbox-ipv6-map.sh "$IN" "$OUT" >/dev/null 2>&1 || true
+	fi
 	exit 0
 fi
 

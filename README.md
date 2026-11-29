@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.5-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.6-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -50,7 +50,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
 - **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
-- **双内核**：mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
+- **双内核**：切换前自动把 `ip-version: ipv6-prefer` 节点在 mihomo 中实际拨号的 IPv6 端点采集下来（部分机场只通过私有 DoH 下发 AAAA，系统解析器只有被墙的 A），sing-box 直接用该端点，避免“内核起来了但出网超时”。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
