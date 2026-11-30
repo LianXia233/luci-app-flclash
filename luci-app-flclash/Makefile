@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.27
+PKG_VERSION:=1.6.28
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -96,6 +96,12 @@ define Build/Compile
 	else \
 		echo "po2lmo not available; shipping the CI-built .lmo from root/"; \
 	fi
+	# 缓存戳：静态页里的 js/css 带 ?v=__FLCLASH_VER__，安装包里替换成真实版本，
+	# 升级后浏览器不会再沿用旧的 api.js / views。
+	ver="$(PKG_VERSION)-r$(PKG_RELEASE)"; \
+	if [ -f $(PKG_BUILD_DIR)/root/www/flclash/index.html ]; then \
+		sed -i "s/__FLCLASH_VER__/$$ver/g" $(PKG_BUILD_DIR)/root/www/flclash/index.html; \
+	fi
 endef
 
 define Package/$(PKG_NAME)/postinst
@@ -105,6 +111,19 @@ define Package/$(PKG_NAME)/postinst
 	# Re-register the rpcd object and the menu cache after install/upgrade.
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null
+	# LuCI 的模块 URL 只带 LuCI 自己的版本戳，uhttpd 又只发 ETag 而没有
+	# Cache-Control，浏览器会按“距 Last-Modified 多久”做启发式缓存。包里文件的
+	# mtime 是 1970，于是被判成永不过期。装完把 mtime 刷新到现在，浏览器就会
+	# 带上 If-None-Match 重新校验，内容一变立刻拿到新 JS。
+	for d in /www/luci-static/resources/view/flclash; do
+		[ -d "$$d" ] && find "$$d" -type f -exec touch {} + 2>/dev/null
+	done
+	for f in /www/luci-static/resources/flclash.js /www/luci-static/resources/flclash.css; do
+		[ -f "$$f" ] && touch "$$f" 2>/dev/null
+	done
+	if [ -d /www/flclash ]; then
+		find /www/flclash -type f -exec touch {} + 2>/dev/null
+	fi
 	exit 0
 }
 exit 0
