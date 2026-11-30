@@ -361,6 +361,15 @@ function api_body(path, body, method) {
 	return api_request(method || 'POST', path, sprintf('%J', body), 'application/json');
 }
 
+/* Forward the structured api_down hint with the message, so polling views can
+ * choose the right inline text without parsing an English string. */
+function error_result(res) {
+	const out = { error: res.error };
+	if (res.api_down)
+		out.api_down = true;
+	return out;
+}
+
 /* Return a task handle if the backend accepted an async job, else the data. */
 function task_result(res, ok_extra) {
 	if (res.error)
@@ -1165,7 +1174,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/profiles');
 			if (res.error)
-				return { error: res.error };
+				return error_result(res);
 			return { profiles: (type(res.data) === 'array') ? res.data : [] };
 		}
 	},
@@ -1284,7 +1293,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/proxies');
 			if (res.error)
-				return { error: res.error };
+				return error_result(res);
 			return res.data;
 		}
 	},

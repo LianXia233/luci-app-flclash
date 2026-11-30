@@ -105,7 +105,7 @@ return view.extend({
 			dom.content(apiNotice, [
 				E('strong', {}, _('Cannot reach flclash-api.')),
 				' ',
-				E('span', {}, res.api_down
+				E('span', {}, (res.api_down || /is not running/i.test(res.error || ''))
 					? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
 					: _('The backend is busy or restarting. The list refreshes automatically.'))
 			]);
