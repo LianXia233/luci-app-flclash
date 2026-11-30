@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.30
+PKG_VERSION:=1.6.31
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -69,23 +69,6 @@ define Package/$(PKG_NAME)/install
 	$(CP) $(PKG_BUILD_DIR)/htdocs/* $(1)/www/
 	$(INSTALL_DIR) $(1)/
 	$(CP) $(PKG_BUILD_DIR)/root/* $(1)/
-	# uhttpd 对静态文件只发 ETag、没有 Cache-Control，浏览器按启发式长期复用，
-	# 所以失效只能靠 URL 变化：
-	#   1) 静态 WebUI 的 2 张样式表 + 全部 JS：把 __FLCLASH_VER__ 换成版本号；
-	#   2) LuCI 视图模块：LuCI 给 <模块>.js 拼的是它自己的版本戳，本包升级不会变——
-	#      于是把模块拷贝成带版本的文件名并改写菜单 path，模块 URL 随之变化；
-	#   3) LuCI 的 flclash.css（第三张样式表）：在版本化副本里给 link 追加 ?v=。
-	ver="$(PKG_VERSION)-r$(PKG_RELEASE)"; \
-	sed -i "s/__FLCLASH_VER__/$$ver/g" $(1)/www/flclash/index.html; \
-	vdir=$(1)/www/luci-static/resources/view/flclash; \
-	for m in client profiles node advanced status; do \
-		[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$ver.js"; \
-	done; \
-	for f in "$$vdir"/*_"$$ver".js; do \
-		[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"; \
-	done; \
-	sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$ver\"#g" \
-		$(1)/usr/share/luci/menu.d/luci-app-flclash.json
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
 	[ ! -f $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo ] || \
 		$(INSTALL_DATA) $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo \
@@ -122,18 +105,26 @@ define Package/$(PKG_NAME)/postinst
 	# Re-register the rpcd object and the menu cache after install/upgrade.
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null
-	# LuCI 的模块 URL 只带 LuCI 自己的版本戳，uhttpd 又只发 ETag 而没有
-	# Cache-Control，浏览器会按“距 Last-Modified 多久”做启发式缓存。包里文件的
-	# mtime 是 1970，于是被判成永不过期。装完把 mtime 刷新到现在，浏览器就会
-	# 带上 If-None-Match 重新校验，内容一变立刻拿到新 JS。
-	for d in /www/luci-static/resources/view/flclash; do
-		[ -d "$$d" ] && find "$$d" -type f -exec touch {} + 2>/dev/null
-	done
-	for f in /www/luci-static/resources/flclash.js /www/luci-static/resources/flclash.css; do
-		[ -f "$$f" ] && touch "$$f" 2>/dev/null
-	done
-	if [ -d /www/flclash ]; then
-		find /www/flclash -type f -exec touch {} + 2>/dev/null
+	# uhttpd 只发 ETag、没有 Cache-Control，浏览器按启发式长期复用；LuCI 给
+	# <module>.js 拼的又是它自己的版本戳，本包升级不会改变。所以只能让 URL 变：
+	#   a) 静态 WebUI 的 2 张样式表 + 全部 JS：替换 __FLCLASH_VER__ 占位符；
+	#   b) LuCI 的 5 个视图模块：拷成带版本的文件名，并改写菜单 path；
+	#   c) 第三张样式表 flclash.css：在版本化副本里给 link 追加 ?v=。
+	ver='$(PKG_VERSION)-r$(PKG_RELEASE)'
+	if [ -f /www/flclash/index.html ]; then
+		sed -i "s/__FLCLASH_VER__/$$ver/g" /www/flclash/index.html
+	fi
+	vdir=/www/luci-static/resources/view/flclash
+	if [ -d "$$vdir" ]; then
+		for m in client profiles node advanced status; do
+			[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$ver.js"
+		done
+		find "$$vdir" -name '*_[0-9]*.js' ! -name "*_$$ver.js" -delete 2>/dev/null
+		for f in "$$vdir"/*_"$$ver".js; do
+			[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"
+		done
+		mj=/usr/share/luci/menu.d/luci-app-flclash.json
+		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$ver\"#g" "$$mj"
 	fi
 	exit 0
 }
