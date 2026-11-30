@@ -513,7 +513,10 @@ ensure_top_ipv6() {
 	return 0
 }
 
-# True when the dns block already listens on the address we need.
+# True when the dns block already carries the exact YAML scalar we write.
+# The comparison is literal on purpose: an unquoted "[::]:1053" written by
+# older versions parses as a flow sequence, so it has to count as different
+# and be rewritten once.
 dns_listen_ok() {
 	awk -v want="$2" '
 		/^dns:/ {d=1; next}
@@ -535,20 +538,25 @@ prepare_config() {
 	# Per-invocation scratch name: the 5s sync loop, core restarts and the API
 	# can each run prepare_config; a shared fixed temp file let two writers
 	# interleave and publish half of each other's rewrite.
-	local tmp dns_listen
+	local tmp dns_listen dns_yaml
 	tmp="${CFG}.flclash.tmp.$$"
 	# In ipv6=proxy, IPv6 :53 is redirected to this same listener. Binding
 	# only 0.0.0.0 made every IPv6 DNS query hang; [::] covers both stacks on
 	# Linux (IPV6_V6ONLY=0) while other modes keep the v4-only binding.
 	dns_listen="0.0.0.0:$DNS_PORT"
 	[ "$(proxy_ipv6)" != "proxy" ] || dns_listen="[::]:$DNS_PORT"
+	# Always emit the address as a quoted YAML scalar. A bare "[::]:1053"
+	# starts with '[' which YAML reads as a flow sequence, so mihomo rejects
+	# the whole file ("did not find expected node content") and procd keeps
+	# restarting the core. The quoted form is valid for both address families.
+	dns_yaml="\"$dns_listen\""
 
 	if ! grep -q '^dns:' "$CFG"; then
 		cat >> "$CFG" <<EOF
 
 dns:
   enable: true
-  listen: $dns_listen
+  listen: $dns_yaml
   enhanced-mode: redir-host
   default-nameserver:
     - 223.5.5.5
@@ -558,13 +566,13 @@ dns:
     - 119.29.29.29
 EOF
 		PREPARE_CHANGED=1
-	elif ! dns_listen_ok "$CFG" "$dns_listen"; then
+	elif ! dns_listen_ok "$CFG" "$dns_yaml"; then
 		if awk '/^dns:/{d=1;next} d && /^[^ \t#]/{d=0} d && /^[ \t]*listen:/{found=1;exit} END{exit !found}' "$CFG"; then
 			# Rewrite the existing listen: but KEEP ITS INDENTATION — dns
 			# blocks written by other tools may use 4-space children, and a
 			# hardcoded 2-space rewrite produces mixed indentation the YAML
 			# parser rejects ("mapping values are not allowed").
-			awk -v l="$dns_listen" '
+			awk -v l="$dns_yaml" '
 				/^dns:/ {d=1; print; next}
 				d && /^[^ \t#]/ {d=0}
 				d && /^[ \t]*listen:/ {if (!seen) { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: " l; seen=1 } else { print } ; next}
@@ -573,7 +581,7 @@ EOF
 		else
 			# No listen key: insert one at the dns block's own child indent
 			# (first indented child of the block), not at a hardcoded width.
-			awk -v l="$dns_listen" '
+			awk -v l="$dns_yaml" '
 				/^dns:/ {d=1; print; next}
 				d && /^[^ \t#]/ {d=0}
 				d && !ins && /^[ \t]+[^ \t]/ { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "listen: " l; ins=1 }
