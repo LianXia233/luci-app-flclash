@@ -290,6 +290,32 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 
+		/* 紧跟内核开关的“启用代理”：打开即接管局域网流量，并把接管模式从 off
+		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
+		 * 关闭时把模式退回 off，nft 规则随 state machine 一起下线。
+		 * 这是虚拟选项（UCI 里没有对应键），写入逻辑自己落到 proxy 段。 */
+		o = s.taboption('service', form.Flag, '_enable_proxy', _('Enable proxy'),
+			_('Take over LAN traffic through the relay once enabled. The takeover mode defaults to redirect.'));
+		o.default = '0';
+		o.rmempty = false;
+		o.cfgvalue = function () {
+			return uci.get('flclash', 'proxy', 'enabled') === '1' ? '1' : '0';
+		};
+		o.write = function (section_id, value) {
+			const on = (value === '1' || value === 'on' || value === 'true' || value === true);
+			uci.set('flclash', 'proxy', 'enabled', on ? '1' : '0');
+			if (on) {
+				const mode = uci.get('flclash', 'proxy', 'mode');
+				if (!mode || mode === 'off')
+					uci.set('flclash', 'proxy', 'mode', 'redirect');
+				/* 没开内核时接管没有意义，一并打开。 */
+				uci.set('flclash', 'main', 'enabled', '1');
+			}
+			else {
+				uci.set('flclash', 'proxy', 'mode', 'off');
+			}
+		};
+
 		/* Runtime-only control, deliberately a DummyValue: the selection lives
 		 * in the core, not in UCI, so it must never be stageable for Save &
 		 * Apply. It sits right below the on/off switch because that is where
