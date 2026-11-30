@@ -89,6 +89,27 @@ return view.extend({
 		};
 
 		const controller = this;
+		/* Poll failures stay inline: this page refreshes every 5 s and a
+		 * restarting flclash-api would otherwise raise a toast every 5 s. */
+		const apiNotice = E('div', {
+			'class': 'cbi-section',
+			'style': 'display:none;margin:0 0 10px;padding:10px 12px;border-left:3px solid #d9534f;background:rgba(217,83,79,.08)'
+		});
+		function paintApiNotice(res) {
+			if (!res || !res.error) {
+				apiNotice.style.display = 'none';
+				dom.content(apiNotice, '');
+				return;
+			}
+			apiNotice.style.display = '';
+			dom.content(apiNotice, [
+				E('strong', {}, _('Cannot reach flclash-api.')),
+				' ',
+				E('span', {}, res.api_down
+					? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+					: _('The backend is busy or restarting. The list refreshes automatically.'))
+			]);
+		}
 		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
 		const nodeBody = E('tbody');
 		const summary = E('small');
@@ -284,18 +305,25 @@ return view.extend({
 			paintNodes();
 		}
 
-		function refresh() {
+		function refresh(toast) {
 			if (state.view)
 				return Promise.resolve();
 			return Promise.resolve(fc.proxies()).then((res) => {
-				if (res && res.error)
-					throw new Error(res.error);
+				if (res && res.error) {
+					paintApiNotice(res);
+					if (toast)
+						fc.notifyError(res.error);
+					return;
+				}
+				paintApiNotice(null);
 				state.groups = (res && res.groups) || [];
 				state.nodes = (res && res.nodes) || [];
 				state.running = !!(res && res.running);
 				paint();
 			}).catch((error) => {
-				fc.notifyError(error);
+				paintApiNotice({ error: (error && error.message) || String(error) });
+				if (toast)
+					fc.notifyError(error);
 			});
 		}
 
@@ -344,7 +372,7 @@ return view.extend({
 					return runAction(() => fc.run(fc.testGroup, { group: group.name }, 60000));
 				})
 			}, [ _('Test group') ]),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ])
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh(true)) }, [ _('Refresh') ])
 			]),
 			E('span', { 'class': 'flclash-fill' }),
 			summary
@@ -358,6 +386,7 @@ return view.extend({
 			E('h2', {}, _('FlClash — Proxy Groups')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core.')),
+			apiNotice,
 			toolbar,
 			groupBar,
 			E('div', { 'class': 'cbi-section' }, [ table ])

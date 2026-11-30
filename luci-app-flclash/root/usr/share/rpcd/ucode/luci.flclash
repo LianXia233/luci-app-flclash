@@ -225,6 +225,63 @@ function auth_conf() {
 	return CURL_CONF;
 }
 
+const API_START_LOCK = RUN_DIR + '/api-start.lock';
+
+/* flclash-api is the control plane: init.d starts it even when the proxy core
+ * is disabled, so a dead API almost always means the service was never started
+ * (fresh install before the first boot) or was stopped by hand. Probe the
+ * process, not the port: curl already reports the port, and pidof is cheap. */
+function api_alive() {
+	return length(trim(run('pidof flclash-api 2>/dev/null'))) > 0;
+}
+
+/* Start the service on demand. `/etc/init.d/flclash start` is idempotent —
+ * procd keeps unchanged instances, so a running core is not touched. flock
+ * collapses the parallel RPC burst a single LuCI page issues into one start,
+ * and honours api.enabled=0 so a deliberately disabled API stays disabled. */
+function api_start() {
+	const ctx = cursor();
+	if (ctx.get('flclash', 'api', 'enabled') == '0')
+		return false;
+	system('flock -w 20 ' + shquote(API_START_LOCK) + ' -c ' +
+		shquote('/etc/init.d/flclash start >/dev/null 2>&1'));
+	return true;
+}
+
+/* Split curl's `-w '\n%{http_code}'` trailer and the shell-appended
+ * CURLRC=<exit code> line from the response body. The exit code tells a fast
+ * "connection refused" (replay is safe and cheap) apart from --max-time (28:
+ * the API is slow, replaying would only multiply the wait). */
+function parse_curl(raw) {
+	let lines = split(raw, '\n');
+	let rc = 0;
+	if (length(lines) > 0) {
+		const marker = match(trim(lines[length(lines) - 1]), /^CURLRC=([0-9]+)$/);
+		if (marker) {
+			rc = int(marker[1]);
+			lines = slice_safe(lines, 0, length(lines) - 1);
+		}
+	}
+	let code = '0';
+	if (length(lines) > 0) {
+		code = trim(lines[length(lines) - 1]);
+		if (!match(code, /^[0-9]{3}$/))
+			code = '0';
+		else
+			lines = slice_safe(lines, 0, length(lines) - 1);
+	}
+	const text = join('\n', lines);
+	let data = null;
+	if (length(trim(text)) > 0) {
+		try {
+			data = json(text);
+		} catch (e) {
+			data = text;
+		}
+	}
+	return { status: int(code), rc: rc, data: data };
+}
+
 function api_request(method, path, body, content_type, body_file) {
 	const conf = auth_conf();
 	if (conf == null)
@@ -243,36 +300,54 @@ function api_request(method, path, body, content_type, body_file) {
 		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/json')) +
 			' --data-binary ' + shquote('@' + tmp);
 	}
-	cmd += ' --url ' + shquote(API_BASE + path);
+	cmd += ' --url ' + shquote(API_BASE + path) + '; printf "\\nCURLRC=%s" "$?"';
 
-	const raw = run(cmd);
-	let lines = split(raw, '\n');
-	let code = '0';
-	if (length(lines) > 0) {
-		code = trim(lines[length(lines) - 1]);
-		if (!match(code, /^[0-9]{3}$/))
-			code = '0';
-		else
-			lines = slice_safe(lines, 0, length(lines) - 1);
-	}
-	const text = join('\n', lines);
-	let data = null;
-	if (length(trim(text)) > 0) {
-		try {
-			data = json(text);
-		} catch (e) {
-			data = text;
+	const was_alive = api_alive();
+	let parsed = { status: 0, rc: 0, data: null };
+	/* Replay rules:
+	 *  - API was not running when the request started: the connection never
+	 *    reached it, so replaying is safe for POST too (no import job exists).
+	 *    Start the service once, then poll for a few seconds.
+	 *  - API was running: only idempotent GETs are replayed, because a write
+	 *    may already have been applied even if the reply was lost (a core
+	 *    switch restarts the API process itself).
+	 *  - curl exit 28 (--max-time) is never replayed: the API is slow, not
+	 *    unreachable, and each retry would add another 25 s. */
+	for (let attempt = 0; attempt < 6; attempt++) {
+		parsed = parse_curl(run(cmd));
+		if (parsed.status != 0 || parsed.rc == 28)
+			break;
+		if (!was_alive) {
+			if (attempt == 0)
+				api_start();
+			/* busybox sleep rejects fractions on this target. */
+			system('sleep 1');
+			continue;
 		}
+		if (method != 'GET' || attempt >= 2)
+			break;
+		system('sleep 1');
 	}
-	const status = int(code);
+	const status = parsed.status;
+	const data = parsed.data;
 	if (status >= 200 && status < 300)
 		return { status: status, data: data };
-	return {
-		status: status,
-		data: data,
-		error: (type(data) === 'object' && data != null && data.error) ? data.error :
-			(status == 0 ? 'cannot reach flclash-api (service not running?)' : 'HTTP ' + status)
-	};
+
+	const down = (status == 0) && !api_alive();
+	const error = (type(data) === 'object' && data != null && data.error) ? data.error :
+		(status == 0
+			? (down
+				? 'flclash-api is not running; start it from the Status page or run /etc/init.d/flclash start'
+				: (parsed.rc == 28
+					? 'flclash-api did not answer within 25 s (busy with a long task); try again in a moment'
+					: 'flclash-api did not answer (starting up or restarting); try again in a moment'))
+			: 'HTTP ' + status);
+	const out = { status: status, data: data, error: error };
+	/* Structured hint so the LuCI views can show an inline banner instead of
+	 * treating every poll as a user-facing failure. */
+	if (down)
+		out.api_down = true;
+	return out;
 }
 
 function api_get(path) {

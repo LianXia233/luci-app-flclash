@@ -1062,3 +1062,30 @@ msgstr "合法 MAC 地址"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "valid port or port range"
 msgstr "合法端口或端口段"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Cannot reach flclash-api."
+msgstr "无法连接 flclash-api。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The control service is stopped. It is started automatically; if this persists, open the Status page and press \"Restart service\"."
+msgstr "控制服务已停止。系统会自动尝试启动；若持续如此，请到状态页点击“重启服务”。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The backend is busy or restarting. The list refreshes automatically."
+msgstr "后端正忙或正在重启，列表会自动刷新。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Retry"
+msgstr "重试"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Choose a local file"
+msgstr "选择本地文件"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Pick a Clash/mihomo YAML, a sing-box JSON or a node-link list. The file is read in the browser; only its text is imported."
+msgstr "选择 Clash/mihomo YAML、sing-box JSON 或节点链接列表。文件只在浏览器内读取，仅导入其文本内容。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The selected file is larger than 8 MiB."
+msgstr "所选文件超过 8 MiB。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Loaded %s (%s)."
+msgstr "已加载 %s（%s）。"
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Failed to read the selected file."
+msgstr "读取所选文件失败。"

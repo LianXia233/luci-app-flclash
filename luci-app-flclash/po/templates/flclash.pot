@@ -1062,3 +1062,30 @@ msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "valid port or port range"
 msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Cannot reach flclash-api."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The control service is stopped. It is started automatically; if this persists, open the Status page and press \"Restart service\"."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The backend is busy or restarting. The list refreshes automatically."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Retry"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Choose a local file"
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Pick a Clash/mihomo YAML, a sing-box JSON or a node-link list. The file is read in the browser; only its text is imported."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "The selected file is larger than 8 MiB."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Loaded %s (%s)."
+msgstr ""
+#: # htdocs/luci-static/resources/view/flclash/profiles.js
+msgid "Failed to read the selected file."
+msgstr ""

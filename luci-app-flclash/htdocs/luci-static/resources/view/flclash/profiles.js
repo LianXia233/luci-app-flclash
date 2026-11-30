@@ -74,7 +74,11 @@ return view.extend({
 	},
 
 	render: function (data) {
-		const state = { profiles: (data && data.profiles) || [], busy: false };
+		const state = {
+			profiles: (data && data.profiles) || [],
+			busy: false,
+			error: (data && data.error) ? data : null
+		};
 
 		const tbody = E('tbody', {});
 		/* Kept as a node so paint() can refresh the count too: it was rendered
@@ -92,6 +96,38 @@ return view.extend({
 		]);
 
 		const controller = this;
+
+		/* Backend failures are shown inline, not as a toast on every poll: this
+		 * page refreshes every 10 s, and a stopped/restarting flclash-api used
+		 * to bury the UI under an endless stream of notifications. Explicit
+		 * user actions still raise a toast; background refreshes only paint
+		 * this banner. */
+		const apiNotice = E('div', {
+			'class': 'cbi-section',
+			'style': 'display:none;margin:0 0 10px;padding:10px 12px;border-left:3px solid #d9534f;background:rgba(217,83,79,.08)'
+		});
+
+		function paintApiNotice(res) {
+			state.error = (res && res.error) ? res : null;
+			if (!state.error) {
+				apiNotice.style.display = 'none';
+				dom.content(apiNotice, '');
+				return;
+			}
+			apiNotice.style.display = '';
+			dom.content(apiNotice, [
+				E('strong', {}, _('Cannot reach flclash-api.')),
+				' ',
+				E('span', {}, state.error.api_down
+					? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+					: _('The backend is busy or restarting. The list refreshes automatically.')),
+				' ',
+				E('button', {
+					'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(controller, () => refresh(true))
+				}, [ _('Retry') ])
+			]);
+		}
 
 		/* 顶部切换配置：下拉只负责选择，点“应用”才真正切换，符合 LuCI
 		 * “改动靠保存/应用提交”的约定（这里是一个显式的动作按钮）。 */
@@ -203,14 +239,21 @@ return view.extend({
 			paintActive();
 		}
 
-		function refresh() {
+		function refresh(toast) {
 			return Promise.resolve(fc.profiles()).then((res) => {
-				if (res && res.error)
-					throw new Error(res.error);
+				if (res && res.error) {
+					paintApiNotice(res);
+					if (toast)
+						fc.notifyError(res.error);
+					return;
+				}
+				paintApiNotice(null);
 				state.profiles = (res && res.profiles) || [];
 				paint();
 			}).catch((error) => {
-				fc.notifyError(error);
+				paintApiNotice({ error: (error && error.message) || String(error) });
+				if (toast)
+					fc.notifyError(error);
 			});
 		}
 
@@ -287,9 +330,49 @@ return view.extend({
 		function openImportLocal() {
 			const nameInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'placeholder': 'local.yaml' });
 			const textArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 14, 'style': 'width:100%;font-family:monospace', 'placeholder': 'Clash YAML or share links, one per line' });
+			const fileInput = E('input', {
+				'type': 'file',
+				'class': 'cbi-input-file',
+				'accept': '.yaml,.yml,.json,.txt,.conf,.ini,text/plain,application/json,application/x-yaml'
+			});
+			const fileNote = E('small', { 'class': 'cbi-section-descr' },
+				_('Pick a Clash/mihomo YAML, a sing-box JSON or a node-link list. The file is read in the browser; only its text is imported.'));
+
+			/* Local import means "a file on this computer": typing a huge YAML
+			 * into the textarea is not practical. Reading it here (FileReader)
+			 * keeps the API contract unchanged — the backend still receives
+			 * plain text, no multipart upload path and no temp file. */
+			function loadFile(file) {
+				if (!file)
+					return;
+				if (file.size > 8 * 1024 * 1024) {
+					fc.notifyError(_('The selected file is larger than 8 MiB.'));
+					fileInput.value = '';
+					return;
+				}
+				const reader = new FileReader();
+				reader.onload = () => {
+					textArea.value = String(reader.result || '');
+					if (!nameInput.value.trim() && file.name)
+						nameInput.value = file.name;
+					dom.content(fileNote, _('Loaded %s (%s).').format(file.name || '', fc.fmtBytes(file.size)));
+				};
+				reader.onerror = () => fc.notifyError(_('Failed to read the selected file.'));
+				reader.readAsText(file);
+			}
+
+			fileInput.addEventListener('change', () => loadFile(fileInput.files && fileInput.files[0]));
+			textArea.addEventListener('dragover', (ev) => ev.preventDefault());
+			textArea.addEventListener('drop', (ev) => {
+				ev.preventDefault();
+				loadFile(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]);
+			});
+
 			ui.showModal(_('Import local profile'), [
 				E('div', { 'class': 'flclash-import-form' }, [
 					formField(_('Name'), nameInput),
+					formField(_('Choose a local file'), fileInput),
+					fileNote,
 					formField(_('Content'), textArea),
 					E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
 				]),
@@ -415,13 +498,14 @@ return view.extend({
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
 			}, _('Update all')),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, _('Refresh'))
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh(true)) }, _('Refresh'))
 			]),
 			E('span', { 'class': 'flclash-fill' }),
 			countLabel
 		]);
 
 		paint();
+		paintApiNotice(state.error);
 		poll.add(refresh, 10);
 
 		return E('div', { 'class': 'cbi-map' }, [
@@ -429,6 +513,7 @@ return view.extend({
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
+			apiNotice,
 			E('div', { 'class': 'flclash-toolbar' }, [
 				E('strong', { 'style': 'margin-right:8px' }, _('当前配置')),
 				activeSelect,

@@ -257,14 +257,35 @@
       ui.openSheet('本地导入 YAML',
         '<div class="field"><label for="local-name">名称</label>' +
           '<input id="local-name" class="input" type="text" placeholder="本地配置" autocomplete="off"></div>' +
+        '<div class="field"><label for="local-file">选择本地文件（可选）</label>' +
+          '<input id="local-file" class="input" type="file" accept=".yaml,.yml,.json,.txt,.conf,.ini,text/plain,application/json,application/x-yaml"></div>' +
         '<div class="field"><label for="local-text">YAML / 分享链接内容</label>' +
-          '<textarea id="local-text" class="input dns-area editor-area" rows="12" spellcheck="false" placeholder="粘贴 Clash/mihomo YAML 或节点链接列表"></textarea></div>' +
-        '<p class="sheet-note">内容仅保存在路由器本地,不会联网下载;导入后可在列表中启用。</p>' +
+          '<textarea id="local-text" class="input dns-area editor-area" rows="12" spellcheck="false" placeholder="选择上面的文件，或粘贴 Clash/mihomo YAML / 节点链接列表"></textarea></div>' +
+        '<p class="sheet-note">文件只在浏览器里读取，内容仅保存在路由器本地,不会联网下载;导入后可在列表中启用。</p>' +
         '<div class="sheet-actions"><button class="btn" data-cancel type="button">取消</button>' +
         '<button class="btn is-primary" data-confirm type="button">导入</button></div>',
         function (body, close, helpers) {
           const nameInput = ui.$('#local-name', body);
           const textInput = ui.$('#local-text', body);
+          const fileInput = ui.$('#local-file', body);
+          /* 本地导入的常见入口是电脑上的 config.yaml：选文件即填入下方文本框，
+           * 后端仍然只接收纯文本，不新增上传接口。 */
+          fileInput.addEventListener('change', function () {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+            if (file.size > 8 * 1024 * 1024) {
+              ui.toast('文件超过 8 MiB', 'error');
+              fileInput.value = '';
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = function () {
+              textInput.value = String(reader.result || '');
+              if (!nameInput.value.trim() && file.name) nameInput.value = file.name;
+            };
+            reader.onerror = function () { ui.toast('读取文件失败', 'error'); };
+            reader.readAsText(file);
+          });
           ui.$('[data-cancel]', body).addEventListener('click', close);
           ui.$('[data-confirm]', body).addEventListener('click', function () {
             const text = (textInput.value || '').trim();
