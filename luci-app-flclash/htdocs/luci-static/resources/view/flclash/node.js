@@ -34,16 +34,54 @@ function delayChip(node) {
 	return E('span', { 'class': 'label ' + cls }, _('%d ms').format(value));
 }
 
+/* 只解析订阅 YAML 里 proxies: 段的 name/type，用来在不动当前运行配置的前提下
+ * 预览其它订阅有哪些节点。订阅基本都是块式写法，另兼容 `- {name: x, type: y}`。 */
+function parseYamlProxies(text) {
+	const out = [];
+	let inProxies = false;
+	let cur = null;
+	const push = () => { if (cur) out.push(cur); cur = null; };
+	for (const raw of String(text || '').split('\n')) {
+		const line = raw.replace(/\r$/, '');
+		if (/^proxies:\s*$/.test(line)) { inProxies = true; continue; }
+		if (!inProxies)
+			continue;
+		if (/^[A-Za-z0-9_-]+:\s*$/.test(line)) { inProxies = false; push(); continue; }
+		const inline = line.match(/^\s*-\s*\{(.*)\}\s*$/);
+		if (inline) {
+			push();
+			const name = inline[1].match(/name:\s*['"]?([^,'"]+)/);
+			const type = inline[1].match(/type:\s*['"]?([A-Za-z0-9_-]+)/);
+			cur = { name: name ? name[1].trim() : '', type: type ? type[1] : '' };
+			continue;
+		}
+		const name = line.match(/^\s*-\s*name:\s*(.*)$/);
+		if (name) { push(); cur = { name: name[1].trim().replace(/^["']|["']$/g, ''), type: '' }; continue; }
+		const type = line.match(/^\s*type:\s*(.*)$/);
+		if (type && cur && !cur.type) cur.type = type[1].trim().replace(/^["']|["']$/g, '');
+	}
+	push();
+	return out.filter((n) => n.name);
+}
+
 return view.extend({
 	load: function () {
-		return L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false });
+		return Promise.all([
+			L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false }),
+			L.resolveDefault(fc.profiles(), { profiles: [] })
+		]);
 	},
 
 	render: function (data) {
+		const live = (data && data[0]) || {};
+		const profs = (data && data[1]) || {};
 		const state = {
-			groups: (data && data.groups) || [],
-			nodes: (data && data.nodes) || [],
-			running: !!(data && data.running),
+			groups: live.groups || [],
+			nodes: live.nodes || [],
+			running: !!live.running,
+			profiles: profs.profiles || [],
+			view: null,
+			profileNodes: null,
 			active: null,
 			keyword: '',
 			sortByDelay: false,
@@ -54,6 +92,7 @@ return view.extend({
 		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
 		const nodeBody = E('tbody');
 		const summary = E('small');
+		const profileSelect = E('select', { 'class': 'cbi-input-select' });
 
 		const table = E('table', { 'class': 'table flclash-table flclash-node-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
@@ -129,6 +168,10 @@ return view.extend({
 		}
 
 		function paintNodes() {
+			if (state.view) {
+				paintProfileNodes();
+				return;
+			}
 			const nodes = visibleNodes();
 			dom.content(summary, _('Showing %d of %d nodes').format(nodes.length, state.nodes.length));
 			if (!state.running) {
@@ -171,12 +214,79 @@ return view.extend({
 			}));
 		}
 
+		function paintProfiles() {
+			const options = [ E('option', { 'value': '', 'selected': state.view ? null : 'selected' },
+				_('Running config (live)')) ];
+			for (const profile of state.profiles) {
+				options.push(E('option', {
+					'value': profile.id,
+					'selected': state.view === profile.id ? 'selected' : null
+				}, (profile.name || profile.id) + (profile.active ? '  (' + _('In use') + ')' : '')));
+			}
+			dom.content(profileSelect, options);
+		}
+
+		/* 查看非当前配置的节点：只读展示，另外提供“切到这个配置”。 */
+		function paintProfileNodes() {
+			const nodes = state.profileNodes || [];
+			dom.content(summary, nodes.length
+				? _('%d nodes in this profile').format(nodes.length)
+				: _('Loading…'));
+			if (!nodes.length) {
+				dom.content(nodeBody, E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': 5 }, _('No nodes parsed from this profile.'))
+				]));
+				return;
+			}
+			dom.content(nodeBody, nodes.map((node) => E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, E('strong', {}, node.name)),
+				E('td', { 'class': 'td' }, node.type || '—'),
+				E('td', { 'class': 'td' }, '—'),
+				E('td', { 'class': 'td' }, '—'),
+				E('td', { 'class': 'td flclash-actions' }, [
+					E('div', { 'class': 'flclash-actions-inner' }, [
+						E('button', {
+							'class': 'btn cbi-button cbi-button-positive',
+							'click': ui.createHandlerFn(controller, () => runAction(
+								() => fc.run(fc.applyProfile, { id: state.view }, 180000)))
+						}, [ _('Use this profile') ])
+					])
+				])
+			])));
+		}
+
+		function switchView(id) {
+			state.view = id || null;
+			state.profileNodes = null;
+			if (state.view) {
+				const profile = state.profiles.find((p) => p.id === state.view);
+				if (profile && profile.active) {
+					state.view = null;
+					paint();
+					return;
+				}
+			}
+			paint();
+			if (!state.view)
+				return;
+			fc.run(fc.profileRaw, { id: state.view }, 30000).then((res) => {
+				state.profileNodes = parseYamlProxies(res && res.text);
+				paint();
+			}).catch((error) => {
+				fc.notifyError(error);
+				paint();
+			});
+		}
+
 		function paint() {
 			paintGroups();
+			paintProfiles();
 			paintNodes();
 		}
 
 		function refresh() {
+			if (state.view)
+				return Promise.resolve();
 			return Promise.resolve(fc.proxies()).then((res) => {
 				if (res && res.error)
 					throw new Error(res.error);
@@ -210,7 +320,9 @@ return view.extend({
 			})
 		});
 
+		profileSelect.addEventListener('change', ui.createHandlerFn(this, (ev) => switchView(ev.target.value)));
 		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
+			profileSelect,
 			search,
 			E('div', { 'class': 'flclash-actions-inner' }, [
 			E('button', {

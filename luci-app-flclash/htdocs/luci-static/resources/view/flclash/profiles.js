@@ -93,6 +93,28 @@ return view.extend({
 
 		const controller = this;
 
+		/* 快速切换：顶部下拉直接选“当前使用的配置”，不必到每行里找按钮。 */
+		const activeSelect = E('select', {
+			'class': 'cbi-input-select',
+			'change': ui.createHandlerFn(controller, (ev) => {
+				const id = ev.target.value;
+				if (!id)
+					return Promise.resolve();
+				return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'));
+			})
+		});
+
+		function paintActive() {
+			const options = [ E('option', { 'value': '', 'selected': state.profiles.some((p) => p.active) ? null : 'selected' }, _('— none —')) ];
+			for (const profile of state.profiles) {
+				options.push(E('option', {
+					'value': profile.id,
+					'selected': profile.active ? 'selected' : null
+				}, (profile.name || profile.id) + (profile.active ? '  ✓' : '')));
+			}
+			dom.content(activeSelect, options);
+		}
+
 		function runAction(fn, okMessage, recheck) {
 			if (state.busy)
 				return Promise.resolve();
@@ -173,6 +195,7 @@ return view.extend({
 			}
 			dom.content(tbody, rows);
 			dom.content(countLabel, _('%d profiles').format(state.profiles.length));
+			paintActive();
 		}
 
 		function refresh() {
@@ -401,6 +424,10 @@ return view.extend({
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
+			E('div', { 'class': 'flclash-toolbar' }, [
+				E('strong', { 'style': 'margin-right:8px' }, _('Active profile')),
+				activeSelect
+			]),
 			toolbar,
 			E('div', { 'class': 'cbi-section' }, [ table ])
 		]);
