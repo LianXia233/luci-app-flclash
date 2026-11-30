@@ -182,24 +182,35 @@ function manualNodePicker(state, controller) {
 			profSel.value = active.id;
 	}
 
-	profSel.addEventListener('change', () => {
-		const id = profSel.value;
-		const profile = profiles.find((p) => p.id === id);
-		if (!profile || profile.active)
-			return;
-		fc.notifyOk(_('正在切换到配置 %s…').format(profile.name || profile.id));
-		Promise.resolve(fc.run(fc.applyProfile, { id: id }, 180000))
-			.then(() => fc.proxies())
-			.then((res) => {
-				update(res);
-				return fc.profiles();
-			})
-			.then((res) => {
-				profiles = (res && res.profiles) || [];
-				paintProfiles();
-			})
-			.catch((error) => fc.notifyError(error));
-	});
+	/* 下拉只改变选择，不落盘：切换配置是一个显式动作，交给旁边的按钮，
+	 * 其余表单项仍旧只在“保存并应用”时提交。 */
+	const profBtn = E('button', {
+		'class': 'btn',
+		'click': ui.createHandlerFn(controller, () => {
+			const id = profSel.value;
+			const profile = profiles.find((p) => p.id === id);
+			if (!profile) {
+				fc.notifyError(_('请先选择一个配置。'));
+				return Promise.resolve();
+			}
+			if (profile.active) {
+				fc.notifyOk(_('该配置已在运行。'));
+				return Promise.resolve();
+			}
+			fc.notifyOk(_('正在切换到配置 %s…').format(profile.name || profile.id));
+			return Promise.resolve(fc.run(fc.applyProfile, { id: id }, 180000))
+				.then(() => fc.proxies())
+				.then((res) => {
+					update(res);
+					return fc.profiles();
+				})
+				.then((res) => {
+					profiles = (res && res.profiles) || [];
+					paintProfiles();
+				})
+				.catch((error) => fc.notifyError(error));
+		})
+	}, [ _('切换') ]);
 
 	function groupByName(name) {
 		return pickerGroups(current).find((g) => g.name === name) || null;
@@ -288,6 +299,7 @@ function manualNodePicker(state, controller) {
 		element: E('div', { 'class': 'flclash-toolbar', 'style': 'gap:8px;margin:0' }, [
 			E('span', { 'class': 'cbi-section-descr' }, _('配置')),
 			profSel,
+			profBtn,
 			E('span', { 'class': 'cbi-section-descr' }, _('Proxy group')),
 			groupSel,
 			E('span', { 'class': 'cbi-section-descr' }, _('Node')),

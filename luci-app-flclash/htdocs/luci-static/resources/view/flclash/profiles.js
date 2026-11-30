@@ -93,16 +93,21 @@ return view.extend({
 
 		const controller = this;
 
-		/* 快速切换：顶部下拉直接选“当前使用的配置”，不必到每行里找按钮。 */
-		const activeSelect = E('select', {
-			'class': 'cbi-input-select',
-			'change': ui.createHandlerFn(controller, (ev) => {
-				const id = ev.target.value;
+		/* 顶部切换配置：下拉只负责选择，点“应用”才真正切换，符合 LuCI
+		 * “改动靠保存/应用提交”的约定（这里是一个显式的动作按钮）。 */
+		const activeSelect = E('select', { 'class': 'cbi-input-select' });
+		const activeApplyBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(controller, () => {
+				const id = activeSelect.value;
 				if (!id)
-					return Promise.resolve();
+					return Promise.resolve(fc.notifyError(_('请先选择一个配置。')));
+				const profile = state.profiles.find((p) => p.id === id);
+				if (profile && profile.active)
+					return Promise.resolve(fc.notifyOk(_('该配置已在运行。')));
 				return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'));
 			})
-		});
+		}, [ _('应用') ]);
 
 		function paintActive() {
 			const options = [ E('option', { 'value': '', 'selected': state.profiles.some((p) => p.active) ? null : 'selected' }, _('— none —')) ];
@@ -425,8 +430,9 @@ return view.extend({
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
 			E('div', { 'class': 'flclash-toolbar' }, [
-				E('strong', { 'style': 'margin-right:8px' }, _('Active profile')),
-				activeSelect
+				E('strong', { 'style': 'margin-right:8px' }, _('当前配置')),
+				activeSelect,
+				activeApplyBtn
 			]),
 			toolbar,
 			E('div', { 'class': 'cbi-section' }, [ table ])
