@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.31
+PKG_VERSION:=1.6.32
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -111,20 +111,23 @@ define Package/$(PKG_NAME)/postinst
 	#   b) LuCI 的 5 个视图模块：拷成带版本的文件名，并改写菜单 path；
 	#   c) 第三张样式表 flclash.css：在版本化副本里给 link 追加 ?v=。
 	ver='$(PKG_VERSION)-r$(PKG_RELEASE)'
+	# LuCI 把模块名里的 '.' 当路径分隔符（a.b -> a/b），所以带点号的版本号会
+	# 变成 client_1/6/31-r1.js 而 404；文件名/菜单路径统一用下划线版标签。
+	tag=$$(echo "$$ver" | tr '.' '_')
 	if [ -f /www/flclash/index.html ]; then
 		sed -i "s/__FLCLASH_VER__/$$ver/g" /www/flclash/index.html
 	fi
 	vdir=/www/luci-static/resources/view/flclash
 	if [ -d "$$vdir" ]; then
 		for m in client profiles node advanced status; do
-			[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$ver.js"
+			[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$tag.js"
 		done
-		find "$$vdir" -name '*_[0-9]*.js' ! -name "*_$$ver.js" -delete 2>/dev/null
-		for f in "$$vdir"/*_"$$ver".js; do
+		find "$$vdir" -name '*_[0-9]*.js' ! -name "*_$$tag.js" -delete 2>/dev/null
+		for f in "$$vdir"/*_"$$tag".js; do
 			[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"
 		done
 		mj=/usr/share/luci/menu.d/luci-app-flclash.json
-		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$ver\"#g" "$$mj"
+		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$tag\"#g" "$$mj"
 	fi
 	exit 0
 }
