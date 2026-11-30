@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.33
+PKG_VERSION:=1.6.34
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -122,7 +122,12 @@ define Package/$(PKG_NAME)/postinst
 		for m in client profiles node advanced status; do
 			[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$tag.js"
 		done
-		find "$$vdir" -name '*_[0-9]*.js' ! -name "*_$$tag.js" -delete 2>/dev/null
+		# busybox 的 find 没有 -delete，用 shell 循环清理旧版本副本
+		for old in "$$vdir"/*_[0-9]*.js; do
+			[ -f "$$old" ] || continue
+			case "$$old" in *_"$$tag".js) continue ;; esac
+			rm -f "$$old"
+		done
 		for f in "$$vdir"/*_"$$tag".js; do
 			[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"
 		done

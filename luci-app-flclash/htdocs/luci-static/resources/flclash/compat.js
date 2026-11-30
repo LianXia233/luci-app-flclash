@@ -17,7 +17,7 @@
 'use strict';
 'require baseclass';
 
-var FLCLASH_UI_VERSION = '1.6.33';
+var FLCLASH_UI_VERSION = '1.6.34';
 
 (function () {
 	if (typeof L === 'undefined' || !L || !L.env)
