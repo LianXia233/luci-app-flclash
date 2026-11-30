@@ -38,7 +38,10 @@ window.FlClashConfig = (function () {
     if (!candidate) return fallback;
     try {
       const url = new URL(candidate, window.location.href);
-      if (url.host !== window.location.host) {
+      /* Compare the hostname, not host: host carries the port, so the API on
+       * the same router but its own port (:9098) used to be rejected as a
+       * foreign host and silently replaced by a relative base that 404s. */
+      if (url.hostname !== window.location.hostname) {
         console.warn('flclash: ignoring cross-host ?api= target ' + url.host);
         return fallback;
       }
@@ -48,8 +51,21 @@ window.FlClashConfig = (function () {
     }
   }
 
+  /* The package also ships this UI under /www so uhttpd can serve it on :80
+   * next to LuCI. There the relative base points at a path only the API port
+   * answers, so every call would 404. Offer the dedicated port on the same
+   * host as a one-shot fallback; ?api= and FLCLASH_API_BASE still win. */
+  function fallbackApiBase() {
+    const port = window.location.port;
+    if (port && port !== '80' && port !== '443') return '';
+    const apiPort = Number(window.FLCLASH_API_PORT) || 9098;
+    if (String(apiPort) === port) return '';
+    return window.location.protocol + '//' + window.location.hostname + ':' + apiPort + '/flclash/api';
+  }
+
   return {
     apiBase: resolveApiBase(params.get('api') || window.FLCLASH_API_BASE),
+    fallbackApiBase: fallbackApiBase,
     secret: secret,
     pollInterval: Number(window.FLCLASH_POLL_INTERVAL) || 2000,
     timeout: Number(window.FLCLASH_TIMEOUT) || 12000,

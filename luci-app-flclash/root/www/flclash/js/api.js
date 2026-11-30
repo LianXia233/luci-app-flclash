@@ -72,6 +72,16 @@ window.FlClashAPI = (function () {
       guard.done();
     }
 
+    if (response.status === 404 && attempt < 1) {
+      /* Served by uhttpd on :80: every API path 404s here. Move to the API
+       * port once and retry, so the same page works from either origin. */
+      const alt = (window.FlClashConfig && window.FlClashConfig.fallbackApiBase)
+        ? window.FlClashConfig.fallbackApiBase() : '';
+      if (alt && alt !== cfg.apiBase) {
+        cfg.apiBase = alt;
+        return request(path, options, attempt + 1);
+      }
+    }
     if (!response.ok) {
       if (response.status === 401) {
         /* Wrong or missing key is an auth problem, never "backend unreachable":
