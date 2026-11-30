@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.6.29
+PKG_VERSION:=1.6.30
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -69,6 +69,23 @@ define Package/$(PKG_NAME)/install
 	$(CP) $(PKG_BUILD_DIR)/htdocs/* $(1)/www/
 	$(INSTALL_DIR) $(1)/
 	$(CP) $(PKG_BUILD_DIR)/root/* $(1)/
+	# uhttpd 对静态文件只发 ETag、没有 Cache-Control，浏览器按启发式长期复用，
+	# 所以失效只能靠 URL 变化：
+	#   1) 静态 WebUI 的 2 张样式表 + 全部 JS：把 __FLCLASH_VER__ 换成版本号；
+	#   2) LuCI 视图模块：LuCI 给 <模块>.js 拼的是它自己的版本戳，本包升级不会变——
+	#      于是把模块拷贝成带版本的文件名并改写菜单 path，模块 URL 随之变化；
+	#   3) LuCI 的 flclash.css（第三张样式表）：在版本化副本里给 link 追加 ?v=。
+	ver="$(PKG_VERSION)-r$(PKG_RELEASE)"; \
+	sed -i "s/__FLCLASH_VER__/$$ver/g" $(1)/www/flclash/index.html; \
+	vdir=$(1)/www/luci-static/resources/view/flclash; \
+	for m in client profiles node advanced status; do \
+		[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$ver.js"; \
+	done; \
+	for f in "$$vdir"/*_"$$ver".js; do \
+		[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"; \
+	done; \
+	sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$ver\"#g" \
+		$(1)/usr/share/luci/menu.d/luci-app-flclash.json
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
 	[ ! -f $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo ] || \
 		$(INSTALL_DATA) $(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo \
@@ -95,12 +112,6 @@ define Build/Compile
 			$(PKG_BUILD_DIR)/lmo/flclash.zh-cn.lmo; \
 	else \
 		echo "po2lmo not available; shipping the CI-built .lmo from root/"; \
-	fi
-	# 缓存戳：静态页里的 js/css 带 ?v=__FLCLASH_VER__，安装包里替换成真实版本，
-	# 升级后浏览器不会再沿用旧的 api.js / views。
-	ver="$(PKG_VERSION)-r$(PKG_RELEASE)"; \
-	if [ -f $(PKG_BUILD_DIR)/root/www/flclash/index.html ]; then \
-		sed -i "s/__FLCLASH_VER__/$$ver/g" $(PKG_BUILD_DIR)/root/www/flclash/index.html; \
 	fi
 endef
 
