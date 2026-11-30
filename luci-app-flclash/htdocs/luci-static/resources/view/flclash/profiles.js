@@ -97,36 +97,62 @@ return view.extend({
 
 		const controller = this;
 
-		/* Backend failures are shown inline, not as a toast on every poll: this
-		 * page refreshes every 10 s, and a stopped/restarting flclash-api used
-		 * to bury the UI under an endless stream of notifications. Explicit
-		 * user actions still raise a toast; background refreshes only paint
-		 * this banner. */
+		/* Backend failures surface as a floating bubble, not an inline block:
+		 * the inline banner pushed the toolbar and table down on every failed
+		 * poll. It is also not a toast per poll — this page refreshes every
+		 * 10 s — so one bubble stays visible until the API recovers or the
+		 * user dismisses it. Explicit actions still raise a toast. */
+		let apiDismissed = false;
 		const apiNotice = E('div', {
-			'class': 'cbi-section',
-			'style': 'display:none;margin:0 0 10px;padding:10px 12px;border-left:3px solid #d9534f;background:rgba(217,83,79,.08)'
+			'class': 'flclash-api-bubble',
+			'role': 'status',
+			'style': 'display:none'
 		});
+
+		function hideApiNotice() {
+			apiNotice.style.display = 'none';
+		}
 
 		function paintApiNotice(res) {
 			state.error = (res && res.error) ? res : null;
 			if (!state.error) {
-				apiNotice.style.display = 'none';
-				dom.content(apiNotice, '');
+				apiDismissed = false;
+				hideApiNotice();
 				return;
 			}
-			apiNotice.style.display = '';
+			if (apiDismissed) {
+				hideApiNotice();
+				return;
+			}
+			const down = state.error.api_down || /is not running/i.test(state.error.error || '');
 			dom.content(apiNotice, [
-				E('strong', {}, _('Cannot reach flclash-api.')),
-				' ',
-				E('span', {}, (state.error.api_down || /is not running/i.test(state.error.error || ''))
-					? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
-					: _('The backend is busy or restarting. The list refreshes automatically.')),
-				' ',
+				E('div', { 'class': 'flclash-api-bubble-body' }, [
+					E('strong', {}, _('Cannot reach flclash-api.')),
+					E('div', {}, down
+						? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+						: _('The backend is busy or restarting. The list refreshes automatically.')),
+					E('div', { 'class': 'flclash-api-bubble-actions' }, [
+						E('button', {
+							'class': 'btn cbi-button',
+							'click': ui.createHandlerFn(controller, () => {
+								apiDismissed = false;
+								return refresh(true);
+							})
+						}, [ _('Retry') ])
+					])
+				]),
 				E('button', {
-					'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(controller, () => refresh(true))
-				}, [ _('Retry') ])
+					'class': 'flclash-api-bubble-close',
+					'title': _('Close'),
+					'aria-label': _('Close'),
+					'click': (ev) => {
+						ev.preventDefault();
+						apiDismissed = true;
+						hideApiNotice();
+					}
+				}, [ '×' ])
 			]);
+			apiNotice.style.display = '';
 		}
 
 		/* 顶部切换配置：下拉只负责选择，点“应用”才真正切换，符合 LuCI

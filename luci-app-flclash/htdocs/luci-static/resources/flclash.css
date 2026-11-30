@@ -897,3 +897,56 @@ table.flclash-table td.flclash-actions .btn {
 	max-width: none;
 	box-sizing: border-box;
 }
+
+/* Backend-error bubble: fixed to the viewport corner so a stopped
+ * flclash-api never pushes the page content around (the former inline
+ * banner did exactly that). Dismissable; reappears only after a recovery
+ * followed by a new failure. */
+.flclash-api-bubble {
+	position: fixed;
+	right: 16px;
+	bottom: 16px;
+	z-index: 1100;
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+	max-width: min(380px, calc(100vw - 32px));
+	padding: 10px 12px;
+	border: 1px solid rgba(217, 83, 79, .45);
+	border-radius: 10px;
+	background: var(--background-color-high, #fff);
+	color: var(--text-color, #222);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.flclash-api-bubble .flclash-api-bubble-body {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.flclash-api-bubble .flclash-api-bubble-actions {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	margin-top: 8px;
+}
+
+.flclash-api-bubble .flclash-api-bubble-close {
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	opacity: .6;
+	font-size: 16px;
+	line-height: 22px;
+	cursor: pointer;
+}
+
+.flclash-api-bubble .flclash-api-bubble-close:hover {
+	opacity: 1;
+}

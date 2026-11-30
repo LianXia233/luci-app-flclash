@@ -89,26 +89,57 @@ return view.extend({
 		};
 
 		const controller = this;
-		/* Poll failures stay inline: this page refreshes every 5 s and a
-		 * restarting flclash-api would otherwise raise a toast every 5 s. */
+		/* Poll failures stay in a floating bubble: this page refreshes every
+		 * 5 s, and a toast per poll (or an inline block that reflows the
+		 * table) is far worse than one small dismissable overlay. */
+		let apiDismissed = false;
 		const apiNotice = E('div', {
-			'class': 'cbi-section',
-			'style': 'display:none;margin:0 0 10px;padding:10px 12px;border-left:3px solid #d9534f;background:rgba(217,83,79,.08)'
+			'class': 'flclash-api-bubble',
+			'role': 'status',
+			'style': 'display:none'
 		});
+		function hideApiNotice() {
+			apiNotice.style.display = 'none';
+		}
 		function paintApiNotice(res) {
 			if (!res || !res.error) {
-				apiNotice.style.display = 'none';
-				dom.content(apiNotice, '');
+				apiDismissed = false;
+				hideApiNotice();
 				return;
 			}
-			apiNotice.style.display = '';
+			if (apiDismissed) {
+				hideApiNotice();
+				return;
+			}
+			const down = res.api_down || /is not running/i.test(res.error || '');
 			dom.content(apiNotice, [
-				E('strong', {}, _('Cannot reach flclash-api.')),
-				' ',
-				E('span', {}, (res.api_down || /is not running/i.test(res.error || ''))
-					? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
-					: _('The backend is busy or restarting. The list refreshes automatically.'))
+				E('div', { 'class': 'flclash-api-bubble-body' }, [
+					E('strong', {}, _('Cannot reach flclash-api.')),
+					E('div', {}, down
+						? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+						: _('The backend is busy or restarting. The list refreshes automatically.')),
+					E('div', { 'class': 'flclash-api-bubble-actions' }, [
+						E('button', {
+							'class': 'btn cbi-button',
+							'click': ui.createHandlerFn(controller, () => {
+								apiDismissed = false;
+								return refresh(true);
+							})
+						}, [ _('Retry') ])
+					])
+				]),
+				E('button', {
+					'class': 'flclash-api-bubble-close',
+					'title': _('Close'),
+					'aria-label': _('Close'),
+					'click': (ev) => {
+						ev.preventDefault();
+						apiDismissed = true;
+						hideApiNotice();
+					}
+				}, [ '×' ])
 			]);
+			apiNotice.style.display = '';
 		}
 		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
 		const nodeBody = E('tbody');
