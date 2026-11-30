@@ -158,11 +158,48 @@ function pickerMembers(state, group) {
 }
 
 function manualNodePicker(state, controller) {
+	const profSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
 	const groupSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
 	const nodeSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
 	const note = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:8px' });
 	let current = state || { groups: [], nodes: [] };
 	let groupName = null;
+	let profiles = [];
+
+	/* 节点列表只反映正在运行的那份配置；这里多给一个“配置”下拉：选了别的
+	 * 配置就先应用它，核心重载后自动刷新成那份配置的组和节点，再挑节点。 */
+	function paintProfiles() {
+		const options = [ E('option', { 'value': '' }, _('运行中的配置')) ];
+		for (const profile of profiles) {
+			options.push(E('option', {
+				'value': profile.id,
+				'selected': profile.active ? 'selected' : null
+			}, (profile.name || profile.id) + (profile.active ? '  ✓' : '')));
+		}
+		dom.content(profSel, options);
+		const active = profiles.find((p) => p.active);
+		if (active)
+			profSel.value = active.id;
+	}
+
+	profSel.addEventListener('change', () => {
+		const id = profSel.value;
+		const profile = profiles.find((p) => p.id === id);
+		if (!profile || profile.active)
+			return;
+		fc.notifyOk(_('正在切换到配置 %s…').format(profile.name || profile.id));
+		Promise.resolve(fc.run(fc.applyProfile, { id: id }, 180000))
+			.then(() => fc.proxies())
+			.then((res) => {
+				update(res);
+				return fc.profiles();
+			})
+			.then((res) => {
+				profiles = (res && res.profiles) || [];
+				paintProfiles();
+			})
+			.catch((error) => fc.notifyError(error));
+	});
 
 	function groupByName(name) {
 		return pickerGroups(current).find((g) => g.name === name) || null;
@@ -241,9 +278,16 @@ function manualNodePicker(state, controller) {
 	}, [ _('Apply') ]);
 
 	update(state);
+	paintProfiles();
+	Promise.resolve(fc.profiles()).then((res) => {
+		profiles = (res && res.profiles) || [];
+		paintProfiles();
+	}).catch(() => {});
 
 	return {
 		element: E('div', { 'class': 'flclash-toolbar', 'style': 'gap:8px;margin:0' }, [
+			E('span', { 'class': 'cbi-section-descr' }, _('配置')),
+			profSel,
 			E('span', { 'class': 'cbi-section-descr' }, _('Proxy group')),
 			groupSel,
 			E('span', { 'class': 'cbi-section-descr' }, _('Node')),
@@ -294,8 +338,8 @@ return view.extend({
 		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
 		 * 关闭时把模式退回 off，nft 规则随 state machine 一起下线。
 		 * 这是虚拟选项（UCI 里没有对应键），写入逻辑自己落到 proxy 段。 */
-		o = s.taboption('service', form.Flag, '_enable_proxy', _('Enable proxy'),
-			_('Take over LAN traffic through the relay once enabled. The takeover mode defaults to redirect.'));
+		o = s.taboption('service', form.Flag, '_enable_proxy', _('启用代理'),
+			_('开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。'));
 		o.default = '0';
 		o.rmempty = false;
 		o.cfgvalue = function () {
