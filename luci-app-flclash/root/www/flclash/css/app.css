@@ -153,14 +153,19 @@ svg { display: block; }
   position: relative;
   transition: background 0.22s var(--ease), color 0.22s var(--ease);
 }
-.rail-item .rail-label { font-size: 0px; letter-spacing: 0; }
-.rail-item:hover .rail-label { font-size: 10.5px; }
+.rail-item .rail-label {
+  font-size: 10.5px;
+  line-height: 1.1;
+  opacity: 0;
+  transition: opacity 0.18s var(--ease), color 0.18s var(--ease);
+}
+.rail-item:hover .rail-label { opacity: 1; }
 .rail-item:hover { color: var(--text); }
 .rail-item.is-active {
   color: var(--primary);
   background: var(--primary-soft);
 }
-.rail-item.is-active .rail-label { font-size: 10.5px; color: var(--primary); }
+.rail-item.is-active .rail-label { opacity: 1; color: var(--primary); }
 
 .rail-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .rail-version { font-size: 10px; color: var(--muted); opacity: 0.7; }
@@ -651,7 +656,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .ip-stack { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .ip-text {
   border: none; background: transparent;
-  font-size: 24px; font-weight: 800;
+  font-size: clamp(18px, 2.2vw, 24px); font-weight: 800;
   letter-spacing: 0.01em;
   color: var(--text);
   text-align: left;
@@ -834,9 +839,17 @@ table.data .c-chain { width: 18%; }
 table.data .c-up, table.data .c-down { width: 15%; }
 table.data .c-age { width: 11%; }
 table.data .c-rule { width: 26%; }
-table.data .c-type { width: 20%; }
-table.data .c-out { width: 22%; }
+table.data .c-type { width: 18%; }
+table.data .c-rule-main { width: 58%; }
+table.data .c-out { width: 24%; }
 table.data .c-act { width: 40px; }
+table.data .c-dns-time { width: 72px; }
+table.data .c-dns-domain { width: 26%; }
+table.data .c-dns-type { width: 64px; }
+table.data .c-dns-origin { width: 68px; }
+table.data .c-dns-result { width: 28%; }
+table.data .c-dns-source { width: 20%; }
+table.data .c-dns-elapsed { width: 70px; }
 table.data th {
   overflow: hidden;
   text-overflow: ellipsis;

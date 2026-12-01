@@ -149,9 +149,14 @@
 .log-level.warning, .log-level.warn { color: var(--warn); }
 .log-level.error { color: var(--bad); }
 .log-level.debug { color: var(--muted); }
-.log-msg { word-break: break-all; white-space: pre-wrap; }
+.log-msg { min-width: 0; flex: 1; word-break: break-all; white-space: pre-wrap; }
 
 /* ----------------------------------------------------------------- dns */
+
+.dns-note { font-size: 12px; color: var(--muted); margin: 2px 2px 0; line-height: 1.5; }
+.dns-resolve-input { flex: 1 1 180px; max-width: 240px; min-width: 0; }
+.dns-domain, .dns-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-result { word-break: break-all; white-space: normal !important; }
 
 .dns-history { display: flex; flex-direction: column; }
 .dns-row {
@@ -253,7 +258,8 @@
 @media (max-width: 560px) {
   .tool-grid { grid-template-columns: 1fr; }
   .profile-item { flex-direction: column; }
-  .profile-actions { flex-direction: row; }
+  .profile-actions { flex-direction: row; flex-wrap: wrap; }
+  .dns-resolve-input { max-width: none; }
   .node-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   /* Two-column cards are too narrow for the target-group hint; the group bar
    * above already carries that information. */

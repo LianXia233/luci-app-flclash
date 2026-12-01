@@ -24,17 +24,11 @@
     let rows = [];
 
     root.innerHTML =
-      '<style>' +
-        '.dns-domain{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-        '.dns-result{word-break:break-all;max-width:420px}' +
-        '.dns-source{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-        '.dns-note{font-size:12px;opacity:.6;margin:8px 2px}' +
-      '</style>' +
       '<div class="page-toolbar">' +
         '<div class="search">' + icon('search', 16) +
           '<input class="input" type="search" placeholder="过滤域名 / IP / 上游" aria-label="过滤 DNS 查询">' +
         '</div>' +
-        '<input class="input" data-role="resolve-name" type="text" placeholder="手动查询域名" style="max-width:230px">' +
+        '<input class="input dns-resolve-input" data-role="resolve-name" type="text" placeholder="手动查询域名">' +
         '<select class="select" data-role="resolve-type" aria-label="记录类型">' +
           '<option value="A">A</option><option value="AAAA">AAAA</option>' +
           '<option value="CNAME">CNAME</option><option value="TXT">TXT</option></select>' +
@@ -42,7 +36,7 @@
       '</div>' +
       '<div class="dns-note">查看本页时内核会临时开启 DNS 查询日志（debug），离开页面自动恢复；「发起」= 该解析使用的出站路径。</div>' +
       '<div class="seg-chips" data-role="tabs" role="tablist" aria-label="过滤"></div>' +
-      '<section class="card is-flush"><div data-role="table"></div></section>';
+      '<section class="card is-flush"><div class="table-wrap" data-role="table"></div></section>';
 
     const search = ui.$('[type="search"]', root);
     const tabsBar = ui.$('[data-role="tabs"]', root);
@@ -85,19 +79,19 @@
         return;
       }
       table.innerHTML = '<table class="data"><thead><tr>' +
-          '<th>时间</th><th>域名</th><th>类型</th><th>发起</th><th>结果</th><th>来源</th><th class="num">耗时</th>' +
+          '<th class="c-dns-time c-opt">时间</th><th class="c-dns-domain">域名</th><th class="c-dns-type">类型</th><th class="c-dns-origin c-opt">发起</th><th class="c-dns-result">结果</th><th class="c-dns-source c-opt">来源</th><th class="c-dns-elapsed num">耗时</th>' +
         '</tr></thead><tbody>' +
         list.map(function (row) {
           const cached = row.cached ? '<span class="chip">缓存</span> ' : '';
           const result = row.result ? ui.esc(row.result) : '—';
           return '<tr>' +
-            '<td class="muted">' + ui.esc(ui.clock(row.time)) + '</td>' +
-            '<td class="dns-domain" title="' + ui.esc(row.domain) + '">' + ui.esc(row.domain) + '</td>' +
-            '<td><span class="chip chip-plain">' + ui.esc(row.qtype || '—') + '</span></td>' +
-            '<td><span class="chip chip-plain">' + ui.esc(row.origin || '其他') + '</span></td>' +
-            '<td class="dns-result">' + cached + result + '</td>' +
-            '<td class="muted dns-source" title="' + ui.esc(row.source || '') + '">' + ui.esc(row.source || '—') + '</td>' +
-            '<td class="num">' + (row.elapsed || 0) + ' ms</td>' +
+            '<td class="c-dns-time c-opt muted">' + ui.esc(ui.clock(row.time)) + '</td>' +
+            '<td class="c-dns-domain dns-domain" title="' + ui.esc(row.domain) + '">' + ui.esc(row.domain) + '</td>' +
+            '<td class="c-dns-type"><span class="chip chip-plain">' + ui.esc(row.qtype || '—') + '</span></td>' +
+            '<td class="c-dns-origin c-opt"><span class="chip chip-plain">' + ui.esc(row.origin || '其他') + '</span></td>' +
+            '<td class="c-dns-result dns-result">' + cached + result + '</td>' +
+            '<td class="c-dns-source c-opt muted dns-source" title="' + ui.esc(row.source || '') + '">' + ui.esc(row.source || '—') + '</td>' +
+            '<td class="c-dns-elapsed num">' + (row.elapsed || 0) + ' ms</td>' +
           '</tr>';
         }).join('') + '</tbody></table>';
     }
