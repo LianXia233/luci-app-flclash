@@ -120,10 +120,16 @@ function valid_cidr4(value) {
 }
 
 function valid_cidr6(value) {
-	if (!match(value, /^[0-9A-Fa-f:.]+\/[0-9]{1,3}$/))
+	/* An IPv6 CIDR must be hex + colons. Accepting dots as well let
+	 * "999.999.999.999/64" through, and the value was then interpolated
+	 * into an `ip6 saddr` nft expression — the whole ruleset failed to
+	 * parse and the takeover silently never came up. */
+	const pair = match(value, /^(.+)\/([0-9]{1,3})$/);
+	if (pair == null)
 		return false;
-	const pair = split(value, '/');
-	return int(pair[1]) <= 128;
+	if (!match(pair[1], /^[0-9A-Fa-f:]+$/) || !match(pair[1], /:/))
+		return false;
+	return int(pair[2]) <= 128;
 }
 
 function valid_mac(value) {
@@ -216,16 +222,43 @@ function slice_safe(arr, start, end) {
 	return out;
 }
 
+/* Writes a file atomically with the given mode: the payload is written to a
+ * temporary sibling first, chmod'ed, then renamed over the target. Writing
+ * directly left a window in which the file was world-readable (0644 by
+ * default) before the chmod ran — for the API secret that window is a
+ * credential leak. */
+function write_file_secure(path, content, mode) {
+	const tmp = path + '.new';
+	if (writefile(tmp, content) == null)
+		return false;
+	if (system('chmod ' + (mode || '600') + ' ' + shquote(tmp)) != 0) {
+		system('rm -f ' + shquote(tmp));
+		return false;
+	}
+	if (system('mv -f ' + shquote(tmp) + ' ' + shquote(path)) != 0) {
+		system('rm -f ' + shquote(tmp));
+		return false;
+	}
+	return true;
+}
+
 function auth_conf() {
 	const secret = read_line(SECRET_FILE);
 	if (length(secret) < 16 || !match(secret, /^[A-Za-z0-9._~+\/=-]+$/))
 		return null;
 	if (system('mkdir -p /var/run/flclash') != 0)
 		return null;
-	if (writefile(CURL_CONF, 'header = "X-FlClash-Secret: ' + secret + '"\n') == null)
+	/* The curl config carries the secret: it must be 0600 from the moment it
+	 * exists, so it is written through a private temporary file. */
+	if (!write_file_secure(CURL_CONF, 'header = "X-FlClash-Secret: ' + secret + '"\n', '600'))
 		return null;
-	system('chmod 600 ' + CURL_CONF);
 	return CURL_CONF;
+}
+
+/* A unique suffix for a temporary file. urandom is used instead of a counter
+ * so two concurrent rpcd processes cannot pick the same name. */
+function unique_suffix() {
+	return trim(run('head -c 8 /dev/urandom | od -An -tx1 | tr -d " \\n"'));
 }
 
 function api_request(method, path, body, content_type, body_file) {
@@ -235,20 +268,28 @@ function api_request(method, path, body, content_type, body_file) {
 
 	let cmd = 'curl -sS --max-time 25 --connect-timeout 5 -K ' + shquote(conf) +
 		' -X ' + method + ' -w "\\n%{http_code}"';
+	/* The request body must go through a file (the secret may not appear in
+	 * argv). That file needs a unique name: ubus runs one ucode process per
+	 * request, so a fixed name let two concurrent RPCs overwrite each
+	 * other's body — a subscription URL could be sent as another request's
+	 * payload. The file is removed again as soon as curl is done. */
+	let body_tmp = null;
 	if (body_file != null) {
 		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/octet-stream')) +
 			' --data-binary ' + shquote('@' + body_file);
 	} else if (body != null) {
-		const tmp = RUN_DIR + '/.rpcd-body';
-		if (writefile(tmp, body) == null)
+		body_tmp = RUN_DIR + '/.rpcd-body.' + unique_suffix();
+		if (writefile(body_tmp, body) == null)
 			return { status: 0, data: null, error: 'failed to write the request body' };
-		system('chmod 600 ' + shquote(tmp));
+		system('chmod 600 ' + shquote(body_tmp));
 		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/json')) +
-			' --data-binary ' + shquote('@' + tmp);
+			' --data-binary ' + shquote('@' + body_tmp);
 	}
 	cmd += ' --url ' + shquote(API_BASE + path);
 
 	const raw = run(cmd);
+	if (body_tmp != null)
+		system('rm -f ' + shquote(body_tmp));
 	let lines = split(raw, '\n');
 	let code = '0';
 	if (length(lines) > 0) {
@@ -903,10 +944,12 @@ const methods = {
 		call: function () {
 			const secret = read_line(SECRET_FILE);
 			const n = length(secret);
+			/* Only the fact that a key exists is exposed, never a fragment
+			 * of it: this method lives in the read scope, which may be
+			 * granted to a read-only LuCI user. */
 			return {
 				configured: n >= 16,
-				length: n,
-				masked: (n >= 8) ? substr(secret, 0, 2) + '••••••' + substr(secret, n - 2) : ''
+				length: n
 			};
 		}
 	},
@@ -923,9 +966,12 @@ const methods = {
 				return { error: 'the key must be 16-64 characters' };
 			if (!match(secret, /^[A-Za-z0-9._~!@#$%^&*+=:,?\/-]+$/))
 				return { error: 'only letters, digits and ._~!@#$%^&*+=:,?/- are accepted' };
-			writefile(SECRET_FILE, secret);
-			system('chmod 600 ' + SECRET_FILE);
-			system('rm -f ' + JUMP_TOKENS);
+			/* A failed write must not be reported as a successful rotation:
+			 * the old secret would still be in force while the UI shows the
+			 * new one as active. */
+			if (!write_file_secure(SECRET_FILE, secret + '\n', '600'))
+				return { error: 'cannot write the secret file' };
+			system('rm -f ' + shquote(JUMP_TOKENS));
 			restart_api();
 			return {
 				ok: true,
@@ -1071,7 +1117,23 @@ const methods = {
 			const dns = (req != null && req.args != null) ? req.args.dns : null;
 			if (type(dns) !== 'object' || dns == null)
 				return { error: 'missing dns object' };
-			const res = api_body('/config', { dns: dns }, 'PUT');
+			/* Only the DNS keys the DNS page owns may be written. Passing the
+			 * object through verbatim let a caller inject any mihomo DNS
+			 * key (listen, fake-ip-range, …) that the UI never offers. */
+			const ALLOWED = [
+				'enhanced-mode', 'listen', 'ipv6', 'respect-rules',
+				'nameserver', 'default-nameserver', 'proxy-server-nameserver',
+				'direct-nameserver', 'direct-nameserver-follow-policy',
+				'fallback', 'fallback-filter', 'nameserver-policy',
+				'fake-ip-range', 'fake-ip-filter', 'prefer-h3', 'use-hosts',
+				'direct-nameserver-set', 'proxy-server-nameserver-set'
+			];
+			const filtered = {};
+			for (let key in dns) {
+				if (index(ALLOWED, key) >= 0)
+					filtered[key] = dns[key];
+			}
+			const res = api_body('/config', { dns: filtered }, 'PUT');
 			return task_result(res);
 		}
 	},
