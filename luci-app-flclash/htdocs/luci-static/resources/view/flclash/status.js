@@ -468,8 +468,12 @@ return view.extend({
 			const previousPanel = outboundNode.querySelector('details[data-flclash-trace]');
 			if (previousPanel)
 				traceExpanded = previousPanel.open;
+			/* `open` is a boolean attribute: setting it to false still leaves
+			 * the attribute present and the panel expanded. Set it explicitly
+			 * only when expanded, and never mirror the transient `toggle`
+			 * event fired while the freshly built node is inserted. */
 			const traceDetails = E('details', {
-				'data-flclash-trace': '1', 'open': traceExpanded, 'style': 'margin-top:8px'
+				'data-flclash-trace': '1', 'style': 'margin-top:8px'
 			}, [
 				E('summary', {}, _('Cloudflare trace 详情与解析')),
 				E('div', { 'style': 'opacity:.7;font-size:.9em;margin-top:6px' },
@@ -485,7 +489,10 @@ return view.extend({
 					}, 'https://www.cloudflare.com/cdn-cgi/trace')
 				])
 			]);
-			traceDetails.addEventListener('toggle', () => { traceExpanded = traceDetails.open; });
+			if (traceExpanded)
+				traceDetails.setAttribute('open', '');
+			else
+				traceDetails.removeAttribute('open');
 
 			dom.content(outboundNode, E('div', {}, [
 				E('div', { 'class': 'flclash-kv' }, [
