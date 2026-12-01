@@ -746,37 +746,49 @@ const methods = {
 			else
 				return { error: 'unknown test site' };
 
-			/* RTT = TCP connect (time_connect); real connection = TLS+HTTP
-			 * (time_appconnect > 0 and a usable HTTP status). time_total is
-			 * kept for diagnostics but no longer presented as RTT. */
+			/* RTT must reflect the real end-to-end round trip. Under transparent
+			 * proxy time_connect only measures the hop to the local proxy (~2ms),
+			 * so use time_appconnect (TLS handshake to the origin) instead, with
+			 * time_starttransfer (TTFB) as fallback for plain HTTP. time_connect
+			 * stays as a diagnostic field, never as the displayed latency. */
 			/* -o must be repeated per URL: a single -o only applies to the
 			 * first transfer, so later response bodies would pollute stdout. */
 			let cmd = 'curl -sS --max-time 8 --connect-timeout 5 -A "FlClash-LuCI"';
 			for (let name in names) {
 				const url = SITES[name];
-				cmd += ' -o /dev/null -w "%{url_effective} %{http_code} %{time_total} %{time_connect} %{time_appconnect}\\n"'
+				cmd += ' -o /dev/null -w "%{url_effective} %{http_code} %{time_total} %{time_connect} %{time_appconnect} %{time_starttransfer}\\n"'
 					+ ' ' + shquote(url + (index(url, '?') >= 0 ? '&' : '?') + 'flclash_probe=' + name);
 			}
 			const raw = run(cmd);
 			const by_site = {};
 			for (let line in split(raw, '\n')) {
-				const pair = match(line, /^([^ \t]+)[ \t]+([0-9]{3})[ \t]+([0-9.]+)[ \t]+([0-9.]+)[ \t]+([0-9.]+)/);
+				const pair = match(line, /^([^ \t]+)[ \t]+([0-9]{3})[ \t]+([0-9.]+)[ \t]+([0-9.]+)[ \t]+([0-9.]+)[ \t]+([0-9.]+)/);
 				if (!pair)
 					continue;
 				const marker = match(pair[1], /flclash_probe=([A-Za-z]+)/);
 				if (!marker)
 					continue;
 				const code = int(pair[2]);
-				const rtt = int(pair[4] * 1000);
-				const appconnect = pair[5] == null ? 0 : pair[5] * 1;
+				const total = pair[3] * 1;
+				const connect = pair[4] * 1;
+				const appconnect = pair[5] * 1;
+				const starttransfer = pair[6] * 1;
+				/* TLS handshake is one full origin round trip; a failed probe
+				 * reports 0 there. TTFB is the next best real value when TLS is
+				 * absent, but a timeout makes it equal total — not a latency. */
+				let rtt = appconnect > 0 ? appconnect : 0;
+				if (rtt == 0 && starttransfer > 0 && starttransfer < total)
+					rtt = starttransfer;
 				by_site[marker[1]] = {
 					site: marker[1],
 					result: (code >= 200 && code < 500) && appconnect > 0,
 					code: code,
-					rtt_ms: rtt,
-					latency_ms: rtt,
+					rtt_ms: int(rtt * 1000),
+					latency_ms: int(rtt * 1000),
+					connect_ms: int(connect * 1000),
 					appconnect_ms: int(appconnect * 1000),
-					total_ms: int(pair[3] * 1000)
+					ttfb_ms: int(starttransfer * 1000),
+					total_ms: int(total * 1000)
 				};
 			}
 			const results = [];
@@ -784,7 +796,8 @@ const methods = {
 				const r = by_site[name];
 				push(results, r ? r : {
 					site: name, result: false, timed_out: true,
-					rtt_ms: 0, latency_ms: 0, appconnect_ms: 0, total_ms: 0
+					rtt_ms: 0, latency_ms: 0, connect_ms: 0,
+					appconnect_ms: 0, ttfb_ms: 0, total_ms: 0
 				});
 			}
 			return { results: results };

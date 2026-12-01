@@ -320,9 +320,12 @@ return view.extend({
 			const elements = result ? connStatus[result.site] : null;
 			if (!elements)
 				return;
+			/* rtt_ms is the end-to-end TLS/HTTP round trip, not the local
+			 * proxy handshake. Show it only for a completed real connection. */
+			const ok = !!(result && result.result);
 			const rtt = result && (result.rtt_ms != null ? result.rtt_ms : result.latency_ms);
-			dom.content(elements.latency, rtt ? _('%d ms').format(rtt) : '-');
-			if (result && result.result) {
+			dom.content(elements.latency, ok && rtt > 0 ? _('%d ms').format(rtt) : '-');
+			if (ok) {
 				elements.state.style.setProperty('color', 'green');
 				dom.content(elements.state, _('Success'));
 			} else {
