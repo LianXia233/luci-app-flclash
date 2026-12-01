@@ -363,3 +363,33 @@
 **验证**：`cargo test` 110 passed；`status.js` node 语法检查通过；ucode 括号平衡与基线一致。实机部署后逐项验证见 14.5。
 
 **版本**：1.6.40 → 1.6.41（Makefile / Cargo.toml / Cargo.lock / compat.js 四处同步）。
+
+### 14.5 实机部署验证（2026-12-01）
+
+部署流程：备份三文件到 `/tmp/flclash_backup/pre_1641_...`（md5 校验，3.2M）→ 上传 → atomic replace + chmod 755 → `ucode -c` 通过 → `/etc/init.d/flclash restart` → watchdog `--arm/--ok`。
+
+| 验证项 | 结果 |
+| --- | --- |
+| 二进制 sha256（本地=设备） | `65803c01…1c0f84`，静态 aarch64，exec 位 `755` |
+| API 版本 | `apiVersion 1.6.41`（`/status` + `get_status` 双确认） |
+| 新进程 PID | flclash-api 12846 / mihomo 12845（旧 31379 已替换） |
+| SSH 端口 | 22（未改） |
+| br-lan / WiFi 桥接 | 192.168.10.1/24，phy0-ap0/phy1-ap0/eth1 成员不变 |
+| nft `inet flclash` | 4 链（prerouting_dns/tcp/udp、output_tcp） |
+| DNS 接管 | dnsmasq upstream `127.0.0.1#1053`、`noresolv=1` |
+| **下挂设备（netns 192.168.10.99）代理** | `code=200 ip=198.18.0.7 t=0.74s` |
+| **下挂设备 DNS** | www.google.com → 198.18.0.4（fake-ip 正常） |
+| **切节点后下挂新连接** | 2/2 `code=200` |
+| watchdog | CONFIRMED（SSH/LAN 全程保活） |
+
+**状态页 RPC 耗时**（优化前 → 后）：
+
+| RPC | 优化前 | 优化后 |
+| --- | --- | --- |
+| `get_status` | 220ms | 60ms |
+| `get_versions` | 625ms | ~105ms（mtime 缓存生效；rpcd 冷启 64ms） |
+| `get_health` | 189ms | 105ms |
+
+前端首屏从 status+versions+health+5×连通性+日志 ≈10 个串行 RPC 降为 status 1 个，其余 idle/低频执行；按钮操作不再被轮询饿死。
+
+**CI/发版**：commit `867ce25` 已推送 `main`；gitleaks（必需检查）+ Build APK/IPK 两个 workflow 已触发（GitHub 侧排队中）。release 二进制本地 sha256 `65803c01…1c0f84`。
