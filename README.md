@@ -4,13 +4,13 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.40-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.42-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/gitleaks.yml"><img alt="gitleaks" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/gitleaks.yml?style=flat-square&label=gitleaks"></a>
 
-[功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [透明代理](#透明代理状态机) · [配置](#配置项) · [API](#api-总览) · [构建](#构建) · [CI 与发布](#ci-与发布) · [兼容性](#兼容性与限制)
+[功能](#功能) · [近期亮点](#近期亮点1642) · [快速开始](#快速开始) · [架构](#架构) · [透明代理](#透明代理状态机) · [配置](#配置项) · [API](#api-总览) · [构建](#构建) · [CI 与发布](#ci-与发布) · [兼容性](#兼容性与限制)
 
 </div>
 
@@ -56,6 +56,18 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
+
+## 近期亮点（1.6.42）
+
+> [!NOTE]
+> `1.6.42` 在全栈安全加固（PR #2）基础上进一步完成了运行时性能、脚本超时保护与 WebUI 视觉动画打磨：
+
+| 维度 | 改进内容 |
+| --- | --- |
+| **安全加固** | 限制备份 gzip 流式解压上限防炸弹、禁止 `?secret=` URL 传参、核心报错多凭据脱敏、`webui_token` 收口至 `write` 作用域、消除临时文件竞态与 Shell 路径/注入风险 |
+| **性能与稳定性** | `singbox::convert()` 下沉 `spawn_blocking`；外部脚本（`proxy-rules.sh` / `geo-update.sh` / `init` / `dnsmasq`）统一硬超时 + `kill_on_drop`；UCI 读取按 `/etc/config/flclash` `mtime` 批量缓存；收窄 `st.hist` 与 `node_domains` 锁作用域 |
+| **WebUI 体验** | 自绘「娜娜莉」二次元猫娘动态 SVG 头像、双层轨道花瓣开关与心电状态图标、实时速率曲线脉冲信标与流动正弦波进度条、可展开/收起侧栏与 4 列仪表盘对齐修复 |
+| **LuCI 修复** | 修复 `client.js` 轮询注销 `controller` 未定义报错，补全表单按钮 `type="button"` 与页面切换定时器清理 |
 
 ## 快速开始
 
@@ -248,7 +260,7 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 ### Rust 桥（官方 Rust SDK）
 
 ```bash
-cd flclash-api && cargo test --locked       # 114 项单元/集成测试
+cd flclash-api && cargo test --locked       # 116 项单元/集成测试
 cargo build --release --locked --target aarch64-unknown-linux-musl --bins
 ```
 
@@ -272,7 +284,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.40`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.42`）。
 
 ### 密钥扫描（gitleaks）
 
@@ -313,11 +325,11 @@ git config core.hooksPath .githooks                                  # 启用提
 
 ## 验证
 
-仓库内可复现的检查（1.6.40 实测）：
+仓库内可复现的检查（1.6.42 实测）：
 
 | 检查 | 方式 | 结果 |
 | --- | --- | --- |
-| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **114 通过 / 0 失败** |
+| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **116 通过 / 0 失败** |
 | LuCI JS 语法 | `node --check` 六个视图 | 全部通过 |
 | POSIX/ash 语法 | busybox ash `sh -n`（实机 ImmortalWrt SNAPSHOT） | 10 个脚本全部通过 |
 | ucode 编译 | 实机 `ucode` 编译 `luci.flclash` | 通过（含运行期 const 修复） |
