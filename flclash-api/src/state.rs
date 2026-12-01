@@ -232,6 +232,22 @@ impl AppState {
         }
     }
 
+    /// Pushes the IP-refresh flag into the cached status immediately. REST
+    /// /status serves that snapshot for up to 3 s; without this, a click on
+    /// the refresh badge read the pre-click snapshot (false + old timestamp)
+    /// and the dashboard declared a failure before the lookup even started.
+    pub fn note_ip_refresh(&self, refreshing: bool) {
+        let mut value = (*self.snapshot()).clone();
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("ipRefreshing".into(), serde_json::json!(refreshing));
+            obj.insert(
+                "ipSampledAt".into(),
+                serde_json::json!(self.ip_sampled_at.load(Ordering::Relaxed)),
+            );
+        }
+        self.publish_snapshot(value);
+    }
+
     /// Marks the cached snapshot as just verified without re-publishing it.
     /// Used by the sampler when the payload is byte-identical.
     pub fn touch_snapshot(&self) {

@@ -519,10 +519,26 @@ static LOOKUP_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 /// Runs one full lookup now and records when it succeeded. Safe to call from
 /// several places: the chain is serialised, and the last successful sample wins.
 pub async fn refresh_now(st: &AppState) -> bool {
+    refresh_now_retry(st, 1).await
+}
+
+/// Like [`refresh_now`], but keeps `ipRefreshing` true across retries. A node
+/// that is mid url-test can fail the first chain; retrying here is what makes
+/// the dashboard's manual refresh button reliable instead of immediately
+/// falling back to the previous sample.
+pub async fn refresh_now_retry(st: &AppState, attempts: u8) -> bool {
     let lock = LOOKUP_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
     let _guard = lock.lock().await;
     st.ip_refreshing.store(true, std::sync::atomic::Ordering::Relaxed);
-    let ok = lookup_once(st).await;
+    st.note_ip_refresh(true);
+    let mut ok = false;
+    for attempt in 0..attempts.max(1) {
+        ok = lookup_once(st).await;
+        if ok || attempt + 1 >= attempts.max(1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
     if ok {
         st.ip_sampled_at.store(
             crate::events::now_millis() / 1000,
@@ -530,6 +546,9 @@ pub async fn refresh_now(st: &AppState) -> bool {
         );
     }
     st.ip_refreshing.store(false, std::sync::atomic::Ordering::Relaxed);
+    // Deliberately do not publish a snapshot here: at this point the atomics
+    // are fresh but `hist` has not been reflected by the caller yet. The
+    // manual handler / status sampler publishes the complete payload next.
     ok
 }
 

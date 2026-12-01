@@ -705,10 +705,12 @@
                 return;
               }
               if (!s.ipRefreshing) {
-                ui.toast('IP 刷新失败，沿用上次数据', 'error');
+                const at = Number(s.ipSampledAt || 0);
+                const time = at ? new Date(at * 1000).toLocaleTimeString() : '未知';
+                ui.toast('IP 刷新失败，暂保留 ' + time + ' 的数据；可再点一次重试', 'error');
                 return;
               }
-              if (++tries > 30) {
+              if (++tries > 100) {
                 ui.toast('IP 刷新仍在进行，可稍后查看', 'error');
                 return;
               }

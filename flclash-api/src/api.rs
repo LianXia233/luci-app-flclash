@@ -1041,14 +1041,21 @@ pub async fn status(State(st): State<Arc<AppState>>) -> Response {
 /// `ipRefreshing` in /status and repaints when `ipSampledAt` changes.
 pub async fn ipinfo_refresh(State(st): State<Arc<AppState>>) -> Response {
     if st.ip_refreshing.load(std::sync::atomic::Ordering::Relaxed) {
+        // A scheduled sample may be running with a snapshot that has not
+        // caught up yet; make the button show "refreshing", not a failure.
+        st.note_ip_refresh(true);
         return ok_json(json!({"ok": true, "running": true, "started": false}));
     }
     // Reserve the slot before spawning so a double click cannot queue two
     // chains while the first one is still starting.
     st.ip_refreshing.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Commit the flag to the cached /status snapshot before returning; REST
+    // serves that snapshot for 3 s and would otherwise report false + the old
+    // sample, which the dashboard interpreted as "refresh failed".
+    st.note_ip_refresh(true);
     let bg = st.clone();
     tokio::spawn(async move {
-        let ok = crate::ipinfo::refresh_now(&bg).await;
+        let ok = crate::ipinfo::refresh_now_retry(&bg, 3).await;
         // Publish the new sample (or the preserved stale one) immediately
         // instead of waiting for the next 2.5 s status sampler.
         crate::loops::refresh_snapshot(&bg).await;
