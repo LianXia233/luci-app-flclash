@@ -184,6 +184,16 @@
       if (data.nativeResult && data.nativeResult.records && data.nativeResult.records.length) {
         parts.push('记录 ' + data.nativeResult.records.join('；'));
       }
+      if (data.nativeResult && data.nativeResult.samples) {
+        const n = data.nativeResult;
+        parts.push('ICMP ' + n.received + '/' + n.sent + ' 包');
+        parts.push('平均 ' + n.avgMs + ' ms（' + n.minMs + '~' + n.maxMs + '）');
+        parts.push('抖动 ' + n.jitterMs + ' ms');
+        parts.push('丢包 ' + (Number(n.loss || 0) * 100).toFixed(0) + '%');
+      }
+      if (data.nativeResult && data.nativeResult.redirects) {
+        parts.push('重定向 ' + data.nativeResult.redirects + ' 次');
+      }
       resultBox.textContent = parts.join(' · ') || '成功（无分段数据）';
     }
 

@@ -114,7 +114,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - `cargo test`：126 项通过（含 10 项 probe 单测）。
 - 本地 mihomo（设备隧道）：4 节点批量成功，`SGP 71ms / HKG 105ms / TWN 145ms / USA 219ms`，总任务约 1.4s，P50 125ms、P90 196.8ms、P95 207.9ms。
 - 取消：并发 1、超时 5000，启动后立即取消，任务 `done`、`cancelled:true`，保留已完成结果。
-- 设备切换 sing-box 后同一引擎逐节点探测 4 节点成功（162/286/416ms 等），随后切回 mihomo。
+- 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增；但该设备上 sing-box outbound 连接节点服务器失败（日志 `dial tcp 155.103.116.238:32001: connect: no route to host`，`curl -x 7892` 被 reset），逐节点 `/delay` 返回 HTTP 503。引擎将 503 归一化为 `proxy_handshake_error`，未返回伪造延迟；切回 mihomo 后同一批量任务正常。该问题属于设备上的 sing-box outbound/路由环境，不是 Adapter 把不支持伪装成成功。
 - 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
 
 ## 6.1 设备实测补充（1.7.0 首包）
@@ -128,5 +128,5 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - ICMPv6 代码路径已实现，但当前设备/网络未做独立实机验证。
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
-- sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；设备切换后已验证可探测，但长期订阅更新后的 ID 变化需继续观察。
+- sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；设备切换后 Adapter 能完成识别、节点读取和错误归一化，但该设备 sing-box outbound 到节点服务器不可用，因此未取得真实 sing-box 延迟；长期订阅更新后的 ID 变化仍需观察。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
