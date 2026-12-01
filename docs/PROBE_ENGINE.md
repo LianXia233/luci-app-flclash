@@ -1,6 +1,6 @@
 # Rust Native Async Probe Engine — 源码审计与实现说明
 
-版本：`1.7.0`  
+版本：`1.7.1`
 审计时间：2026-12-02  
 项目：`luci-app-flclash`
 
@@ -114,10 +114,11 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - `cargo test`：126 项通过（含 10 项 probe 单测）。
 - 本地 mihomo（设备隧道）：4 节点批量成功，`SGP 71ms / HKG 105ms / TWN 145ms / USA 219ms`，总任务约 1.4s，P50 125ms、P90 196.8ms、P95 207.9ms。
 - 取消：并发 1、超时 5000，启动后立即取消，任务 `done`、`cancelled:true`，保留已完成结果。
-- 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增；但该设备上 sing-box outbound 连接节点服务器失败（日志 `dial tcp 155.103.116.238:32001: connect: no route to host`，`curl -x 7892` 被 reset），逐节点 `/delay` 返回 HTTP 503。引擎将 503 归一化为 `proxy_handshake_error`，未返回伪造延迟；切回 mihomo 后同一批量任务正常。该问题属于设备上的 sing-box outbound/路由环境，不是 Adapter 把不支持伪装成成功。
+- 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增。首次切换时逐节点 `/delay` 返回 HTTP 503，日志为 `dial tcp 155.103.116.238:32001: connect: no route to host`。排查确认：节点带 `mptcp: true`，mihomo 实际连接的是 `172.236.139.17` 等 MPTCP peer，而系统 DNS 只返回不可达的 `155.103.116.238`；sing-box 没有 MPTCP outbound，因此仍拨死地址。引擎把 503 归一化为 `proxy_handshake_error`，没有伪造延迟。
+- 修复：切换到 sing-box 前在 mihomo 仍运行时触发组延迟，从 `/proc/net/tcp` 学习每个节点端口的真实 peer，再按 `server_port` 改写 sing-box JSON 的 `server`（`singbox-peer-map.sh`，由转换器和 `coremgmt::switch` 调用）。实测批量 4 节点得到 `SGP 239ms / HKG 292ms / TWN 380ms` 成功、`USA 503` 失败（success 3/4）；代理出口与 mihomo 一致为 `58.96.192.65`。USA 的 503 是该节点上游不可用，不是 Adapter 或 sing-box 识别错误。
 - 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
 
-## 6.1 设备实测补充（1.7.0 首包）
+## 6.1 设备实测补充（1.7.0 首包与 1.7.1 peer 修复）
 
 - 设备 `1.7.0` 安装后，`/flclash/api/probe/capabilities` 返回 `running:true`、`apiVersion:v1.19.34`。
 - 设备直连 `https://example.com/` 当时返回 `198.18.0.4`（内核 fake-ip）和 1ms TCP；这是 TUN/fake-ip 路径，不能当作公网直连结果。随后加入 fake-ip 检测：`198.18.0.0/15` 会改用 `flclash.probe.dns`（默认 `223.5.5.5:53`）重新解析，避免把 TUN 路径当成直连。
@@ -128,5 +129,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - ICMPv6 代码路径已实现，但当前设备/网络未做独立实机验证。
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
-- sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；设备切换后 Adapter 能完成识别、节点读取和错误归一化，但该设备 sing-box outbound 到节点服务器不可用，因此未取得真实 sing-box 延迟；长期订阅更新后的 ID 变化仍需观察。
+- sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
+- peer 学习依赖切换前 mihomo 仍在运行且能成功拨号；mihomo 也拨不通时不会写入伪造 peer，仍会保留原域名并如实返回错误。`mptcp` 节点不需要在 sing-box 侧声明 `tcp_multi_path`，用可达 peer 即可工作。
+- 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。

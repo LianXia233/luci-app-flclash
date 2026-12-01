@@ -8,7 +8,7 @@
 //! override convention already used by proxy-rules.sh (`CFG`, `LAN_IF`).
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const UPDATE_STATE: &str = "/tmp/flclash-update.state";
 pub const UPDATE_LOG: &str = "/tmp/flclash-update.log";
@@ -108,6 +108,40 @@ pub fn info() -> Value {
     })
 }
 
+/// Apply the learned mihomo peer addresses to a sing-box JSON document.
+///
+/// Some providers use `mptcp: true`: mihomo can dial a peer that the system
+/// DNS answer does not expose, while sing-box would keep using the dead
+/// address from the domain. The helper runs while mihomo is still alive and
+/// only rewrites addresses it has actually seen on the wire. A missing helper
+/// or no learned peer leaves the document untouched.
+fn patch_singbox_peers(json_text: &str, config_path: &Path) -> String {
+    let script = Path::new("/usr/libexec/flclash/singbox-peer-map.sh");
+    if !script.is_file() {
+        return json_text.to_string();
+    }
+    let tmp = PathBuf::from(format!(
+        "/tmp/flclash-singbox-peers.{}.json",
+        std::process::id()
+    ));
+    if std::fs::write(&tmp, json_text).is_err() {
+        return json_text.to_string();
+    }
+    let result = std::process::Command::new(script)
+        .arg(config_path)
+        .arg(&tmp)
+        .output();
+    let patched = match result {
+        Ok(out) if out.status.success() => std::fs::read_to_string(&tmp).ok(),
+        _ => None,
+    };
+    let _ = std::fs::remove_file(&tmp);
+    match patched {
+        Some(text) if !text.trim().is_empty() => text,
+        _ => json_text.to_string(),
+    }
+}
+
 /// Switch the running core. Mirrors the ubus handler: refuse uninstalled
 /// binaries, regenerate and validate the sing-box JSON *before* persisting
 /// the UCI choice, then restart through the same service path the rest of the
@@ -130,6 +164,7 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
         // Reuse it when it matches config.yaml; conversion is only the fallback
         // for legacy installs and externally edited configs.
         let json_text = crate::profiles::active_singbox_json(st)?;
+        let json_text = patch_singbox_peers(&json_text, &st.config_path());
         // Validate the exact document the init script will run. Without this
         // an unsupported node/rule could be persisted as the active core and
         // leave the router without a working proxy.

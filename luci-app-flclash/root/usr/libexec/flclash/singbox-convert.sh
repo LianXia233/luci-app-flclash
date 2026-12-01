@@ -42,27 +42,12 @@ if [ -x /usr/bin/flclash-api ] \
 	# idle_timeout (30m by default), and it aborts the *whole* core, not just
 	# the group. Clamp by pinning a generous idle_timeout on every urltest.
 	sed -i -r 's/("interval"[[:space:]]*:[[:space:]]*"[0-9]+s")/\1, "idle_timeout": "86400s"/g' "$OUT"
-	# ip-version: ipv6-prefer nodes: harvest the IPv6 peer mihomo actually
-	# dials and rewrite the outbound server before sing-box starts.
-	if [ -x /usr/libexec/flclash/singbox-ipv6-map.sh ]; then
-		/usr/libexec/flclash/singbox-ipv6-map.sh "$IN" "$OUT" >/dev/null 2>&1 || true
-	fi
-	# Final guard: when the converter replaced a domain with an IPv6 that is
-	# not the last verified endpoint cached here, pin the verified one. Some
-	# airport DoH answers list several AAAA and only one serves the vmess/trojan
-	# port, which a TCP-only probe cannot tell apart.
-	# Cache lines are scoped as "<profile-id> <domain> <ipv6>"; only the
-	# active subscription may reuse them.
-	if grep -q 'proxy-server-nameserver' "$IN" 2>/dev/null; then
-		PID=$(awk '/"id": /{gsub(/[",]/,"",$2); id=$2} /"active": true/{print id; exit}' /etc/flclash/index.json 2>/dev/null)
-		MAP=/etc/flclash/singbox-node-ipv6.map
-		[ -s "$MAP" ] || MAP=/var/run/flclash/singbox-node-ipv6.map
-		if [ -n "${PID:-}" ] && [ -s "$MAP" ]; then
-			v6=$(awk -v p="$PID" '$1 == p && $3 ~ /:/ {print $3; exit}' "$MAP")
-			if [ -n "${v6:-}" ]; then
-				sed -i -r "s/(\"server\"[[:space:]]*:[[:space:]]*\")[0-9a-fA-F:]+(\")/\1$v6\2/g" "$OUT"
-			fi
-		fi
+	# Domain-based nodes: mihomo may dial a different reachable peer (e.g.
+	# an MPTCP peer) than the one system DNS returns. Learn the peer from
+	# /proc/net/tcp while mihomo is still running and rewrite only the
+	# matching host:port outbound before sing-box starts.
+	if [ -x /usr/libexec/flclash/singbox-peer-map.sh ]; then
+		/usr/libexec/flclash/singbox-peer-map.sh "$IN" "$OUT" >/dev/null 2>&1 || true
 	fi
 	exit 0
 fi
