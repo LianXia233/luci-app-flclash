@@ -81,7 +81,9 @@ html[data-theme='dark'] {
   font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24;
   user-select: none;
 }
-.is-active .ms, .is-on .ms, .ms.fill, .start-glyph .ms, .tile-icon.is-on .ms {
+.is-active .ms, .is-on .ms, .ms.fill, .start-glyph .ms, .tile-icon.is-on .ms,
+.card-head .glyph .ms, .status-head .glyph .ms, .btn.is-primary .ms,
+.tool-card:hover .tile-icon .ms {
   font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
 }
 
@@ -162,7 +164,8 @@ svg { display: block; }
   transition: opacity 0.18s var(--ease), color 0.18s var(--ease);
 }
 .rail-item:hover .rail-label { opacity: 1; }
-.rail-item:hover { color: var(--text); }
+.rail-item:hover { color: var(--text); background: var(--tile); }
+.rail-item:active { transform: scale(0.94); }
 .rail-item.is-active {
   color: var(--primary);
   background: var(--primary-soft);
@@ -395,11 +398,13 @@ html[data-theme='light'] .bottom-item.is-active .nav-label { color: var(--primar
   color: var(--primary);
   border-radius: 12px;
   flex: 0 0 34px;
+  transition: transform 0.22s var(--ease), background 0.22s var(--ease);
 }
+.card:hover .card-head .glyph { transform: scale(1.05); }
 .card-head .glyph svg { width: 17px; height: 17px; }
 .card-title { font-weight: 700; font-size: 15px; }
 .card-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.chevron { color: var(--muted); display: inline-grid; place-items: center; }
+.chevron { color: var(--muted); display: inline-grid; place-items: center; transition: transform 0.2s var(--ease), color 0.2s var(--ease); }
 
 /* chips */
 .chip {
@@ -460,9 +465,10 @@ html[data-theme='light'] .bottom-item.is-active .nav-label { color: var(--primar
   background: var(--tile-deep);
   position: relative;
   cursor: pointer;
-  transition: background 0.22s var(--ease);
+  transition: background 0.22s var(--ease), box-shadow 0.22s var(--ease);
   flex: 0 0 46px;
 }
+.switch:hover { box-shadow: 0 0 0 4px var(--primary-soft); }
 .switch .thumb {
   position: absolute;
   top: 4px; left: 4px;
@@ -470,7 +476,7 @@ html[data-theme='light'] .bottom-item.is-active .nav-label { color: var(--primar
   border-radius: 50%;
   background: var(--card);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-  transition: transform 0.22s var(--ease), width 0.22s var(--ease);
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.22s var(--ease);
 }
 .switch.is-on { background: var(--primary); }
 .switch.is-on .thumb { transform: translateX(19px); width: 21px; height: 21px; top: 3px; background: #fff; }
@@ -486,12 +492,15 @@ html[data-theme='light'] .bottom-item.is-active .nav-label { color: var(--primar
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.15s var(--ease), background 0.2s var(--ease), opacity 0.2s;
+  transition: transform 0.15s var(--ease), background 0.2s var(--ease), box-shadow 0.2s var(--ease), filter 0.2s var(--ease), opacity 0.2s;
 }
+.btn:hover:not(:disabled) { background: var(--tile); }
 .btn:active { transform: scale(0.95); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 .btn.is-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.is-primary:hover:not(:disabled) { background: var(--primary); filter: brightness(1.07); box-shadow: 0 4px 14px var(--primary-soft); }
 .btn.is-danger { background: transparent; border-color: var(--bad); color: var(--bad); }
+.btn.is-danger:hover:not(:disabled) { background: var(--bad-soft); }
 .btn.is-ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.is-ghost:hover { color: var(--text); background: var(--tile); }
 .btn.btn-sm { padding: 6px 13px; font-size: 12px; }
@@ -559,6 +568,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   cursor: pointer;
   transition: background 0.22s var(--ease), color 0.22s var(--ease), transform 0.15s var(--ease);
 }
+.segment:hover:not(.is-active) { color: var(--text); }
 .segment:active { transform: scale(0.96); }
 .segment.is-active { background: var(--primary); color: #fff; box-shadow: 0 4px 14px var(--primary-soft); }
 .seg-icon { display: inline-grid; place-items: center; }
@@ -593,6 +603,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   scroll-snap-align: start;
   transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.15s var(--ease);
 }
+.seg-chip:hover:not(.is-active) { background: var(--tile); color: var(--text); border-color: transparent; }
 .seg-chip:active { transform: scale(0.97); }
 .seg-chip-name { font-weight: 600; line-height: 1.2; }
 .seg-chip-now {
@@ -735,11 +746,48 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .start-toggle.is-running .flower-bg {
   animation: flower-spin 28s linear infinite;
 }
+.start-toggle.is-running .flower-orbit {
+  transform-origin: 50px 50px;
+  animation: flower-counter-spin 18s linear infinite;
+}
 .start-toggle.is-running:hover {
   filter: drop-shadow(0 12px 24px rgba(47, 124, 246, 0.34));
 }
 @keyframes flower-spin {
   to { transform: rotate(360deg); }
+}
+@keyframes flower-counter-spin {
+  to { transform: rotate(-360deg); }
+}
+/* ECG heartbeat sweep in the status card header */
+.ecg-line {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+}
+.is-running .ecg-line {
+  animation: ecg-sweep 2.6s var(--ease) infinite;
+}
+@keyframes ecg-sweep {
+  0% { stroke-dashoffset: 28; opacity: 0.45; }
+  45% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -28; opacity: 0.6; }
+}
+/* Sparkline live beacon & profile wave flow */
+.chart-dot-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-beacon 2s var(--ease) infinite;
+}
+@keyframes chart-beacon {
+  0%, 100% { opacity: 0.28; transform: scale(0.9); }
+  50% { opacity: 0.08; transform: scale(1.6); }
+}
+.wave-sine {
+  animation: wave-flow 2.8s linear infinite;
+}
+@keyframes wave-flow {
+  from { transform: translateX(0); }
+  to { transform: translateX(-40px); }
 }
 .start-glyph {
   position: relative;
@@ -893,6 +941,8 @@ table.data th {
   white-space: nowrap;
 }
 table.data td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+table.data tbody tr { transition: background 0.15s var(--ease); }
+table.data tbody tr:hover { background: color-mix(in srgb, var(--tile) 55%, transparent); }
 table.data tr:last-child td { border-bottom: none; }
 table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
 table.data .is-muted { color: var(--muted); }
@@ -915,7 +965,22 @@ table.data .is-muted { color: var(--muted); }
   padding: 34px 0;
   font-size: 13px;
 }
-.empty-icon { opacity: 0.5; }
+.empty-stage {
+  position: relative;
+  width: 76px; height: 76px;
+  display: grid; place-items: center;
+}
+.empty-radar { position: absolute; inset: 0; color: var(--primary); opacity: 0.25; }
+.radar-ring.r1 { transform-origin: 40px 40px; animation: radar-pulse 3s var(--ease) infinite; }
+.radar-ring.r2 { transform-origin: 40px 40px; animation: radar-spin 16s linear infinite; }
+@keyframes radar-pulse {
+  0%, 100% { transform: scale(0.92); opacity: 0.6; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+@keyframes radar-spin {
+  to { transform: rotate(360deg); }
+}
+.empty-icon { opacity: 0.65; position: relative; color: var(--primary); }
 .empty-icon svg { width: 34px; height: 34px; }
 
 .skeleton { padding: 6px 0; }

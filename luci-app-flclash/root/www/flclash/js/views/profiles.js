@@ -13,8 +13,8 @@
     root.className = 'view page';
     root.innerHTML =
       '<div class="page-toolbar"><div class="grow muted" data-role="summary">—</div>' +
-        '<button class="btn" data-act="update-all" type="button">全部更新</button>' +
-        '<button class="btn" data-act="import-local" type="button">本地导入</button>' +
+        '<button class="btn" data-act="update-all" type="button">' + icon('sync', 16) + '全部更新</button>' +
+        '<button class="btn" data-act="import-local" type="button">' + icon('upload', 16) + '本地导入</button>' +
         '<button class="btn is-primary" data-act="import" type="button">' + icon('plus', 16) + '导入订阅</button></div>' +
       '<div class="profile-list" data-role="list"></div>';
 

@@ -358,7 +358,17 @@ window.FlClashUI = (function () {
   }
 
   function empty(text, glyph) {
-    return '<div class="empty"><span class="empty-icon" data-icon="' + (glyph || 'info') + '"></span>' +
+    const iconHtml = (window.FlClashIcons && typeof window.FlClashIcons.svg === 'function')
+      ? window.FlClashIcons.svg(glyph || 'info', 28)
+      : '';
+    return '<div class="empty">' +
+      '<div class="empty-stage">' +
+        '<svg class="empty-radar" viewBox="0 0 80 80" width="76" height="76" aria-hidden="true">' +
+          '<circle class="radar-ring r1" cx="40" cy="40" r="22" fill="none" stroke="currentColor" stroke-width="1.2"/>' +
+          '<circle class="radar-ring r2" cx="40" cy="40" r="34" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 5"/>' +
+        '</svg>' +
+        '<span class="empty-icon">' + iconHtml + '</span>' +
+      '</div>' +
       '<span>' + esc(text) + '</span></div>';
   }
 
@@ -431,6 +441,7 @@ window.FlClashUI = (function () {
     const tone = options.tone || (node.classList.contains('is-up') ? 'up' : node.classList.contains('is-down') ? 'down' : 'up');
     /* The definition and the fill must reference the same id: two separate
      * random calls left the area unfilled. */
+    const lastPt = points[points.length - 1];
     const gradientId = 'grad-' + tone + '-' + Math.round(Math.random() * 1e6);
     node.innerHTML =
       '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" class="chart-svg">' +
@@ -439,15 +450,28 @@ window.FlClashUI = (function () {
       '<stop offset="1" stop-color="var(--chart-' + tone + ')" stop-opacity="0"/></linearGradient></defs>' +
       '<path class="chart-area" d="' + area + '" fill="url(#' + gradientId + ')"/>' +
       '<path class="chart-line" d="' + path + '" stroke="var(--chart-' + tone + ')" stroke-width="2" fill="none" stroke-linecap="round"/>' +
+      '<circle class="chart-dot-glow" cx="' + lastPt[0] + '" cy="' + lastPt[1] + '" r="5" fill="var(--chart-' + tone + ')"/>' +
+      '<circle class="chart-dot" cx="' + lastPt[0] + '" cy="' + lastPt[1] + '" r="2.5" fill="var(--chart-' + tone + ')"/>' +
       '</svg>';
   }
 
-  /* Wave usage bar (profile cards). */
+  /* Animated sinusoidal wave usage bar (profile cards). */
   function wave(share, width, height) {
     const w = width || 300, h = height || 12;
     const p = Math.max(0, Math.min(100, Math.round((Number(share) || 0) * 100)));
-    return '<rect x="0" y="' + ((h - 4) / 2) + '" width="' + w + '" height="4" rx="2" class="wave-track"/>' +
-      '<rect x="0" y="' + ((h - 4) / 2) + '" width="' + Math.max(6, w * p / 100) + '" height="4" rx="2" class="wave-fill"/>';
+    const fillW = Math.max(8, w * p / 100);
+    const clipId = 'wave-clip-' + Math.round(Math.random() * 1e6);
+    let sine = 'M0 ' + (h / 2);
+    for (let x = 0; x <= w + 60; x += 20) {
+      const y = (h / 2) + (x % 40 === 0 ? -2.2 : 2.2);
+      sine += ' Q' + (x + 10) + ' ' + y + ' ' + (x + 20) + ' ' + (h / 2);
+    }
+    return '<defs><clipPath id="' + clipId + '"><rect x="0" y="0" width="' + fillW + '" height="' + h + '" rx="' + (h / 2) + '"/></clipPath></defs>' +
+      '<rect x="0" y="' + ((h - 6) / 2) + '" width="' + w + '" height="6" rx="3" class="wave-track"/>' +
+      '<g clip-path="url(#' + clipId + ')">' +
+        '<rect x="0" y="' + ((h - 6) / 2) + '" width="' + fillW + '" height="6" rx="3" class="wave-fill" opacity="0.28"/>' +
+        '<path class="wave-sine" d="' + sine + '" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round"/>' +
+      '</g>';
   }
 
   function letterTile(name, cls) {

@@ -108,11 +108,35 @@ window.FlClashIcons = (function () {
   })();
 
   /* Flower/rosette blob used by the big pause button and country badge. */
-  function flower(size, cls) {
+  function flower(size, cls, withOrbit) {
     const s = size || 96;
+    const orbit = withOrbit
+      ? '<circle class="flower-orbit" cx="50" cy="50" r="33.5" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.4" stroke-dasharray="4 7" stroke-linecap="round"/>'
+      : '';
     return '<svg class="' + (cls || '') + '" viewBox="0 0 100 100" width="' + s + '" height="' + s + '" aria-hidden="true">' +
-      '<path fill="currentColor" d="' + FLOWER_PATH + '"/></svg>';
+      '<path fill="currentColor" d="' + FLOWER_PATH + '"/>' + orbit + '</svg>';
   }
 
-  return { svg: svg, mount: mount, flower: flower, map: MAP };
+  /* Custom-drawn crisp vector Play / Pause glyphs for the status FAB. */
+  function fabGlyph(running) {
+    if (running) {
+      return '<svg class="fab-svg" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">' +
+        '<rect x="6.5" y="5.5" width="5" height="17" rx="2.5" fill="currentColor"/>' +
+        '<rect x="16.5" y="5.5" width="5" height="17" rx="2.5" fill="currentColor"/>' +
+        '</svg>';
+    }
+    return '<svg class="fab-svg" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">' +
+      '<path fill="currentColor" d="M8.5 6.4c0-1.2 1.3-1.9 2.3-1.3l11.6 7.6c.9.6.9 2 0 2.6l-11.6 7.6c-1 .6-2.3-.1-2.3-1.3V6.4z"/>' +
+      '</svg>';
+  }
+
+  /* Custom-drawn animated ECG heartbeat SVG for the status card header. */
+  function statusPulse() {
+    return '<svg class="ecg-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">' +
+      '<rect x="2.5" y="4" width="19" height="16" rx="4" stroke="currentColor" stroke-width="1.7" stroke-opacity="0.35"/>' +
+      '<path class="ecg-line" d="M4.5 12.5h3.4l1.8-4.2 2.4 7.8 2.1-5.2 1.4 1.6h3.9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+  }
+
+  return { svg: svg, mount: mount, flower: flower, fabGlyph: fabGlyph, statusPulse: statusPulse, map: MAP };
 })();

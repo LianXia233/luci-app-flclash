@@ -301,7 +301,7 @@
       '<div class="status-inner">' +
         '<div class="status-main">' +
           '<div class="status-head">' +
-            '<span class="glyph" data-icon="status"></span>' +
+            '<span class="glyph">' + window.FlClashIcons.statusPulse() + '</span>' +
             '<span class="card-title">状态</span>' +
             '<span class="chip ' + (running ? 'is-ok' : '') + '" data-role="state-chip">' +
               (running ? '<i class="chip-dot"></i>运行中' : '<i class="chip-dot"></i>已停止') + '</span>' +
@@ -334,7 +334,7 @@
         '</div>' +
         '<button class="start-toggle' + (running ? ' is-running' : '') + '" data-act="toggle" data-state="' + (running ? '1' : '0') + '" type="button" ' +
           'aria-label="' + (running ? '停止内核' : '启动内核') + '" title="' + (running ? '停止内核' : '启动内核') + '">' +
-          flower(90, 'flower-bg') + '<span class="start-glyph">' + icon(running ? 'pause' : 'play', 34) + '</span></button>' +
+          flower(90, 'flower-bg', true) + '<span class="start-glyph">' + window.FlClashIcons.fabGlyph(running) + '</span></button>' +
       '</div>' +
     '</section>';
   }
@@ -771,7 +771,7 @@
       if (toggle.getAttribute('data-state') !== stateFlag) {
         toggle.setAttribute('data-state', stateFlag);
         const glyph = ui.$('.start-glyph', toggle);
-        if (glyph) glyph.innerHTML = icon(running ? 'pause' : 'play', 34);
+        if (glyph) glyph.innerHTML = window.FlClashIcons.fabGlyph(running);
       }
       toggle.setAttribute('aria-label', coreBusy ? '正在处理…' : (running ? '停止内核' : '启动内核'));
     }
