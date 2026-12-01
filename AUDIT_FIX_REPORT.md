@@ -419,3 +419,24 @@
 | **下挂设备 DNS** | www.google.com → 198.18.0.4（fake-ip） |
 | 状态页 RPC | get_status 105ms / get_versions 110ms / get_health 105ms |
 | 保活红线 | SSH 22、br-lan 192.168.10.1 不变，watchdog CONFIRMED |
+
+## 十五、发版 1.6.43：版本提升 → CI 编译 → 实机部署（2026-12-02）
+
+| 项 | 值 |
+| --- | --- |
+| 提交 | `04282448e86d4133d9a64d2b2fd60c9b7c6b9abe`（chore: bump version to 1.6.43） |
+| 版本同步 | Makefile / Cargo.toml / Cargo.lock / compat.js / README 五处 `1.6.42 → 1.6.43` |
+| CI | run `46691806358`（push 触发）completed / success；gitleaks run `46691806390` success |
+| Release | `v1.6.43`，10 个包 + `sha256sums.txt` |
+| 目标包 | `luci-app-flclash_1.6.43-r1_aarch64_cortex-a53_immortalwrt-snapshot.apk`，32,214,300 B，sha256 `b2c6258cb92e9dd0541ee02b5d211e500440734751d0bdcae026b18ebf3f2be5` |
+| 备份 | `/tmp/flclash_backup/pre_ci_1643_20261202_003412/plugin.tar.gz`，6,010,626 B，1.37 s，md5 `8e88ea17bb2f4b9971c66d5c9d0687b4`，sha256 `b54d36dd7fe53b2aff0ad15467821e2b2b224fc6eb07059213234c6f87a91750` |
+
+部署：SFTP 上传校验 sha256（本地 / release / 设备三处一致）→ watchdog `--arm 240 --backup <restore 目录> --mode off` → `apk add --allow-untrusted`（`1.6.36-r1 → 1.6.43-r1`）→ `/etc/init.d/flclash restart` → 验证 → `--ok`。
+
+| 验证项 | 结果 |
+| --- | --- |
+| apk 数据库版本 | `V:1.6.43-r1` |
+| apiVersion | `1.6.43` |
+| 静态资源 | `index.html` 版本戳 `1.6.43-r1`，5 个 LuCI 视图版本化副本已更新 |
+| 配置保持 | `proxy.enabled=0`、`mode=off` 未变 |
+| 保活 | SSH ×3 新连接通过；watchdog `CONFIRMED`，日志 `ROLLBACK=0` |
