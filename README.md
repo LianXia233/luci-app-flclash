@@ -209,14 +209,16 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 
 | 类别 | 方法 |
 | --- | --- |
-| 读 | `get_status` `get_health` `get_runtime` `get_versions` `get_logs` `get_connectivity` `get_outbound` `get_config` `get_system_proxy` `list_profiles` `get_profile_raw` `list_proxies` `list_rules` `list_rule_providers` `get_dns_config` `query_dns` `list_dns_queries` `list_snapshots` `get_mixin` `get_task` `get_update_status` `webui_token` |
-| 写 | `set_service` `save_client` `save_dns` `apply` `switch_core` `update_core` `update_geo` `import_profile` `import_local_profile` `update_profile` `update_all_profiles` `apply_profile` `patch_profile` `delete_profile` `save_profile_raw` `select_proxy` `test_proxy` `test_group` `update_rule_provider` `update_proxy_provider` `save_acl` `save_mixin` `validate_config` `flush_dns` `close_connection` `create_snapshot` `restore_snapshot` `delete_snapshot` `upload_snapshot` `clean_logs` |
+| 读 | `get_status` `get_health` `get_runtime` `get_versions` `get_logs` `get_connectivity` `get_outbound` `get_config` `get_system_proxy` `list_profiles` `get_profile_raw` `list_proxies` `list_rules` `list_rule_providers` `get_dns_config` `query_dns` `list_dns_queries` `list_snapshots` `get_mixin` `get_task` `get_update_status` `get_secret_meta` |
+| 写 | `set_service` `set_secret` `save_client` `save_dns` `apply` `switch_core` `update_core` `update_geo` `import_profile` `import_local_profile` `update_profile` `update_all_profiles` `apply_profile` `patch_profile` `delete_profile` `save_profile_raw` `select_proxy` `test_proxy` `test_group` `update_rule_provider` `update_proxy_provider` `save_acl` `save_mixin` `validate_config` `flush_dns` `close_connection` `create_snapshot` `restore_snapshot` `delete_snapshot` `upload_snapshot` `clean_logs` `webui_token` |
+
+`webui_token` 属于**写**作用域：它铸造的跳转令牌等价于 WebUI 主密钥的全部能力（改配置、切内核、导入订阅、恢复快照、改防火墙规则），只读用户不应获得。`get_secret_meta` 只回报「是否已配置」与长度，不返回密钥片段。
 
 长操作（导入 / 更新 / 应用 / 恢复 / 内核更新）返回 `{taskId}`，由 LuCI 轮询 `get_task` 等待 `done/failed`。
 
 ## API 总览（flclash-api REST，`/flclash/api` 前缀）
 
-鉴权：`X-FlClash-Secret` 头或 `Authorization: Bearer`；WS 走带内 `auth` 帧；LuCI 经 rpcd 代理访问，浏览器不接触 secret。唯一免鉴权端点是 `GET /version`。
+鉴权：`X-FlClash-Secret` 头或 `Authorization: Bearer`；WS 走带内 `auth` 帧；LuCI 经 rpcd 代理访问，浏览器不接触 secret。长期密钥**只接受请求头**，不接受 `?secret=` 查询参数（URL 会进入浏览器历史与访问日志）；WebSocket 额外接受 `?token=<短时跳转令牌>`。免鉴权的只有 `GET /version` 与 WebUI 的静态资源（登录页必须先能加载）。
 
 | 方法与路径 | 说明 |
 | --- | --- |
@@ -246,7 +248,7 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 ### Rust 桥（官方 Rust SDK）
 
 ```bash
-cd flclash-api && cargo test --locked       # 97 项单元/集成测试
+cd flclash-api && cargo test --locked       # 114 项单元/集成测试
 cargo build --release --locked --target aarch64-unknown-linux-musl --bins
 ```
 
@@ -315,7 +317,7 @@ git config core.hooksPath .githooks                                  # 启用提
 
 | 检查 | 方式 | 结果 |
 | --- | --- | --- |
-| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **97 通过 / 0 失败** |
+| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **114 通过 / 0 失败** |
 | LuCI JS 语法 | `node --check` 六个视图 | 全部通过 |
 | POSIX/ash 语法 | busybox ash `sh -n`（实机 ImmortalWrt SNAPSHOT） | 10 个脚本全部通过 |
 | ucode 编译 | 实机 `ucode` 编译 `luci.flclash` | 通过（含运行期 const 修复） |
