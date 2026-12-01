@@ -1,6 +1,6 @@
 # Rust Native Async Probe Engine — 源码审计与实现说明
 
-版本：`1.7.4`
+版本：`1.7.5`
 审计时间：2026-12-02  
 项目：`luci-app-flclash`
 
@@ -131,7 +131,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
 - sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
-- `1.7.4` 起 peer 学习由 Rust 后端 `peer::patch_singbox_peers` 完成，不再依赖 shell 脚本：后端读取 config.yaml、启动/停止临时 mihomo、触发组延迟、解析 `/proc/net/tcp`、按 `server_port` 改写 JSON 并持久化 map。活动内核是 sing-box 且 `/usr/bin/mihomo` 仍在时，启动 TUN-less、独立控制器（19110）和 DNS（19055）的临时实例；没有二进制则读取 `/etc/flclash/singbox-node-peer.map`；两者都不可用时保留原地址并如实报错，绝不写 `198.18/15` fake-ip 或编造 peer。
+- `1.7.5` 起 peer 发现由 Rust 后端 `peer::patch_singbox_peers` 直接完成：读取机场 `dns.proxy-server-nameserver`，向私有 DoH 发 DNS wire 请求，解析 A/AAAA 与 CNAME，过滤 fake-ip/内网地址，按 `server_port` 改写 JSON 并持久化 map。不再启动 mihomo helper、不读 `/proc/net/tcp`、不执行外部进程。DoH 不可用时读 `/etc/flclash/singbox-node-peer.map`；两者都不可用则保留原地址并如实报错。
 - `mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
 - 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
