@@ -316,25 +316,28 @@
     }
 
     if (ctx.watch) {
-      const offTasks = ctx.watch('tasks', function (task) {
-        if (!task || task.kind !== 'probe.batch') return;
-        // A running event can arrive before the POST response names the task.
-        // The engine allows only one batch at a time, so the first running
-        // probe.batch event belongs to this click; do not compare router and
-        // browser clocks, which can differ by minutes.
-        if (!probeTask && testing && task.state === 'running') {
-          probeTask = task.id || '';
-        }
-        if (!probeTask || task.id !== probeTask) return;
-        if (task.state === 'running') {
-          testing = true;
-          const progress = Number(task.progress) || 0;
-          probeButton('测速中 ' + Math.round(progress) + '%');
-        } else if (task.state === 'done') {
-          finishProbe(task, false);
-        } else if (task.state === 'failed') {
-          finishProbe(task, true);
-        }
+      const offTasks = ctx.watch('tasks', function (payload) {
+        // comm.watch('tasks') delivers the whole task list, not one task.
+        const list = Array.isArray(payload) ? payload : (payload ? [payload] : []);
+        list.forEach(function (task) {
+          if (!task || task.kind !== 'probe.batch') return;
+          // A running event can arrive before the POST response names the task.
+          // The engine allows only one batch at a time, so the first running
+          // probe.batch event belongs to this click; do not compare clocks.
+          if (!probeTask && testing && task.state === 'running') {
+            probeTask = task.id || '';
+          }
+          if (!probeTask || task.id !== probeTask) return;
+          if (task.state === 'running') {
+            testing = true;
+            const progress = Number(task.progress) || 0;
+            probeButton('测速中 ' + Math.round(progress) + '%');
+          } else if (task.state === 'done') {
+            finishProbe(task, false);
+          } else if (task.state === 'failed') {
+            finishProbe(task, true);
+          }
+        });
       });
       if (ctx.onTeardown && typeof offTasks === 'function') ctx.onTeardown(offTasks);
     }

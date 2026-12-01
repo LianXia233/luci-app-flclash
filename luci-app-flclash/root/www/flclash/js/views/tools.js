@@ -39,7 +39,7 @@
           '<button class="btn" data-act="diagnostics" type="button">导出</button></div>' +
       '</section>' +
       '<section class="card" data-role="probe-card"><div class="card-head"><span class="glyph" data-icon="dns"></span><span class="card-title">网络诊断</span></div>' +
-        '<div class="settings-row"><div class="row-copy"><div class="row-title">直连探测</div><div class="row-desc">从路由器直接测试 DNS / TCP / TLS / HTTP；不经过当前代理节点</div></div></div>' +
+        '<div class="settings-row"><div class="row-copy"><div class="row-title">直连探测</div><div class="row-desc">从路由器直接测试 DNS / TCP / TLS / HTTP / ICMP；不经过当前代理节点</div></div></div>' +
         '<div class="settings-row"><label class="row-copy" for="probe-mode"><span class="row-title">测试模式</span></label>' +
           '<select class="input" id="probe-mode" data-role="probe-mode" style="max-width:160px">' +
             '<option value="https">HTTPS</option><option value="http">HTTP</option>' +
@@ -160,6 +160,7 @@
       const mode = modeSelect.value;
       const dns = mode === 'dns';
       dnsRow.hidden = !dns;
+      dnsRow.style.display = dns ? '' : 'none';
       hint.textContent = dns ? '域名，例如 example.com' : (mode === 'tcp' ? 'host:port，例如 1.1.1.1:443' : (mode === 'icmp' ? 'IPv4 / IPv6 / 域名' : 'http(s):// URL'));
       targetInput.placeholder = dns ? 'example.com' : (mode === 'tcp' ? '1.1.1.1:443' : (mode === 'icmp' ? '1.1.1.1' : 'https://www.gstatic.com/generate_204'));
     }
