@@ -44,14 +44,14 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **原生 LuCI 应用**（对齐 luci-app-homeproxy 架构，Client-side MVC）：
   - **客户端设置**：总开关、「手动指定节点」（启用代理内核下方，选组 + 选节点即时切换，选自动组交还内核）、内核切换（mihomo / sing-box）、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS（domestic / foreign / bootstrap、Fake-IP / Redir-Host / Mixed）。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / hy2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与一键应用、原始 YAML 编辑与校验。每份订阅同时生成 `p<id>.yaml`（mihomo）与 `p<id>.singbox.json`（sing-box），导入 / 更新 / 删除成对处理；导入是离线转换，不要求内核已启用。内核停止时订阅抓取会自动绕过指向已关闭本地代理的 `HTTP(S)_PROXY`，直接走本机出口；`clash://install-config?url=…` 一键订阅链接会自动取出内层 URL。
-  - **代理组与节点**：组切换、节点测速（单节点 / 整组）、按延迟排序、目标组智能判定。
+  - **代理组与节点**：组切换、节点测速（单节点 / 整组）、按延迟排序、目标组智能判定。切换时并行关闭在途连接并清空 fake-ip 缓存，下挂设备的新连接立即走新节点，无需等待或手动刷新。
   - **高级设置**：`mixin.yaml` 深合并编辑与校验预览、DNS 进阶（fallback / direct-nameserver / proxy-server-nameserver / nameserver-policy / fallback-filter / fake-ip-filter）、Rule Providers 状态与单条更新、规则列表检索、快照备份（创建 / 恢复 / 删除 / 上传恢复）、运行时调优（GOMEMLIMIT / GOGC / TUN stack）。
   - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存，独立 2.5s 定时刷新并按 `cache_bytes` 变化重绘；正常停止快照到 `/etc/flclash/logring.log`，空环文件作为「已清空」标记，API 重启不会回填旧日志；关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **开关独立**：「启用代理内核」（`flclash.main.enabled`）与「启用代理」（`flclash.proxy.enabled`）互不回写，透明代理模式非 `off` 也不代开内核；关闭内核后状态由 `uci.save()` 暂存持久化，按 Save & Apply 再由 `uci.apply()` 生效。
 - **WebUI WAN 开关**：客户端设置 - 访问控制中的「Allow WebUI access from WAN」默认关闭，fw4 input 仅放行 LAN/loopback 访问面板与 API，透明代理关闭时同样生效；开启后 WAN 才可达。UCI apply 经 reload 走独立的 fw4 渲染路径（不占用收敛锁），guard 必定按保存值重建，LAN 路径不受影响。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
-- **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
+- **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。开关或模式切换后经 UCI apply 自动清理旧连接并刷新 dnsmasq 缓存，下挂设备立即按新路径解析与接管。
 - **双内核**：节点 DNS 按订阅隔离，优先使用该订阅自己下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。缓存按激活订阅 ID 分键；没有下发机场 DNS 的订阅不会参与该解析，也不会复用其它订阅学到的地址。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。

@@ -975,11 +975,16 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     let path = format!("/proxies/{}", urlencode(&target));
     match req_body(&st, "PUT", &path, &json!({"name": name}).to_string()).await {
         Ok(reply) if reply.status < 400 => {
-            // The core's selector only affects new connections. Close the
-            // in-flight ones synchronously so the new node takes effect for
-            // existing sessions without a second client-initiated request.
-            // Best effort: a failed close must not undo a successful switch.
-            let _ = close_all_connections(&st).await;
+            // The selector only affects new connections. Close in-flight ones
+            // AND drop the fake-ip cache in parallel: without the cache flush
+            // a LAN client that reconnects can still be handed the old node's
+            // answer. Both are best effort and must not undo the switch.
+            let (closed, dns_flush) = tokio::join!(
+                close_all_connections(&st),
+                req(&st, "POST", "/cache/fakeip/flush")
+            );
+            let closed = closed.unwrap_or(0);
+            let dns_flushed = matches!(dns_flush, Ok(reply) if reply.status < 400);
             // Push the change to every connected client immediately; the
             // proxy sampler confirms it with a full payload afterwards.
             st.bus.publish_with(
@@ -999,6 +1004,8 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
                 "group": target,
                 "name": name,
                 "autoFallback": fallback,
+                "closed": closed,
+                "dnsFlushed": dns_flushed,
             }))
         }
         Ok(reply) => bad_gateway(&format!(

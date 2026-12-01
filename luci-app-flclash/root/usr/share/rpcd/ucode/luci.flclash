@@ -1058,6 +1058,11 @@ const methods = {
 			 * DELETE /connections never touches LAN/SSH (they are bypassed).
 			 */
 			api_request('DELETE', '/connections', null, null);
+			/* A mode/switch change also invalidates cached DNS answers: flush
+			 * the core's fake-ip map and dnsmasq's cache so LAN clients that
+			 * reconnect immediately resolve through the new takeover path. */
+			api_request('POST', '/dns/flush', null, null);
+			system('killall -HUP dnsmasq >/dev/null 2>&1');
 			return { ok: true };
 		}
 	},
