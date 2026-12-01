@@ -196,6 +196,7 @@ return view.extend({
 
 		function button(label, style) {
 			const btn = E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button ' + (style || ''),
 				'disabled': state.busy ? 'disabled' : null,
 				'click': ui.createHandlerFn(controller, (ev) => {
@@ -500,13 +501,17 @@ return view.extend({
 
 		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
 			E('div', { 'class': 'flclash-actions-inner' }, [
-			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
+			E('button', { 'type': 'button',
+				'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
+			E('button', { 'type': 'button',
+				'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
 			}, _('Update all')),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh()) }, _('Refresh'))
+			E('button', { 'type': 'button',
+				'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh()) }, _('Refresh'))
 			]),
 			E('span', { 'class': 'flclash-fill' }),
 			countLabel
@@ -515,6 +520,18 @@ return view.extend({
 		paint();
 		paintApiNotice(state.error);
 		poll.add(refresh, 10);
+
+		/* LuCI keeps view instances alive after navigation, so a poller that
+		 * is never removed keeps hitting rpcd forever: every visit added one
+		 * more timer. Unregister on navigation like status.js does. */
+		const onLeave = () => controller.cleanup();
+		controller.cleanup = function () {
+			window.removeEventListener('hashchange', onLeave);
+			if (typeof poll.remove === 'function')
+				poll.remove(refresh);
+			fc.cancelAllTasks();
+		};
+		window.addEventListener('hashchange', onLeave);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),

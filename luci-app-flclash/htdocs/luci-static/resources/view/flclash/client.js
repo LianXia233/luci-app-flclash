@@ -61,6 +61,7 @@ function serviceStrip(status, container, controller) {
 					(s && s.mixed_port) || 7892)),
 			E('span', { 'class': 'flclash-fill' }),
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(controller, () => fc.openWebui())
 			}, [ _('Open WebUI') ])
@@ -98,7 +99,8 @@ function webuiSecretBox(controller) {
 	}
 
 	const generate = E('button', {
-		'class': 'btn cbi-button',
+		'type': 'button',
+				'class': 'btn cbi-button',
 		'click': ui.createHandlerFn(controller, () => {
 			const bytes = new Uint8Array(16);
 			window.crypto.getRandomValues(bytes);
@@ -110,7 +112,8 @@ function webuiSecretBox(controller) {
 	}, [ _('Generate') ]);
 
 	const save = E('button', {
-		'class': 'btn cbi-button cbi-button-action',
+		'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
 		'click': ui.createHandlerFn(controller, () => {
 			const secret = String(input.value || '').trim();
 			if (!secret)
@@ -125,9 +128,13 @@ function webuiSecretBox(controller) {
 
 	function refresh() {
 		return L.resolveDefault(fc.secretMeta(), {}).then((meta) => {
-			dom.content(chip, meta && meta.configured
-				? _('Current: %s').format(meta.masked)
+			/* get_secret_meta only reports whether a key exists: it lives in
+			 * the read scope, so no fragment of the key is exposed. */
+			dom.content(chip, (meta && meta.configured)
+				? _('A key is configured')
 				: _('Not configured'));
+		}).catch(() => {
+			dom.content(chip, _('Unknown'));
 		});
 	}
 
@@ -198,7 +205,8 @@ function manualNodePicker(state, controller) {
 	/* 下拉只改变选择，不落盘：切换配置是一个显式动作，交给旁边的按钮，
 	 * 其余表单项仍旧只在“保存并应用”时提交。 */
 	const profBtn = E('button', {
-		'class': 'btn',
+		'type': 'button',
+				'class': 'btn',
 		'click': ui.createHandlerFn(controller, () => withBusy(profBtn, _('切换'), () => {
 			const id = profSel.value;
 			const profile = profiles.find((p) => p.id === id);
@@ -282,7 +290,8 @@ function manualNodePicker(state, controller) {
 	});
 
 	const applyBtn = E('button', {
-		'class': 'btn cbi-button cbi-button-action',
+		'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
 		'click': ui.createHandlerFn(controller, () => withBusy(applyBtn, _('Apply'), () => {
 			const group = groupByName(groupName);
 			const name = nodeSel.value;
@@ -636,6 +645,17 @@ return view.extend({
 			});
 			poll.add(refresh, 5);
 			refresh();
+			/* LuCI keeps view instances alive after navigation: an
+			 * unregistered poller keeps hitting rpcd forever, so every
+			 * visit to this page added another 5 s timer. */
+			const onLeave = () => controller.cleanup();
+			controller.cleanup = function () {
+				window.removeEventListener('hashchange', onLeave);
+				if (typeof poll.remove === 'function')
+					poll.remove(refresh);
+				fc.cancelAllTasks();
+			};
+			window.addEventListener('hashchange', onLeave);
 			/* The shared stylesheet is linked once per page; the wrapper keeps
 			 * the link out of the form section markup. */
 			return E('div', {}, [

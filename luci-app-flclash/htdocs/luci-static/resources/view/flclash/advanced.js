@@ -95,7 +95,8 @@ function renderDnsPanel() {
 			result,
 			E('div', { 'class': 'right' }, [
 				E('button', {
-					'class': 'btn cbi-button cbi-button-positive',
+					'type': 'button',
+				'class': 'btn cbi-button cbi-button-positive',
 					'click': ui.createHandlerFn(self, () => save())
 				}, [ _('Save DNS') ])
 			])
@@ -175,6 +176,7 @@ function renderMixinPanel() {
 		area,
 		E('div', { 'class': 'right', 'style': 'margin-top:8px' }, [
 			E('button', {
+				'type': 'button',
 				'class': 'btn',
 				'click': ui.createHandlerFn(this, () => {
 					L.resolveDefault(fc.validateConfig({ text: area.value }), {}).then((res) => {
@@ -190,6 +192,7 @@ function renderMixinPanel() {
 			}, [ _('Validate') ]),
 			' ',
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-positive',
 				'click': ui.createHandlerFn(this, () => {
 					fc.run(fc.saveMixin, { text: area.value }).then(() => {
@@ -231,7 +234,8 @@ function renderRulesPanel() {
 			E('td', { 'class': 'td' }, provider.updatedAt ? fc.fmtDate(provider.updatedAt) : '—'),
 			E('td', { 'class': 'td cbi-section-actions' },
 				String(provider.vehicleType || '').toUpperCase() === 'HTTP' ? E('button', {
-					'class': 'btn cbi-button',
+					'type': 'button',
+				'class': 'btn cbi-button',
 					'click': ui.createHandlerFn(controller, () =>
 						fc.run(fc.updateRuleProvider, { name: provider.name }, 120000)
 							.then(() => refresh()).catch(fc.notifyError))
@@ -328,7 +332,8 @@ function renderBackupPanel() {
 			E('td', { 'class': 'td flclash-actions' }, [
 				E('div', { 'class': 'flclash-actions-inner' }, [
 					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
+						'type': 'button',
+				'class': 'btn cbi-button cbi-button-positive',
 						'click': ui.createHandlerFn(controller, () =>
 							fc.confirmBubble(_('Restore snapshot'),
 								_('The current config is snapshotted before restoring “%s”. Continue?').format(snap.name),
@@ -342,7 +347,8 @@ function renderBackupPanel() {
 								}))
 					}, [ _('Restore') ]),
 					E('button', {
-						'class': 'btn cbi-button cbi-button-negative',
+						'type': 'button',
+				'class': 'btn cbi-button cbi-button-negative',
 						'click': ui.createHandlerFn(controller, () =>
 							fc.confirmBubble(_('Delete snapshot'), _('Delete “%s”?').format(snap.name),
 								{ key: 'snapshot-delete:' + snap.name, danger: true, confirmLabel: _('Delete') })
@@ -396,15 +402,18 @@ function renderBackupPanel() {
 		fileInput,
 		E('div', { 'class': 'flclash-toolbar' }, [
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(controller, () =>
 					fc.run(fc.createSnapshot, { label: 'manual' }, 120000).then(refresh).catch(fc.notifyError))
 			}, [ _('Create snapshot') ]),
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(controller, () => fileInput.click())
 			}, [ _('Upload & restore') ]),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
+			E('button', { 'type': 'button',
+				'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
 		]),
 		E('table', { 'class': 'table flclash-table', 'style': 'margin-top:10px' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
