@@ -808,7 +808,11 @@ const methods = {
 			 * stays as a diagnostic field, never as the displayed latency. */
 			/* -o must be repeated per URL: a single -o only applies to the
 			 * first transfer, so later response bodies would pollute stdout. */
-			let cmd = 'curl -sS --max-time 8 --connect-timeout 5 -A "FlClash-LuCI"';
+			/* One curl process runs every site concurrently. Eleven separate ubus
+			 * calls used to queue behind each other (and behind the log fetch)
+			 * on rpcd, so "Test all" could take 11x one probe's timeout. */
+			let cmd = 'curl -sS --parallel --parallel-max 16 --parallel-immediate'
+				+ ' --max-time 8 --connect-timeout 5 -A "FlClash-LuCI"';
 			for (let name in names) {
 				const url = SITES[name];
 				cmd += ' -o /dev/null -w "%{url_effective} %{http_code} %{time_total} %{time_connect} %{time_appconnect} %{time_starttransfer}\\n"'

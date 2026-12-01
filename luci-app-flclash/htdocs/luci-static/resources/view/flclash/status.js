@@ -299,6 +299,9 @@ return view.extend({
 		 * below ~600px, which turned every site into four stacked label/value
 		 * pairs. With a grid the URL sits under the site name at any width. */
 		const connStatus = {};
+		/* Only one test run may be in flight. Repeated clicks used to fan out
+		 * eleven more ubus calls per click and queue behind the previous run. */
+		let testsInFlight = false;
 		const connRows = fc.SITES.map((site) => {
 			const state = E('strong', { 'class': 'flclash-conn-state' }, '-');
 			const latency = E('span', { 'class': 'flclash-conn-latency' }, '-');
@@ -341,9 +344,25 @@ return view.extend({
 			}
 		}
 
-		/* One probe per site, all in flight at once: a dead site no longer
-		 * blocks the five others behind a sequential timeout. */
+		const testBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(controller, () => runTests())
+		}, [ _('Test all') ]);
+
+		/* One backend call runs all sites in parallel; a dead site no longer
+		 * blocks the rest, and the whole test is a single rpcd request instead
+		 * of eleven requests competing with the 1500-line log fetch. */
 		function runTests() {
+			if (testsInFlight)
+				return Promise.resolve();
+			testsInFlight = true;
+			/* Keep the button clickable while the automatic run is in flight:
+			 * disabling it made a manual click wait for the whole 11-site
+			 * probe (up to the 8 s curl timeout) before it could even fire.
+			 * A click during the run is a no-op, since that run is already
+			 * testing exactly the same sites. */
+			testBtn.setAttribute('aria-busy', 'true');
+			dom.content(testBtn, _('Testing...'));
 			for (const site of fc.SITES) {
 				const elements = connStatus[site.type];
 				elements.state.style.setProperty('color', 'currentcolor');
@@ -351,14 +370,23 @@ return view.extend({
 				dom.content(elements.state, _('Testing...'));
 				dom.content(elements.latency, '-');
 			}
-			return Promise.all(fc.SITES.map((site) =>
-				L.resolveDefault(fc.connectivity({ site: site.type }), { results: [] })
-					.then((res) => (res && res.results) ? res.results.forEach(paintOne) : null)
-					.catch(() => paintOne({ site: site.type, result: false }))
-			)).then(() => {
-				for (const site of fc.SITES)
-					connStatus[site.type].state.style.opacity = '';
-			});
+			const failAll = () => fc.SITES.forEach((site) =>
+				paintOne({ site: site.type, result: false }));
+			return L.resolveDefault(fc.connectivity({ site: 'all' }), { results: [] })
+				.then((res) => {
+					if (res && res.results)
+						res.results.forEach(paintOne);
+					else
+						failAll();
+				})
+				.catch(failAll)
+				.finally(() => {
+					testsInFlight = false;
+					testBtn.removeAttribute('aria-busy');
+					dom.content(testBtn, _('Test all'));
+					for (const site of fc.SITES)
+						connStatus[site.type].state.style.opacity = '';
+				});
 		}
 
 		/* ------------------------------------------------------- outbound IP */
@@ -587,7 +615,7 @@ return view.extend({
 		}
 
 		function pollUpdateStatus() {
-			if (!updatePolling)
+			if (testsInFlight || !updatePolling)
 				return Promise.resolve();
 			return L.resolveDefault(fc.updateStatus(), {}).then((res) => {
 				if (res && res.log) {
@@ -986,7 +1014,7 @@ return view.extend({
 
 		let logInFlight = false;
 		function refreshLogs(force, limit) {
-			if ((logPaused && !force) || logInFlight)
+			if ((testsInFlight && !force) || (logPaused && !force) || logInFlight)
 				return Promise.resolve();
 			logInFlight = true;
 			const want = limit || LOG_LINES;
@@ -1087,7 +1115,7 @@ return view.extend({
 		let lastStatus = null;
 
 		function refreshStatus() {
-			if (statusInFlight)
+			if (testsInFlight || statusInFlight)
 				return Promise.resolve();
 			statusInFlight = true;
 			return L.resolveDefault(fc.status(), {}).then((status) => {
@@ -1099,7 +1127,7 @@ return view.extend({
 		}
 
 		function refreshSlow() {
-			if (slowInFlight)
+			if (testsInFlight || slowInFlight)
 				return Promise.resolve();
 			slowInFlight = true;
 			return Promise.all([
@@ -1132,7 +1160,7 @@ return view.extend({
 		/* Dedicated log timer: bounded lines, in-flight guard, and paused while
 		 * the tab is hidden so a background tab never hammers rpcd. */
 		logTimer = setInterval(() => {
-			if (!document.hidden)
+			if (!document.hidden && !testsInFlight)
 				refreshLogs();
 		}, LOG_TICK);
 		/* Fetch the full 1500-line tail immediately. The RPC takes ~0.1 s on
@@ -1142,10 +1170,11 @@ return view.extend({
 			if (!document.hidden)
 				refreshLogs();
 		}, 0);
-		/* Connectivity probes each run a curl through the proxy and occupy
-		 * rpcd for ~1 s each. Do not fire all five on page open — that is the
-		 * main reason the page froze on entry. Defer to idle so buttons and
-		 * the first status paint are never blocked. */
+		/* The test is now one parallel curl call, but it still occupies rpcd
+		 * until the slowest site finishes (up to the 8 s timeout). Defer the
+		 * automatic run to idle so the first status/log paint and the buttons
+		 * are interactive first. While it runs, other polling is paused and
+		 * the button stays clickable. */
 		if (typeof requestIdleCallback === 'function')
 			requestIdleCallback(() => { if (!document.hidden) runTests(); }, { timeout: 5000 });
 		else
@@ -1201,10 +1230,7 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'flclash-toolbar' }, [
 					E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Connectivity')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						'click': ui.createHandlerFn(controller, runTests)
-					}, [ _('Test all') ])
+					testBtn
 				]),
 				connTable
 			]),
