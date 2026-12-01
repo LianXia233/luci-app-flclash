@@ -74,7 +74,9 @@ window.FlClashComm = (function () {
     logs: {
       key: 'logs', live: true, poll: 1500,
       load: function () { return api.logs(); },
-      apply: function (data) { state.logs = (Array.isArray(data) ? data : []).slice(-300); }
+      /* Keep enough of the tail to hold a whole goroutine dump; truncating at
+       * 300 hid the panic header and made core crashes undiagnosable. */
+      apply: function (data) { state.logs = (Array.isArray(data) ? data : []).slice(-4000); }
     },
     profiles: {
       key: 'profiles', live: false, poll: 12000,

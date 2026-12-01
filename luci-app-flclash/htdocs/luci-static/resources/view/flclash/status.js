@@ -18,7 +18,9 @@
  * calls serially on the router, so opening the page stalled every button for
  * several seconds. Keep the hot path small: status-only on the fast tick,
  * versions/health on a slow tick, bounded incremental logs. */
-const LOG_LINES = 120;
+/* A full Go goroutine dump is thousands of lines; a short window hides the
+ * panic header and makes a crash impossible to diagnose from this page. */
+const LOG_LINES = 4000;
 const VERSION_TICK = 30;   /* versions probe forks both core binaries; rare */
 const LOG_TICK = 4000;
 /* syslog lines look like:

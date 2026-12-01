@@ -1269,7 +1269,7 @@ pub async fn logs_raw(
         .get("lines")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(240)
-        .clamp(1, 800);
+        .clamp(1, 8000);
     let keyword = query.get("keyword").cloned().unwrap_or_default();
     let keyword = keyword.chars().take(64).collect::<String>();
     let source = query.get("source").cloned().unwrap_or_else(|| "all".into());

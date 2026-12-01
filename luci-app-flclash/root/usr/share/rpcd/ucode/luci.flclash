@@ -684,7 +684,7 @@ const methods = {
 			let source = 'all';
 			if (req != null && req.args != null) {
 				if (req.args.lines != null && int(req.args.lines) > 0)
-					lines = (int(req.args.lines) > 800) ? 800 : int(req.args.lines);
+					lines = (int(req.args.lines) > 8000) ? 8000 : int(req.args.lines);
 				if (req.args.keyword != null)
 					keyword = lc(trim('' + req.args.keyword));
 				if (req.args.source != null && match('' + req.args.source, /^(all|core|api)$/))
@@ -692,8 +692,8 @@ const methods = {
 			}
 			let raw = '';
 			let cache_ok = false;
-			/* Prefer the API's 512 KiB file-backed ring; it survives an API
-			 * restart and is much larger than the 128 KiB system syslog. */
+			/* Prefer the API's 2 MiB file-backed ring; it survives an API
+			 * restart and holds a full crash dump with its panic header. */
 			const cached = api_get('/logs/raw?lines=' + (lines * 3) + '&source=' + source);
 			if (!cached.error && type(cached.data) === 'object' && cached.data != null
 				&& type(cached.data.lines) === 'array') {

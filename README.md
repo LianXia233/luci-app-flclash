@@ -231,7 +231,7 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 | `GET /providers/{rules,proxies}`、`POST /providers/.../update` | 规则 / 代理提供者 |
 | `GET/POST /backup`、`/backup/{restore,upload,download/{name}}`、`DELETE /backup/{name}`、`GET /diagnostics`、`POST /system/geo` | 备份 / 诊断 / Geo |
 
-`GET /logs` 返回控制器内存历史；`GET /logs/raw?lines=&source=&keyword=` 返回 512 KiB 环尾（`{lines, bytes, limit}`）；`POST /logs/clear` 清空环并写入空文件标记，旧 `core.log/singbox.log/api.log` 由 rpcd `clean_logs` 一并删除。
+`GET /logs` 返回控制器内存历史（最多 3000 条）；`GET /logs/raw?lines=&source=&keyword=` 返回 2 MiB 环尾（`{lines, bytes, limit}`，单次最多 8000 行）；`POST /logs/clear` 清空环并写入空文件标记，旧 `core.log/singbox.log/api.log` 由 rpcd `clean_logs` 一并删除。日志窗口放宽到足以容纳完整的 Go goroutine dump，避免 panic 头部被淘汰后无法定位崩溃原因。
 
 ## 构建与 CI
 

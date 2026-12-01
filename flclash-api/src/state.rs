@@ -10,7 +10,7 @@ use crate::logring::LogRing;
 use crate::tasks::TaskManager;
 
 pub const MAX_HISTORY: usize = 60;
-pub const MAX_LOGS: usize = 500;
+pub const MAX_LOGS: usize = 3000;
 pub const MAX_BODY: usize = 32 << 20;
 
 /// One parsed mihomo DNS-query log line pair (resolve → answer / cache hit).

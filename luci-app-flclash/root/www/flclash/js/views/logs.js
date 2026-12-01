@@ -47,7 +47,9 @@
       });
       if (!data.length) { list.innerHTML = ui.empty('暂无日志', 'logs'); return; }
       const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-      list.innerHTML = data.slice(-300).map(function (item) {
+      /* Enough tail to contain a full crash dump; export below writes all of
+       * ctx.state.logs so a copy is never limited by the rendered window. */
+      list.innerHTML = data.slice(-4000).map(function (item) {
         const value = String(item.level || 'info').toLowerCase();
         return '<div class="log-line"><span class="log-time">' + ui.esc(ui.clock(item.time)) + '</span>' +
           '<span class="log-level ' + ui.esc(value) + '">' + ui.esc(value) + '</span>' +
