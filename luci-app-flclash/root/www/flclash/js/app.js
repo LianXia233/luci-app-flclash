@@ -332,9 +332,9 @@
                 ui.esc(ipOwnerText) + '</div></div>' +
           '</div>' +
         '</div>' +
-        '<button class="start-toggle' + (running ? ' is-running' : '') + '" data-act="toggle" type="button" ' +
+        '<button class="start-toggle' + (running ? ' is-running' : '') + '" data-act="toggle" data-state="' + (running ? '1' : '0') + '" type="button" ' +
           'aria-label="' + (running ? '停止内核' : '启动内核') + '" title="' + (running ? '停止内核' : '启动内核') + '">' +
-          flower(88, 'flower-bg') + '<span class="start-glyph">' + icon(running ? 'pause' : 'play', 30) + '</span></button>' +
+          flower(90, 'flower-bg') + '<span class="start-glyph">' + icon(running ? 'pause' : 'play', 34) + '</span></button>' +
       '</div>' +
     '</section>';
   }
@@ -767,7 +767,12 @@
     const toggle = ui.$('[data-act="toggle"]', node);
     if (toggle) {
       toggle.classList.toggle('is-running', running);
-      toggle.innerHTML = flower(88, 'flower-bg') + '<span class="start-glyph">' + icon(running ? 'pause' : 'play', 30) + '</span>';
+      const stateFlag = running ? '1' : '0';
+      if (toggle.getAttribute('data-state') !== stateFlag) {
+        toggle.setAttribute('data-state', stateFlag);
+        const glyph = ui.$('.start-glyph', toggle);
+        if (glyph) glyph.innerHTML = icon(running ? 'pause' : 'play', 34);
+      }
       toggle.setAttribute('aria-label', coreBusy ? '正在处理…' : (running ? '停止内核' : '启动内核'));
     }
 

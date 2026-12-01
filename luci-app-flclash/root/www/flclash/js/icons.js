@@ -82,11 +82,36 @@ window.FlClashIcons = (function () {
     });
   }
 
+  /* Smooth 10-petal Material 3 rosette path (G1 continuous, zero sharp kinks)
+   * used by the status FAB and country badge. */
+  const FLOWER_PATH = (function () {
+    const N = 60;
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2 - Math.PI / 2;
+      const r = 44.5 + 3.8 * Math.cos(10 * (t + Math.PI / 2));
+      pts.push([50 + r * Math.cos(t), 50 + r * Math.sin(t)]);
+    }
+    let d = '';
+    for (let i = 0; i < N; i++) {
+      const p0 = pts[i];
+      const p1 = pts[(i + 1) % N];
+      const mx = ((p0[0] + p1[0]) / 2).toFixed(2);
+      const my = ((p0[1] + p1[1]) / 2).toFixed(2);
+      if (i === 0) d += 'M' + mx + ' ' + my;
+      else d += ' Q' + p0[0].toFixed(2) + ' ' + p0[1].toFixed(2) + ' ' + mx + ' ' + my;
+    }
+    const last = pts[0];
+    const firstMidX = ((pts[0][0] + pts[1][0]) / 2).toFixed(2);
+    const firstMidY = ((pts[0][1] + pts[1][1]) / 2).toFixed(2);
+    return d + ' Q' + last[0].toFixed(2) + ' ' + last[1].toFixed(2) + ' ' + firstMidX + ' ' + firstMidY + 'Z';
+  })();
+
   /* Flower/rosette blob used by the big pause button and country badge. */
   function flower(size, cls) {
     const s = size || 96;
     return '<svg class="' + (cls || '') + '" viewBox="0 0 100 100" width="' + s + '" height="' + s + '" aria-hidden="true">' +
-      '<path fill="currentColor" d="M50 2c5 0 9 3 12 7 4-2 9-2 13 1s6 8 5 12c5 1 9 4 10 9s-1 10-4 13c3 3 5 8 4 13s-5 8-10 9c1 5-1 10-5 13s-9 3-13 1c-3 4-7 7-12 7s-9-3-12-7c-4 2-9 2-13-1s-6-8-5-13c-5-1-9-4-10-9s1-10 4-13c-3-3-5-8-4-13s5-8 10-9c-1-5 1-10 5-12s9-3 13-1c3-4 7-7 12-7Z"/></svg>';
+      '<path fill="currentColor" d="' + FLOWER_PATH + '"/></svg>';
   }
 
   return { svg: svg, mount: mount, flower: flower, map: MAP };
