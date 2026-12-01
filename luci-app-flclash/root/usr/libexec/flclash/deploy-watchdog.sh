@@ -70,12 +70,12 @@ rollback() {
 			# an unrestricted destination would turn a tampered manifest
 			# into an arbitrary file overwrite.
 			case "$dst" in
+				*..*) log "  SKIPPED $dst (invalid destination path)"; continue ;;
 				/usr/bin/*|/usr/libexec/flclash/*|/usr/share/rpcd/*|/www/flclash/*|/etc/init.d/flclash|/etc/config/flclash) ;;
 				*) log "  SKIPPED $dst (outside the plugin-owned paths)"; continue ;;
 			esac
 			case "$src" in
-				*/*|/*) ;;
-				*) log "  SKIPPED $src (invalid backup path)"; continue ;;
+				/*|*..*) log "  SKIPPED $src (invalid backup path)"; continue ;;
 			esac
 			if [ -f "$BACKUP/$src" ]; then
 				cp -a "$BACKUP/$src" "$dst" 2>/dev/null

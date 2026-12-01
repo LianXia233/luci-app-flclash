@@ -222,15 +222,23 @@ function slice_safe(arr, start, end) {
 	return out;
 }
 
+/* A unique suffix for a temporary file. urandom is used instead of a counter
+ * so two concurrent rpcd processes cannot pick the same name. */
+function unique_suffix() {
+	return trim(run('head -c 8 /dev/urandom | od -An -tx1 | tr -d " \\n"'));
+}
+
 /* Writes a file atomically with the given mode: the payload is written to a
  * temporary sibling first, chmod'ed, then renamed over the target. Writing
  * directly left a window in which the file was world-readable (0644 by
  * default) before the chmod ran — for the API secret that window is a
  * credential leak. */
 function write_file_secure(path, content, mode) {
-	const tmp = path + '.new';
-	if (writefile(tmp, content) == null)
+	const tmp = path + '.new.' + unique_suffix();
+	if (writefile(tmp, content) == null) {
+		system('rm -f ' + shquote(tmp));
 		return false;
+	}
 	if (system('chmod ' + (mode || '600') + ' ' + shquote(tmp)) != 0) {
 		system('rm -f ' + shquote(tmp));
 		return false;
@@ -253,12 +261,6 @@ function auth_conf() {
 	if (!write_file_secure(CURL_CONF, 'header = "X-FlClash-Secret: ' + secret + '"\n', '600'))
 		return null;
 	return CURL_CONF;
-}
-
-/* A unique suffix for a temporary file. urandom is used instead of a counter
- * so two concurrent rpcd processes cannot pick the same name. */
-function unique_suffix() {
-	return trim(run('head -c 8 /dev/urandom | od -An -tx1 | tr -d " \\n"'));
 }
 
 function api_request(method, path, body, content_type, body_file) {

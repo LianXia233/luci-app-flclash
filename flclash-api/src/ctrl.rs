@@ -111,55 +111,82 @@ fn redact_secrets(text: &str) -> String {
     ];
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        let mut handled = false;
-        for key in SECRET_KEYS {
-            let needle = format!("{key}");
-            let lower = line.to_ascii_lowercase();
-            let mut idx = 0usize;
-            while let Some(found) = lower[idx..].find(&needle) {
-                let start = idx + found;
-                idx = start + needle.len();
-                // Only treat it as a key when it is followed by a separator,
-                // otherwise "tokenizer" would be mangled.
-                let rest = &line[idx..];
-                let sep = rest
-                    .char_indices()
-                    .find(|(_, c)| *c == ':' || *c == '=')
-                    .map(|(i, _)| i);
-                let Some(sep) = sep else { continue };
-                // The key must be at a word boundary.
-                if start > 0 {
-                    let prev = line[..start].chars().next_back().unwrap_or(' ');
-                    if prev.is_alphanumeric() || prev == '-' || prev == '_' {
+        let lower = line.to_ascii_lowercase();
+        let mut pos = 0usize;
+        while pos < line.len() {
+            // Pick the earliest valid key=value / key: value match from `pos`
+            // so every credential on the line is redacted, not just the first.
+            let mut best: Option<(usize, usize)> = None;
+            for key in SECRET_KEYS {
+                let mut search_from = pos;
+                while let Some(found) = lower[search_from..].find(key) {
+                    let start = search_from + found;
+                    let key_end = start + key.len();
+                    search_from = key_end;
+                    if start > 0 {
+                        let prev = line[..start].chars().next_back().unwrap_or(' ');
+                        if prev.is_alphanumeric() || prev == '-' || prev == '_' {
+                            continue;
+                        }
+                    }
+                    // The separator must immediately follow the key (with only
+                    // optional closing quote and horizontal spaces), so prose
+                    // like "password missing, server: 1.2.3.4" never matches.
+                    let rest = &line[key_end..];
+                    let trimmed = rest.trim_start_matches(['"', '\'', ' ', '\t']);
+                    let sep_offset = rest.len() - trimmed.len();
+                    let Some(sep_ch) = trimmed.chars().next().filter(|&c| c == ':' || c == '=')
+                    else {
+                        continue;
+                    };
+                    let after_sep = key_end + sep_offset + sep_ch.len_utf8();
+                    let after_ws = line[after_sep..].trim_start_matches([' ', '\t']);
+                    let value_start = after_sep + (line[after_sep..].len() - after_ws.len());
+                    let value_end = if let Some(q) = line[value_start..]
+                        .chars()
+                        .next()
+                        .filter(|&c| c == '"' || c == '\'')
+                    {
+                        line[value_start + q.len_utf8()..]
+                            .find(|c| c == q || c == '\n' || c == '\r')
+                            .map(|i| {
+                                let end = value_start + q.len_utf8() + i;
+                                if line[end..].starts_with(q) {
+                                    end + q.len_utf8()
+                                } else {
+                                    end
+                                }
+                            })
+                            .unwrap_or(line.len())
+                    } else {
+                        line[value_start..]
+                            .find(|c: char| {
+                                c.is_whitespace() || c == ',' || c == '}' || c == ']'
+                            })
+                            .map(|i| value_start + i)
+                            .unwrap_or(line.len())
+                    };
+                    let value = line[value_start..value_end].trim();
+                    if value.is_empty()
+                        || value.eq_ignore_ascii_case("null")
+                        || value == "REDACTED"
+                    {
                         continue;
                     }
+                    if best.map_or(true, |(b_start, _)| value_start < b_start) {
+                        best = Some((value_start, value_end));
+                    }
+                    break;
                 }
-                // Skip the separator and any whitespace before the value.
-                let after_sep = idx + sep + 1;
-                let value_start = after_sep
-                    + line[after_sep..].len()
-                    - line[after_sep..].trim_start().len();
-                let value_end = line[value_start..]
-                    .find(|c: char| c.is_whitespace() || c == ',' || c == '}')
-                    .map(|i| value_start + i)
-                    .unwrap_or(line.len());
-                let value = line[value_start..value_end].trim();
-                if value.is_empty() || value.eq_ignore_ascii_case("null") {
-                    continue;
-                }
-                out.push_str(&line[..value_start]);
-                out.push_str("REDACTED");
-                out.push_str(&line[value_end..]);
-                handled = true;
-                break;
             }
-            if handled {
+            let Some((value_start, value_end)) = best else {
                 break;
-            }
+            };
+            out.push_str(&line[pos..value_start]);
+            out.push_str("REDACTED");
+            pos = value_end;
         }
-        if !handled {
-            out.push_str(line);
-        }
+        out.push_str(&line[pos..]);
     }
     out
 }
@@ -609,5 +636,14 @@ mod redact_tests {
         // "tokenizer" must not be treated as the "token" key.
         let out = redact_error("tokenizer enabled");
         assert_eq!(out, "tokenizer enabled");
+    }
+
+    #[test]
+    fn redact_error_hides_multiple_credentials_on_one_line_without_false_positives() {
+        let text = "proxy vm1: {password: \"hunter 2\", uuid: 1234-5678} password missing, server: 1.2.3.4:443";
+        let out = redact_error(text);
+        assert!(!out.contains("hunter 2"), "{}", out);
+        assert!(!out.contains("1234-5678"), "{}", out);
+        assert!(out.contains("1.2.3.4:443"), "{}", out);
     }
 }

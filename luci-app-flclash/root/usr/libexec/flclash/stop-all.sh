@@ -52,9 +52,10 @@ fi
 #    sing-box may be owned by other proxy addons (Nikki, etc.).
 for pid in /proc/[0-9]*; do
 	comm=$(cat "$pid/comm" 2>/dev/null) || continue
+	pidnum="${pid##*/}"
 	case "$comm" in
 		flclash-api|flclash-core-br*|flclash-core-bridge)
-			kill "$pid" 2>/dev/null
+			kill "$pidnum" 2>/dev/null
 			;;
 		mihomo|sing-box)
 			cmd=$(tr '\000' ' ' < "$pid/cmdline" 2>/dev/null)
@@ -62,7 +63,7 @@ for pid in /proc/[0-9]*; do
 			# (no IPC socket), so the ownership marker is the data dir — without
 			# it "stop everything" left the core alive and still proxying.
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*) kill "$pidnum" 2>/dev/null ;;
 			esac
 			;;
 	esac
@@ -70,12 +71,13 @@ done
 sleep 1
 for pid in /proc/[0-9]*; do
 	comm=$(cat "$pid/comm" 2>/dev/null) || continue
+	pidnum="${pid##*/}"
 	case "$comm" in
-		flclash-api|flclash-core-br*|flclash-core-bridge) kill -9 "$pid" 2>/dev/null ;;
+		flclash-api|flclash-core-br*|flclash-core-bridge) kill -9 "$pidnum" 2>/dev/null ;;
 		mihomo|sing-box)
 			cmd=$(tr '\000' ' ' < "$pid/cmdline" 2>/dev/null)
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill -9 "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*) kill -9 "$pidnum" 2>/dev/null ;;
 			esac
 			;;
 	esac
