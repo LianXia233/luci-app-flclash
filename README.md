@@ -49,7 +49,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
   - **服务状态**：内核 / API / 接管状态实时轮询（`L.Poll`）、常用网站连通性测试（Baidu / Bilibili / JD / Google / GitHub / YouTube）、双栈出口 IP 与归属、内核与 Geo/`.srs` 版本及在线更新、环境体检（kmod / TUN / IPv6 / CA / 时钟 / fw4 / dnsmasq / tmpfs）、结构化实时日志（512 KiB 文件背衬环形缓存，独立 2.5s 定时刷新并按 `cache_bytes` 变化重绘；正常停止快照到 `/etc/flclash/logring.log`，空环文件作为「已清空」标记，API 重启不会回填旧日志；关键字/来源/级别筛选、连续重复行折叠计数）、「打开 Dashboard / WebUI」快捷入口（免密跳转令牌）。
 - **订阅转换**：Clash YAML、base64 节点列表与分享链接自动归一。
 - **开关独立**：「启用代理内核」（`flclash.main.enabled`）与「启用代理」（`flclash.proxy.enabled`）互不回写，透明代理模式非 `off` 也不代开内核；关闭内核后状态由 `uci.save()` 暂存持久化，按 Save & Apply 再由 `uci.apply()` 生效。
-- **WebUI WAN 开关**：客户端设置 - 访问控制中的「Allow WebUI access from WAN」默认关闭，fw4 input 仅放行 LAN/loopback 访问面板与 API，透明代理关闭时同样生效；开启后 WAN 才可达，UCI apply 触发 guard 重建，LAN 路径不受影响。
+- **WebUI WAN 开关**：客户端设置 - 访问控制中的「Allow WebUI access from WAN」默认关闭，fw4 input 仅放行 LAN/loopback 访问面板与 API，透明代理关闭时同样生效；开启后 WAN 才可达。UCI apply 经 reload 走独立的 fw4 渲染路径（不占用收敛锁），guard 必定按保存值重建，LAN 路径不受影响。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
 - **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。
 - **双内核**：节点 DNS 按订阅隔离，优先使用该订阅自己下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。缓存按激活订阅 ID 分键；没有下发机场 DNS 的订阅不会参与该解析，也不会复用其它订阅学到的地址。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。

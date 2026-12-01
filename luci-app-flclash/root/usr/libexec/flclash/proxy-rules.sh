@@ -1721,7 +1721,7 @@ init_globals() {
 # Everything else (backend, lan, deactivate, prepare, purge, status) stays
 # cheap: status/lan only need the interface name, resolved on demand below.
 case "$1" in
-	start|stop|teardown|sync|boot|reapply|status|lan)
+	start|stop|teardown|sync|boot|reapply|status|lan|fw4-webui)
 		init_globals
 		;;
 esac
@@ -1848,6 +1848,16 @@ case "$1" in
 		echo "transparent proxy: $state ($FIREWALL_BACKEND, lan=$LAN_IF)"
 		exit "$rc"
 		;;
+	fw4-webui)
+		# UCI reload path: re-render the fw4 input include without taking the
+		# convergence lock. A scheduled sync may hold that lock for seconds;
+		# the WebUI WAN guard must still match the just-saved value.
+		state=$(cat "$STATE_FILE" 2>/dev/null || echo off)
+		case "$state" in
+			on|tun) fw4_input_render on && fw4_reload ;;
+			*)      fw4_input_render off && fw4_reload ;;
+		esac
+		;;
 	status)
 		state=$(cat "$STATE_FILE" 2>/dev/null || echo off)
 		if tun_enabled && core_alive && tun_active; then
@@ -1866,7 +1876,7 @@ case "$1" in
 		sync
 		;;
 	*)
-		echo "usage: $0 start|stop|status|backend|prepare|sync|teardown|purge|boot|reapply"
+		echo "usage: $0 start|stop|status|backend|prepare|sync|teardown|purge|boot|reapply|fw4-webui"
 		exit 2
 		;;
 esac

@@ -374,6 +374,9 @@ reload_service() {
 	FLCLASH_RELOAD=1 start
 	# Exactly one synchronous re-converge, no purge, no background job.
 	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1
+	# The converge lock can be held by a scheduled sync; render the WebUI WAN
+	# guard on a separate lock-free path so a saved toggle is always applied.
+	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" fw4-webui >/dev/null 2>&1
 }
 
 restart() {
