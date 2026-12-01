@@ -117,10 +117,16 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - 设备切换 sing-box 后同一引擎逐节点探测 4 节点成功（162/286/416ms 等），随后切回 mihomo。
 - 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
 
+## 6.1 设备实测补充（1.7.0 首包）
+
+- 设备 `1.7.0` 安装后，`/flclash/api/probe/capabilities` 返回 `running:true`、`apiVersion:v1.19.34`。
+- 设备直连 `https://example.com/` 当时返回 `198.18.0.4`（内核 fake-ip）和 1ms TCP；这是 TUN/fake-ip 路径，不能当作公网直连结果。随后加入 fake-ip 检测：`198.18.0.0/15` 会改用 `flclash.probe.dns`（默认 `223.5.5.5:53`）重新解析，避免把 TUN 路径当成直连。
+- 设备 ICMP 首包返回 `permission_denied`（`SOCK_DGRAM` ping socket 被 `ping_group_range` 拒绝）；已加入 `SOCK_RAW` 回退，RAW IPv4 接收会跳过 IP 头。需要新包复测。
+
 ## 7. 已知限制
 
 - ICMPv6 代码路径已实现，但当前设备/网络未做独立实机验证。
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
 - sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；设备切换后已验证可探测，但长期订阅更新后的 ID 变化需继续观察。
-- 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS，设备实测需在新包 API 上执行。
+- 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
