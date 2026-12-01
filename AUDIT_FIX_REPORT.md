@@ -1,6 +1,6 @@
 # FlClash 全面审查、修复与实机部署报告
 
-时间：2026-12-01 · 仓库：`LianXia233/luci-app-flclash` @ `b932ebd`（release 1.6.39）· **版本号 1.6.39（= 实机 1.6.39-r1）**
+时间：2026-12-01 · 仓库：`LianXia233/luci-app-flclash`（release 1.6.40）· **版本号 1.6.40（= 实机 1.6.40-r1）**
 实机：ImmortalWrt SNAPSHOT / 内核 6.18.60 / aarch64_cortex-a53
 
 > 本文件正文中出现的 `1.6.38` 均为历史过程记录（当时从 1.6.36 同步到 1.6.38 的步骤）；**当前交付版本为 1.6.39**，见文末 §12。
@@ -266,3 +266,47 @@
 **终态**：实机 `apiVersion 1.6.39`、`mode=redirect/enabled=1`、watchdog `CONFIRMED`；仓库 HEAD `b932ebd`，远端 release `v1.6.39` 已发布。
 
 **安全提醒**：本次用户提供的 GitHub PAT 已在对话中出现，建议发版完成后吊销重发。
+
+---
+
+## 十三、性能优化：代理启用速度 + 节点切换速度
+
+**基线实测**（路由器本地 `curl -w time_total`，SSH 往返已扣除）：
+
+| 项 | 耗时 |
+| --- | --- |
+| 节点切换全链路（select + close） | ~22ms |
+| `GET /proxies`（经 API） | 8.5ms |
+| `DELETE /connections/all` | 5ms |
+| `proxy-rules.sh status` | ~150ms（顶层每次全量初始化） |
+| `proxy-rules.sh backend` | ~90ms |
+| `proxy start` | 5.4–7.5s（主体是 core 进程启动，非脚本） |
+
+**瓶颈定位**：
+
+1. `proxy-rules.sh` 顶层无条件执行 `detect_lan_ifs()`——每次 fork 多次 `uci show firewall`、`ubus call network.interface.* status`、`jsonfilter`（ARM 小机约 200ms），连 `backend`/`deactivate`/`prepare`/`purge` 这些不碰 LAN/nft 的轻量 action 也照付。
+2. `core_alive()` 每次调用都 fork `uci` 读 `external_controller` 端口，在 `wait_core`/`sync`/`status` 里被高频调用。
+3. **节点切换**：Rust `proxies_select` 已在响应前同步 `close_all_connections()`，但前端 `proxies.js`/LuCI `node.js`/`client.js` 切换成功后**又各发一次 `DELETE /connections/all`**——纯冗余往返。
+
+**修复**：
+
+| 文件 | 改动 |
+| --- | --- |
+| `proxy-rules.sh` | 新增 `init_globals()` + `_INIT_DONE` guard，仅 `start/stop/teardown/sync/boot/reapply/status/lan` 做完整初始化；轻量 action 跳过 `detect_lan_ifs`。`core_alive()` 用 `_CORE_PORT_CACHE` 缓存 controller 端口，消除高频 uci fork |
+| `proxies.js`（WebUI） | selectProxy 成功后移除冗余 `closeConnection('all')`（后端已同步关闭） |
+| `node.js`/`client.js`（LuCI） | 同上，移除 `.then(() => closeConnection({id:'all'}))` |
+
+**优化效果**：
+
+| 项 | 优化前 | 优化后 |
+| --- | --- | --- |
+| `backend`（本地） | ~90ms | ~50ms |
+| `status`（本地） | ~150ms | ~160ms（status 需完整初始化，持平） |
+| 节点切换前端往返 | 2 次 API（select + close） | 1 次（后端已同步 close） |
+| `core_alive` 轮询 | 每次 fork uci | 进程内缓存端口 |
+
+**说明**：`proxy start` 的 5–7s 主体是 mihomo 加载配置 + 启动 controller 的固有耗时，脚本层 1s 轮询粒度受 BusyBox `sleep` 不支持小数限制，未强行改动以避免风险。
+
+**正确性验证**：`sh -n` 通过；线上 stop→start 往返 state off→on、nft 4 链、SSH bypass 6 条、DNS 接管/恢复正常；干净 `sync` 无新增 `nft dry-run FAILED`（连续 stop/start 竞态时 dry-run 保护性拒绝过一次中间态规则，系统自愈收敛，非回归）。SSH/LAN 全程保活。
+
+**版本**：1.6.39 → 1.6.40（五处同步，`--locked` 通过），release 二进制 sha256 `93e5ad8258b877ee583ea7181a63790c8ea74ba1e5f0b7d78e2519945abd7386`。

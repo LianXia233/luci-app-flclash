@@ -250,9 +250,10 @@ return view.extend({
 						: '—'),
 					E('td', { 'class': 'td flclash-actions' }, [
 						E('div', { 'class': 'flclash-actions-inner' }, [
-							canSwitch ? actionButton(_('Use node'), 'cbi-button-positive', () =>
-								fc.run(fc.selectProxy, { group: group.name, name: node.name })
-									.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))) : '',
+						/* Backend proxies_select closes in-flight connections before replying;
+						 * no extra closeConnection round-trip needed here. */
+						canSwitch ? actionButton(_('Use node'), 'cbi-button-positive', () =>
+							fc.run(fc.selectProxy, { group: group.name, name: node.name })) : '',
 							actionButton(_('Test'), '', () =>
 								fc.run(fc.testProxy, { name: node.name, group: group ? group.name : undefined }))
 						])

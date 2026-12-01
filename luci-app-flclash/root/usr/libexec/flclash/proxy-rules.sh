@@ -377,10 +377,18 @@ local_takeover_ready() {
 
 core_alive() {
 	local addr port
-	addr=$(uci -q get flclash.main.external_controller 2>/dev/null)
-	[ -n "$addr" ] || addr=127.0.0.1:9097
-	port=${addr##*:}
-	case "$port" in ''|*[!0-9]*) return 1 ;; esac
+	# Cache the controller port in-process: core_alive() is called in tight
+	# loops (wait_core, sync, status) and forking `uci` on every poll added
+	# needless latency to proxy startup. The controller port never changes
+	# within a single script invocation.
+	if [ -z "${_CORE_PORT_CACHE:-}" ]; then
+		addr=$(uci -q get flclash.main.external_controller 2>/dev/null)
+		[ -n "$addr" ] || addr=127.0.0.1:9097
+		port=${addr##*:}
+		case "$port" in ''|*[!0-9]*) port=9097 ;; esac
+		_CORE_PORT_CACHE=$port
+	fi
+	port=$_CORE_PORT_CACHE
 	# Match on the listen port only: 127.0.0.1:9097, the 0.0.0.0:9097 wildcard
 	# and IPv6 binds (rendered by busybox netstat as :::9097 or [::1]:9097)
 	# must all pass. The previous host-side greps missed every IPv6 form and
@@ -1665,19 +1673,38 @@ sync() {
 	return 1
 }
 
-LAN_IFS=$(detect_lan_ifs)
-LAN_IF=${LAN_IFS%% *}
-[ -n "$LAN_IF" ] || LAN_IF=br-lan
-LAN_IFS_NFT=$(nft_if_list)
-[ -n "$LAN_IFS_NFT" ] || LAN_IFS_NFT='"br-lan"'
-PROXY_MODE=$(proxy_mode)
-IPV6_MODE=$(proxy_ipv6)
-QUIC_MODE=$(uci -q get flclash.proxy.quic 2>/dev/null)
-case "$QUIC_MODE" in
-	proxy|reject|bypass) ;;
-	*) QUIC_MODE=proxy ;;
+# Lazy runtime init: detect_lan_ifs() forks several `uci show firewall` and
+# `ubus call network.interface.* status` + jsonfilter processes (~200ms on a
+# small ARM box). Lightweight actions (backend/deactivate/purge/prepare) never
+# touch LAN/nft and used to pay that cost on every invocation — including the
+# frequent API maintenance and core hooks. Initialize only what an action
+# actually needs; sync() re-reads PROXY_MODE/IPV6_MODE/QUIC_MODE itself.
+init_globals() {
+	[ "${_INIT_DONE:-0}" = "1" ] && return 0
+	LAN_IFS=$(detect_lan_ifs)
+	LAN_IF=${LAN_IFS%% *}
+	[ -n "$LAN_IF" ] || LAN_IF=br-lan
+	LAN_IFS_NFT=$(nft_if_list)
+	[ -n "$LAN_IFS_NFT" ] || LAN_IFS_NFT='"br-lan"'
+	PROXY_MODE=$(proxy_mode)
+	IPV6_MODE=$(proxy_ipv6)
+	QUIC_MODE=$(uci -q get flclash.proxy.quic 2>/dev/null)
+	case "$QUIC_MODE" in
+		proxy|reject|bypass) ;;
+		*) QUIC_MODE=proxy ;;
+	esac
+	LAN_SIG_VALUE="$PROXY_MODE|$IPV6_MODE|$QUIC_MODE|$LAN_IFS"
+	_INIT_DONE=1
+}
+
+# Actions that render nft rules or converge state need the full globals.
+# Everything else (backend, lan, deactivate, prepare, purge, status) stays
+# cheap: status/lan only need the interface name, resolved on demand below.
+case "$1" in
+	start|stop|teardown|sync|boot|reapply|status|lan)
+		init_globals
+		;;
 esac
-LAN_SIG_VALUE="$PROXY_MODE|$IPV6_MODE|$QUIC_MODE|$LAN_IFS"
 
 # API maintenance, core hooks and user actions may run concurrently. Serialize
 # state-changing operations so one sync cannot delete a table another is adding.

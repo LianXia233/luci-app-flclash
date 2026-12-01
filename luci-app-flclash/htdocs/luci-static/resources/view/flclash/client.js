@@ -290,8 +290,8 @@ function manualNodePicker(state, controller) {
 				fc.notifyError(_('Pick a proxy group and a node first.'));
 				return;
 			}
+			/* selectProxy's backend already closed stale connections before replying. */
 			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
-				.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))
 				.then(() => fc.proxies())
 				.then((res) => {
 					update(res);
