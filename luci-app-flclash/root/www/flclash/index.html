@@ -33,64 +33,82 @@
     <aside class="rail" id="rail">
       <div class="rail-head">
         <div class="brand" aria-hidden="true">
-          <svg class="brand-svg neko-svg" viewBox="0 0 48 48" width="32" height="32" fill="none">
+          <svg class="brand-svg neko-svg" viewBox="0 0 64 64" width="34" height="34" fill="none">
             <defs>
-              <linearGradient id="neko-hair" x1="8" y1="4" x2="40" y2="44" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="#8b80ff"/>
-                <stop offset="0.55" stop-color="#5a7cf9"/>
-                <stop offset="1" stop-color="#4cc3ff"/>
+              <linearGradient id="nanally-hair" x1="12" y1="6" x2="52" y2="58" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#ff4d79"/>
+                <stop offset="0.55" stop-color="#e6275a"/>
+                <stop offset="1" stop-color="#b81442"/>
               </linearGradient>
-              <linearGradient id="neko-bell" x1="20" y1="39" x2="28" y2="46" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="#ffe07d"/>
-                <stop offset="1" stop-color="#f59e0b"/>
+              <linearGradient id="nanally-eye" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#7f1d1d"/>
+                <stop offset="0.5" stop-color="#e11d48"/>
+                <stop offset="1" stop-color="#fda4af"/>
               </linearGradient>
             </defs>
             <!-- Back hair -->
-            <path d="M9 22c0-9 6.5-15 15-15s15 6 15 15v13c0 2.5-2.2 4.5-4.5 3.8-1.5-.5-2.5-2-2.5-4V25H16v9.8c0 2-1 3.5-2.5 4-2.3.7-4.5-1.3-4.5-3.8V22Z" fill="url(#neko-hair)"/>
-            <!-- Anime cat ears -->
+            <path d="M12 31c0-13 9-21 20-21s20 8 20 21v17c0 3.2-2.6 5.5-5.6 4.6-2-.6-3.4-2.4-3.4-5.2V34H21v13.4c0 2.8-1.4 4.6-3.4 5.2-3 .9-5.6-1.4-5.6-4.6V31Z" fill="url(#nanally-hair)"/>
+            <!-- Ahoge (呆毛) -->
+            <path class="neko-ahoge" d="M31.5 11.5c-.5-5 3.5-8.5 8-9.5-2.8 3.2-3.5 6.4-3.2 9.5Z" fill="#ff4d79"/>
+            <!-- Dark cat ears with crimson rim & fluffy white fur -->
             <g class="neko-ear left">
-              <path d="M11 17.5L9.2 5.4c-.2-1.4 1.3-2.3 2.5-1.6l9 5.5Z" fill="url(#neko-hair)"/>
-              <path d="M12.4 15.2l-1-6.8c-.1-.8.8-1.3 1.4-.9l5.2 3.3Z" fill="#ff94c2"/>
+              <path d="M14.5 23.5L12.5 8.5c-.3-1.8 1.6-2.9 3.1-1.9l11.2 7.2Z" fill="#3a2c32" stroke="#e11d48" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M16.2 21.5l-1.1-7.8c2 1.2 4.6 3 6.8 4.8l-1.8 1.6 1 1.6-2.8-.2Z" fill="#fff5f7"/>
             </g>
             <g class="neko-ear right">
-              <path d="M37 17.5l1.8-12.1c.2-1.4-1.3-2.3-2.5-1.6l-9 5.5Z" fill="url(#neko-hair)"/>
-              <path d="M35.6 15.2l1-6.8c.1-.8-.8-1.3-1.4-.9l-5.2 3.3Z" fill="#ff94c2"/>
+              <path d="M49.5 23.5l2-15c.3-1.8-1.6-2.9-3.1-1.9l-11.2 7.2Z" fill="#3a2c32" stroke="#e11d48" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M47.8 21.5l1.1-7.8c-2 1.2-4.6 3-6.8 4.8l1.8 1.6-1 1.6 2.8-.2Z" fill="#fff5f7"/>
             </g>
-            <!-- Neck & choker -->
-            <rect x="21" y="34" width="6" height="5" rx="2" fill="#ffe8de"/>
-            <path d="M17.5 38.5c4 1.6 9 1.6 13 0" stroke="#ff6b9e" stroke-width="2.4" stroke-linecap="round"/>
+            <!-- Jacket, white collar, black tie & choker -->
+            <path d="M17 60c2-7.5 7.5-11 15-11s13 3.5 15 11H17Z" fill="#27272f"/>
+            <path d="M23 50l9 10 9-10" fill="#ffffff"/>
+            <path d="M23 50l3.5 9.5M41 50l-3.5 9.5" stroke="#e11d48" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M30.5 52h3l1 8h-5l1-8Z" fill="#27272f"/>
+            <rect x="28" y="45" width="8" height="6" rx="2" fill="#ffe9df"/>
+            <rect x="26.5" y="47.2" width="11" height="2.4" rx="1.2" fill="#27272f"/>
+            <rect x="30.8" y="47" width="2.4" height="2.8" rx="0.6" stroke="#d4d4d8" stroke-width="0.9"/>
             <!-- Anime face -->
-            <path d="M13.5 21.5c0-5.8 4.6-9.5 10.5-9.5s10.5 3.7 10.5 9.5c0 6.8-4.2 12.8-10.5 13.5-6.3-.7-10.5-6.7-10.5-13.5Z" fill="#fff1ea"/>
-            <!-- Front bangs & side locks -->
-            <path d="M12.5 22c.5-7 5-11.5 11.5-11.5s11 4.5 11.5 11.5c-1.8-2.4-3.6-4.2-5.5-5.2l-1.2 4.2-2.6-4.8-2.2 4.5-2.2-4.5-2.6 4.8-1.2-4.2c-1.9 1-3.7 2.8-5.5 5.2Z" fill="url(#neko-hair)"/>
-            <path d="M12.5 20.5c-.8 5.2-.2 10.5 1.8 14.5.6-3.2.8-6.5.5-10.5Z" fill="url(#neko-hair)"/>
-            <path d="M35.5 20.5c.8 5.2.2 10.5-1.8 14.5-.6-3.2-.8-6.5-.5-10.5Z" fill="url(#neko-hair)"/>
-            <!-- Big sparkly anime eyes -->
+            <path d="M17.5 28.5c0-7.8 6.2-12.5 14.5-12.5s14.5 4.7 14.5 12.5c0 9-5.8 17.2-14.5 18.2-8.7-1-14.5-9.2-14.5-18.2Z" fill="#fff0e8"/>
+            <!-- Bangs & side locks -->
+            <path d="M16 29.5c.8-9.5 6.8-15.5 16-15.5s15.2 6 16 15.5c-2.5-3.2-4.8-5.6-7.2-6.8l-1.5 5.8-3.6-6.5-3.7 6.2-3.7-6.2-3.6 6.5-1.5-5.8c-2.4 1.2-4.7 3.6-7.2 6.8Z" fill="url(#nanally-hair)"/>
+            <path d="M16 27c-1 7.2-.2 14.5 2.4 19.5.8-4.4 1-9 .6-14.5Z" fill="url(#nanally-hair)"/>
+            <path d="M48 27c1 7.2.2 14.5-2.4 19.5-.8-4.4-1-9-.6-14.5Z" fill="url(#nanally-hair)"/>
+            <!-- Signature black cat hairclip + X clip -->
+            <g class="neko-clip" transform="rotate(-12 22 19)">
+              <path d="M17.5 20.5l-.5-4 2.8 1.8c1.4-.4 3-.4 4.4 0l2.8-1.8-.5 4c.8 1.5.4 3.5-1.2 4.3-2 1-4.6 1-6.6 0-1.6-.8-2-2.8-1.2-4.3Z" fill="#27272f"/>
+              <circle cx="20.2" cy="21.5" r="1.4" stroke="#ff4d79" stroke-width="0.9"/>
+              <circle cx="23.8" cy="21.5" r="1.4" stroke="#ff4d79" stroke-width="0.9"/>
+              <path d="M21.4 21.5h1.2" stroke="#ff4d79" stroke-width="0.8"/>
+            </g>
+            <path d="M19.5 26.2l3 2.6M22.5 26.2l-3 2.6" stroke="#27272f" stroke-width="1.4" stroke-linecap="round"/>
+            <!-- Ruby anime eyes -->
             <g class="neko-eyes">
               <g class="neko-eye left">
-                <path d="M15.8 23.2c1.1-1.3 3.3-1.3 4.4 0" stroke="#2b2d42" stroke-width="1.5" stroke-linecap="round"/>
-                <ellipse cx="18" cy="25.2" rx="2" ry="2.5" fill="#4f46e5"/>
-                <circle cx="18" cy="25.5" r="1.1" fill="#1e1b4b"/>
-                <circle cx="18.8" cy="24.1" r="0.85" fill="#ffffff"/>
-                <circle cx="17.2" cy="26.5" r="0.45" fill="#ffffff" fill-opacity="0.85"/>
+                <path d="M20.8 31c1.6-1.7 4.6-1.7 6.2 0" stroke="#2b2d42" stroke-width="1.9" stroke-linecap="round"/>
+                <ellipse cx="23.9" cy="33.8" rx="2.7" ry="3.3" fill="url(#nanally-eye)"/>
+                <circle cx="23.9" cy="34" r="1.35" fill="#450a0a"/>
+                <circle cx="25" cy="32.2" r="1.1" fill="#ffffff"/>
+                <circle cx="22.8" cy="35.6" r="0.6" fill="#ffffff" fill-opacity="0.9"/>
               </g>
               <g class="neko-eye right">
-                <path d="M27.8 23.2c1.1-1.3 3.3-1.3 4.4 0" stroke="#2b2d42" stroke-width="1.5" stroke-linecap="round"/>
-                <ellipse cx="30" cy="25.2" rx="2" ry="2.5" fill="#4f46e5"/>
-                <circle cx="30" cy="25.5" r="1.1" fill="#1e1b4b"/>
-                <circle cx="30.8" cy="24.1" r="0.85" fill="#ffffff"/>
-                <circle cx="29.2" cy="26.5" r="0.45" fill="#ffffff" fill-opacity="0.85"/>
+                <path d="M37 31c1.6-1.7 4.6-1.7 6.2 0" stroke="#2b2d42" stroke-width="1.9" stroke-linecap="round"/>
+                <ellipse cx="40.1" cy="33.8" rx="2.7" ry="3.3" fill="url(#nanally-eye)"/>
+                <circle cx="40.1" cy="34" r="1.35" fill="#450a0a"/>
+                <circle cx="41.2" cy="32.2" r="1.1" fill="#ffffff"/>
+                <circle cx="39" cy="35.6" r="0.6" fill="#ffffff" fill-opacity="0.9"/>
               </g>
             </g>
-            <!-- Anime blush & :3 smile -->
-            <ellipse cx="15.8" cy="28.3" rx="2" ry="1" fill="#ff85b8" fill-opacity="0.65"/>
-            <ellipse cx="32.2" cy="28.3" rx="2" ry="1" fill="#ff85b8" fill-opacity="0.65"/>
-            <path d="M21.8 30.2c.6.8 1.6.8 2.2-.1.6.9 1.6.9 2.2.1" stroke="#e11d48" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-            <!-- Choker bell -->
-            <g class="neko-bell">
-              <circle cx="24" cy="41.8" r="3" fill="url(#neko-bell)"/>
-              <circle cx="24" cy="42.5" r="0.75" fill="#92400e"/>
+            <!-- Round thin-rimmed glasses -->
+            <g stroke="#3f3f46" stroke-width="1.35">
+              <circle cx="23.9" cy="34" r="5.3"/>
+              <circle cx="40.1" cy="34" r="5.3"/>
+              <path d="M29.2 33.8c1.5-.8 4.1-.8 5.6 0"/>
+              <path d="M18.6 33.2l-2-.8M45.4 33.2l2-.8" stroke-linecap="round"/>
             </g>
+            <!-- Blush & playful :3 smirk -->
+            <ellipse cx="21" cy="38.2" rx="2.5" ry="1.2" fill="#fb7185" fill-opacity="0.55"/>
+            <ellipse cx="43" cy="38.2" rx="2.5" ry="1.2" fill="#fb7185" fill-opacity="0.55"/>
+            <path d="M29.5 40.5c1 .9 2 .9 2.5 0 .5.9 1.5.9 2.5 0" stroke="#be123c" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span class="brand-name">FlClash</span>
         </div>

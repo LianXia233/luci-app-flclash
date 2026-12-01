@@ -142,13 +142,17 @@ svg { display: block; }
 .rail .brand { margin: 0; display: flex; align-items: center; gap: 9px; min-width: 0; padding-left: 4px; }
 .rail.is-collapsed .brand { padding-left: 0; }
 .rail .brand img, .rail .brand svg { border-radius: 9px; flex: 0 0 auto; }
-.neko-ear.left { transform-origin: 15px 15px; animation: neko-ear-l 4.6s var(--ease) infinite; }
-.neko-ear.right { transform-origin: 33px 15px; animation: neko-ear-r 5.2s var(--ease) infinite; }
-.neko-eyes { transform-origin: 24px 25.2px; animation: neko-blink 4.2s ease-in-out infinite; }
-.neko-bell { transform-origin: 24px 39px; transition: transform 0.25s var(--ease); }
-.neko-svg:hover .neko-bell { animation: neko-bell-ring 0.7s ease-in-out; }
-.neko-svg:hover .neko-ear.left { animation-duration: 1.2s; }
-.neko-svg:hover .neko-ear.right { animation-duration: 1.2s; }
+.neko-ear.left { transform-origin: 20px 18px; animation: neko-ear-l 4.6s var(--ease) infinite; }
+.neko-ear.right { transform-origin: 44px 18px; animation: neko-ear-r 5.2s var(--ease) infinite; }
+.neko-ahoge { transform-origin: 33px 11.5px; animation: neko-ahoge-sway 3.6s ease-in-out infinite; }
+.neko-eyes { transform-origin: 32px 34px; animation: neko-blink 4.2s ease-in-out infinite; }
+.neko-svg:hover .neko-ear.left { animation-duration: 1.1s; }
+.neko-svg:hover .neko-ear.right { animation-duration: 1.1s; }
+.neko-svg:hover .neko-ahoge { animation-duration: 1.2s; }
+@keyframes neko-ahoge-sway {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(7deg); }
+}
 @keyframes neko-ear-l {
   0%, 72%, 100% { transform: rotate(0deg); }
   78% { transform: rotate(-9deg); }
