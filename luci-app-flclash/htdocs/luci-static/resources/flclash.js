@@ -127,9 +127,12 @@ const MODES = {
 };
 
 const SITES = [
-	{ type: 'baidu', name: _('Baidu'), url: 'https://www.baidu.com/' },
-	{ type: 'bilibili', name: _('Bilibili'), url: 'https://www.bilibili.com/' },
-	{ type: 'jd', name: _('JD'), url: 'https://www.jd.com/' },
+	{ type: 'baidu', name: _('百度'), url: 'https://www.baidu.com/' },
+	{ type: 'bilibili', name: _('哔哩哔哩'), url: 'https://www.bilibili.com/' },
+	{ type: 'jd', name: _('京东'), url: 'https://www.jd.com/' },
+	{ type: 'qq', name: _('腾讯'), url: 'https://www.qq.com/' },
+	{ type: 'mihoyo', name: _('米哈游'), url: 'https://ys.mihoyo.com/' },
+	{ type: 'wanmei', name: _('完美世界'), url: 'https://yh.wanmei.com/' },
 	{ type: 'google', name: _('Google'), url: 'https://www.google.com/' },
 	{ type: 'github', name: _('GitHub'), url: 'https://github.com/' },
 	{ type: 'youtube', name: _('YouTube'), url: 'https://www.youtube.com/' }

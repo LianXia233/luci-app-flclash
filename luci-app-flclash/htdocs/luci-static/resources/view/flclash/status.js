@@ -304,15 +304,15 @@ return view.extend({
 						'target': '_blank', 'rel': 'noreferrer noopener'
 					}, site.url)
 				]),
-				state,
-				latency
+				latency,
+				state
 			]);
 		});
 		const connTable = E('div', { 'class': 'flclash-conn' }, [
 			E('div', { 'class': 'flclash-conn-head' }, [
 				E('span', {}, _('Website')),
-				E('span', {}, _('Connectivity')),
-				E('span', {}, _('Latency'))
+				E('span', {}, _('RTT')),
+				E('span', {}, _('Real connection'))
 			])
 		].concat(connRows));
 
@@ -320,14 +320,14 @@ return view.extend({
 			const elements = result ? connStatus[result.site] : null;
 			if (!elements)
 				return;
-			if (result.result) {
+			const rtt = result && (result.rtt_ms != null ? result.rtt_ms : result.latency_ms);
+			dom.content(elements.latency, rtt ? _('%d ms').format(rtt) : '-');
+			if (result && result.result) {
 				elements.state.style.setProperty('color', 'green');
 				dom.content(elements.state, _('Success'));
-				dom.content(elements.latency, _('%d ms').format(result.latency_ms || 0));
 			} else {
 				elements.state.style.setProperty('color', '#d9534f');
-				dom.content(elements.state, result.timed_out ? _('Timed out') : _('Failed'));
-				dom.content(elements.latency, '-');
+				dom.content(elements.state, result && result.timed_out ? _('Timed out') : _('Failed'));
 			}
 		}
 
