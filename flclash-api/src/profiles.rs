@@ -824,6 +824,24 @@ pub async fn reload_core(st: &AppState) {
         .arg("restart")
         .output()
         .await;
+
+    // A config apply / core switch rebuilds the listeners and swaps the
+    // selector, but mihomo keeps every connection opened before the reload
+    // alive on the OLD node/path. The router's own OUTPUT flows are re-created
+    // on the next request and look healthy, while LAN clients keep their
+    // long-lived sessions (browser keep-alive,IM,downloads) pinned to the
+    // pre-switch path and appear to "lose the proxy". Close in-flight flows
+    // best-effort so the new profile takes effect for already-open sessions
+    // too. proxy_toggle / proxy_mode_set / proxies_select do the same; this
+    // covers the remaining reload paths (apply_profile / switch_core / config
+    // save) that previously skipped it. Never fails the parent operation:
+    // the reload itself already succeeded.
+    let closed = crate::api::close_all_connections(st).await.unwrap_or(0);
+    st.bus.publish(
+        "system",
+        "system.proxy",
+        json!({"staleConnectionsClosed": closed, "reason": "core_reload"}),
+    );
 }
 
 /// Invokes the core init script (start/stop/restart).

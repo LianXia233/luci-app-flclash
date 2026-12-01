@@ -466,17 +466,32 @@ function core_version() {
 /* `mihomo version` starts the binary and creates a config when none exists;
  * -v is the safe, side-effect-free form. Keep both core versions independent
  * from the active core: `core_version()` returns the running core's version
- * (sing-box here), which used to be displayed under the mihomo row too. */
+ * (sing-box here), which used to be displayed under the mihomo row too.
+ *
+ * rpcd serves the status page's 5 s poll from this object, and each forked
+ * binary (`mihomo -v` / `sing-box version`) costs ~300 ms. Cache per process
+ * keyed by the binary's mtime: a core update replaces the file, so its mtime
+ * changes and the next status read re-probes automatically. */
+let _core_ver_cache = {};
+function cached_core_version(key, path, arg, pattern) {
+	const st = lstat(path);
+	const stamp = (st && st.type == 'file') ? st.mtime : -1;
+	const hit = _core_ver_cache[key];
+	if (hit && hit.stamp == stamp && hit.stamp != -1)
+		return hit.version;
+	const raw = trim(run(path + ' ' + arg + ' 2>&1 | head -n 1'));
+	const m = match(raw, pattern);
+	const version = m ? m[1] : '';
+	_core_ver_cache[key] = { stamp: stamp, version: version };
+	return version;
+}
+
 function mihomo_version() {
-	const raw = trim(run('/usr/bin/mihomo -v 2>&1 | head -n 1'));
-	const m = match(raw, /v([0-9][0-9A-Za-z.+-]*)/);
-	return m ? m[1] : '';
+	return cached_core_version('mihomo', '/usr/bin/mihomo', '-v', /v([0-9][0-9A-Za-z.+-]*)/);
 }
 
 function singbox_version() {
-	const raw = trim(run('/usr/bin/sing-box version 2>&1 | head -n 1'));
-	const m = match(raw, /^sing-box version\s+(\S+)/);
-	return m ? m[1] : '';
+	return cached_core_version('singbox', '/usr/bin/sing-box', 'version', /^sing-box version\s+(\S+)/);
 }
 
 function nft_table_present(table) {

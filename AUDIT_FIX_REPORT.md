@@ -310,3 +310,56 @@
 **正确性验证**：`sh -n` 通过；线上 stop→start 往返 state off→on、nft 4 链、SSH bypass 6 条、DNS 接管/恢复正常；干净 `sync` 无新增 `nft dry-run FAILED`（连续 stop/start 竞态时 dry-run 保护性拒绝过一次中间态规则，系统自愈收敛，非回归）。SSH/LAN 全程保活。
 
 **版本**：1.6.39 → 1.6.40（五处同步，`--locked` 通过），release 二进制 sha256 `93e5ad8258b877ee583ea7181a63790c8ea74ba1e5f0b7d78e2519945abd7386`。
+
+---
+
+## 十四、切换后下挂设备代理失效 + 状态页卡顿/阻塞（1.6.41）
+
+### 14.1 现象与红线
+
+用户反馈两点：
+1. 开启/切换代理后偶发「路由器本身代理正常，下面设备无法使用代理」；
+2. LuCI 服务状态页点开加载卡顿，且刷新阻塞按钮操作。
+
+红线不变：SSH/LAN 保活（不改 LAN/br-lan、不改 SSH 端口、不 `nft flush ruleset`、所有规则 `nft -c` 干跑、改动前备份、部署 watchdog 回滚）。
+
+### 14.2 证据链（实机只读诊断）
+
+用 netns + veth 临时挂到 br-lan 模拟真实下挂设备（192.168.10.99），测完即删、不碰 UCI/SSH/br-lan IP：
+
+| 检查项 | 结果 |
+| --- | --- |
+| nft `inet flclash` 四链（prerouting_dns/tcp/udp、output_tcp） | 正确，含 `iifname br-lan` 匹配 |
+| fw4 input 链 FlClash Redirect/TPROXY Accept + WAN Guard | 正确（include chain-prepend 生效） |
+| mihomo `allow-lan: true`、redir 7893 / tproxy 7894 / DNS 1053 监听 | `:::7893/7894/1053`，正确 |
+| dnsmasq upstream `127.0.0.1#1053`、`noresolv=1` | 正确 |
+| flow offloading | 0/0（已关闭） |
+| 下挂设备 nslookup → fake-ip `198.18.0.7` | 正常 |
+| 下挂设备 curl（--resolve fake-ip）| `code=200`，conntrack `sport=7893` REDIRECT 正确 |
+| 切节点后下挂新连接 | 3/3 `code=200` |
+
+**结论**：稳态与「新连接切换」全部正常，静态配置无缺陷。问题出在**切换时序与陈旧连接收敛**：
+
+- 所有切换路径中，`proxy_toggle` / `proxy_mode_set` / `proxies_select` 会 `close_all_connections()`，但 **`reload_core()`（应用配置/切内核/改设置后走 `PUT /configs` 热 reload）未清陈旧连接**。热 reload 不重启进程，mihomo 保留全部已建立连接并继续走旧节点/旧路径；路由器本机后续请求新建连接走新规则、看起来正常，而下挂设备的长连接（浏览器 keep-alive、IM、下载）仍钉在旧路径，表现为「下挂设备无法使用代理」。
+
+### 14.3 修复
+
+| 文件 | 改动 |
+| --- | --- |
+| `flclash-api/src/api.rs` | `close_all_connections()` 提为 `pub(crate)`，供 `profiles.rs` 复用 |
+| `flclash-api/src/profiles.rs` | `reload_core()` 在 fake-ip flush + dnsmasq restart 之后新增 `close_all_connections()`（best-effort，失败不回滚 reload），并 publish `system.proxy {reason:"core_reload"}`。补齐 apply_profile / switch_core / config save 三条此前缺失的清理路径 |
+| `luci.flclash` | `mihomo_version()` / `singbox_version()` 加进程级缓存，按二进制 mtime 失效（更新后自动重探），消除每次 status 轮询 fork 两个二进制的 ~600ms |
+| `status.js` | ① 拆分 `refreshStatus()`（5s，仅 status）与 `refreshSlow()`（30s，versions+health），各带 in-flight 锁；② 首屏只画 status，慢探测经 `requestIdleCallback`/`setTimeout` 延后；③ 连通性测试不再页面加载即跑，改为 idle 后执行；④ 日志 240→120 行、2.5s→4s、加 logInFlight 锁、隐藏标签页暂停；⑤ cleanup 同步移除新 poll 句柄 |
+
+### 14.4 效果
+
+| 项 | 优化前 | 优化后 |
+| --- | --- | --- |
+| 首屏阻塞 RPC | status+versions+health+5×连通性+日志 ≈10 个串行 | 仅 status 1 个；其余 idle/低频 |
+| 后端 versions 探测 | 每次 fork 2 个核心二进制 ~625ms | 进程内缓存，mtime 命中 ~0ms |
+| 日志 DOM 重建 | 每 2.5s × 240 行 | 每 4s × ≤120 行 + 字节未变跳过 |
+| 切配置/切内核后陈旧连接 | 未清理（下挂长连接走旧路径） | 统一 close_all_connections |
+
+**验证**：`cargo test` 110 passed；`status.js` node 语法检查通过；ucode 括号平衡与基线一致。实机部署后逐项验证见 14.5。
+
+**版本**：1.6.40 → 1.6.41（Makefile / Cargo.toml / Cargo.lock / compat.js 四处同步）。

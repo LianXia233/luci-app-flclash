@@ -1151,7 +1151,7 @@ pub async fn connections(State(st): State<Arc<AppState>>) -> Response {
 /// for existing long-lived connections too (mihomo's selector is new-conn only).
 /// mihomo exposes a single `DELETE /connections` for this; sing-box's Clash
 /// API may only support per-id deletes, hence the bounded list fallback.
-async fn close_all_connections(st: &AppState) -> Result<usize, String> {
+pub(crate) async fn close_all_connections(st: &AppState) -> Result<usize, String> {
     // Official mihomo endpoint: one request, no GET round-trip first.
     if let Ok(reply) = req(st, "DELETE", "/connections").await {
         if reply.status < 400 {

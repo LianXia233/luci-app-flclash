@@ -13,7 +13,14 @@
 'require flclash.compat';
 'require flclash as fc';
 
-const LOG_LINES = 240;
+/* The status page is a live view, but a single 5 s tick used to fire status +
+ * versions + health + a 240-line log rebuild at once. rpcd handles those ubus
+ * calls serially on the router, so opening the page stalled every button for
+ * several seconds. Keep the hot path small: status-only on the fast tick,
+ * versions/health on a slow tick, bounded incremental logs. */
+const LOG_LINES = 120;
+const VERSION_TICK = 30;   /* versions probe forks both core binaries; rare */
+const LOG_TICK = 4000;
 /* syslog lines look like:
  *   Sun Nov 29 12:58:11 2026 daemon.err sing-box[22478]: \x1b[31mERROR\x1b[0m...
  * The core writes ANSI colours to stderr; a <textarea> showed them raw, so
@@ -749,9 +756,11 @@ return view.extend({
 				scrollToBottom();
 		}
 
+		let logInFlight = false;
 		function refreshLogs(force) {
-			if (logPaused && !force)
+			if ((logPaused && !force) || logInFlight)
 				return Promise.resolve();
+			logInFlight = true;
 			return L.resolveDefault(fc.logs({
 				/* strings on purpose: the rpcd method declares string args (no
 				 * numeric type could satisfy both the view and `ubus call`) */
@@ -765,13 +774,16 @@ return view.extend({
 					lastRaw = '';
 					dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 						_('Log read failed: %s').format(res.error)));
+					logInFlight = false;
 					return;
 				}
 				const lines = (res && res.lines) || [];
 				const raw = lines.join('\n');
 				const bytes = (res && res.cache_bytes) ? res.cache_bytes : 0;
-				if (raw === lastRaw && bytes === lastBytes)
+				if (raw === lastRaw && bytes === lastBytes) {
+					logInFlight = false;
 					return;
+				}
 				lastRaw = raw;
 				lastBytes = bytes;
 				rawEntries = parseLogLines(lines);
@@ -783,7 +795,7 @@ return view.extend({
 				lastBytes = 0;
 				dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 					_('Log read failed: %s').format(error)));
-			});
+			}).finally(() => { logInFlight = false; });
 		}
 
 		function copyFallback(text) {
@@ -831,36 +843,73 @@ return view.extend({
 
 		/* ------------------------------------------------------------- layout */
 
-		function refreshAll() {
+		/* --- staged, non-blocking refresh -----------------------------------
+		 * The old refreshAll fired status + versions + health on EVERY 5 s tick.
+		 * rpcd serialises those ubus calls, and versions forks both core
+		 * binaries (~600 ms), so a poll storm starved the action buttons.
+		 * Split into a light status tick and a slow versions tick, each with an
+		 * in-flight guard so a slow RPC can never stack a second one on top. */
+		let statusInFlight = false, slowInFlight = false;
+		let lastStatus = null;
+
+		function refreshStatus() {
+			if (statusInFlight)
+				return Promise.resolve();
+			statusInFlight = true;
 			return L.resolveDefault(fc.status(), {}).then((status) => {
+				lastStatus = status;
 				paintService(status);
 				paintOutbound(status);
 				paintRuntime(status);
-				/* Keep the snapshot: paintVersions() needs core_version, and the
-				 * versions RPC does not return it (previous code passed null,
-				 * so "Core release" was stuck on an em dash forever). */
-				return status;
-			}).then((status) => Promise.all([
+			}).catch(() => {}).finally(() => { statusInFlight = false; });
+		}
+
+		function refreshSlow() {
+			if (slowInFlight)
+				return Promise.resolve();
+			slowInFlight = true;
+			return Promise.all([
 				L.resolveDefault(fc.versions(), {}),
 				L.resolveDefault(fc.health(), {})
 			]).then((res) => {
-				paintVersions(res[0], status);
+				/* paintVersions needs core_version from the status snapshot;
+				 * the versions RPC itself does not return it. */
+				paintVersions(res[0], lastStatus);
 				paintHealth(res[1]);
-			})).catch(() => {});
+			}).catch(() => {}).finally(() => { slowInFlight = false; });
 		}
 
-		refreshAll();
-		poll.add(refreshAll, 5);
+		function refreshAll() {
+			/* Buttons call this after an action: refresh both tiers at once. */
+			return refreshStatus().then(() => refreshSlow());
+		}
+
+		/* Paint the cheap status immediately; defer the slow core-binary probe
+		 * to an idle callback so first paint never waits on rpcd. */
+		refreshStatus();
+		if (typeof requestIdleCallback === 'function')
+			requestIdleCallback(() => refreshSlow(), { timeout: 3000 });
+		else
+			setTimeout(() => refreshSlow(), 800);
+
+		poll.add(refreshStatus, 5);
+		poll.add(refreshSlow, VERSION_TICK);
 		poll.add(pollUpdateStatus, 2);
-		/* Do not rely on LuCI poll alone for the log stream: a dedicated
-		 * timer keeps tailing even if the page's shared poll is paused.
-		 * Keep the handle so cleanup() can stop it on navigation. */
+		/* Dedicated log timer: bounded lines, in-flight guard, and paused while
+		 * the tab is hidden so a background tab never hammers rpcd. */
 		logTimer = setInterval(() => {
 			if (!document.hidden)
 				refreshLogs();
-		}, 2500);
+		}, LOG_TICK);
 		refreshLogs();
-		runTests();
+		/* Connectivity probes each run a curl through the proxy and occupy
+		 * rpcd for ~1 s each. Do not fire all five on page open — that is the
+		 * main reason the page froze on entry. Defer to idle so buttons and
+		 * the first status paint are never blocked. */
+		if (typeof requestIdleCallback === 'function')
+			requestIdleCallback(() => { if (!document.hidden) runTests(); }, { timeout: 5000 });
+		else
+			setTimeout(() => { if (!document.hidden) runTests(); }, 2500);
 
 		function block(title, body) {
 			return E('div', { 'class': 'cbi-section' }, [
@@ -882,7 +931,8 @@ return view.extend({
 			if (keywordTimer)
 				clearTimeout(keywordTimer);
 			keywordTimer = null;
-			poll.remove(refreshAll);
+			poll.remove(refreshStatus);
+			poll.remove(refreshSlow);
 			poll.remove(pollUpdateStatus);
 			/* Stop any task polling started from this page. */
 			fc.cancelAllTasks();
