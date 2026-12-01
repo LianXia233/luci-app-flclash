@@ -38,6 +38,21 @@
         '<div class="settings-row"><div class="row-copy"><div class="row-title">导出诊断</div><div class="row-desc">系统、内核、路由与 DNS 状态快照（自动脱敏）</div></div>' +
           '<button class="btn" data-act="diagnostics" type="button">导出</button></div>' +
       '</section>' +
+      '<section class="card" data-role="probe-card"><div class="card-head"><span class="glyph" data-icon="dns"></span><span class="card-title">网络诊断</span></div>' +
+        '<div class="settings-row"><div class="row-copy"><div class="row-title">直连探测</div><div class="row-desc">从路由器直接测试 DNS / TCP / TLS / HTTP；不经过当前代理节点</div></div></div>' +
+        '<div class="settings-row"><label class="row-copy" for="probe-mode"><span class="row-title">测试模式</span></label>' +
+          '<select class="input" id="probe-mode" data-role="probe-mode" style="max-width:160px">' +
+            '<option value="https">HTTPS</option><option value="http">HTTP</option>' +
+            '<option value="tcp">TCP</option><option value="tls">TLS</option><option value="dns">DNS</option><option value="icmp">ICMP</option>' +
+          '</select></div>' +
+        '<div class="settings-row"><label class="row-copy" for="probe-target"><span class="row-title">目标</span><span class="row-desc" data-role="probe-hint">URL / host:port / 域名</span></label>' +
+          '<input class="input" id="probe-target" data-role="probe-target" placeholder="https://www.gstatic.com/generate_204" style="max-width:280px"></div>' +
+        '<div class="settings-row" data-role="dns-row" hidden><label class="row-copy" for="probe-dns"><span class="row-title">DNS 服务器 / 类型</span></label>' +
+          '<span class="col" style="gap:6px;align-items:flex-end"><input class="input" id="probe-dns" data-role="probe-dns" value="127.0.0.1:1053" style="max-width:190px">' +
+          '<select class="input" data-role="probe-qtype" style="max-width:190px"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>SRV</option><option>PTR</option></select></span></div>' +
+        '<div class="settings-row"><div class="row-copy"><div class="row-title">结果</div><div class="row-desc" data-role="probe-result">尚未运行</div></div>' +
+          '<button class="btn is-primary" data-act="probe" type="button">开始探测</button></div>' +
+      '</section>' +
       '<section class="card"><div class="card-head"><span class="glyph" data-icon="info"></span><span class="card-title">关于</span></div>' +
         '<div class="kv"><span class="k">应用版本</span><span class="v" data-role="version">—</span></div>' +
         '<div class="kv"><span class="k">内核版本</span><span class="v" data-role="core">—</span></div>' +
@@ -134,6 +149,59 @@
         button.disabled = false;
         button.textContent = '导出';
       });
+    });
+
+    const modeSelect = ui.$('[data-role="probe-mode"]', root);
+    const targetInput = ui.$('[data-role="probe-target"]', root);
+    const dnsRow = ui.$('[data-role="dns-row"]', root);
+    const hint = ui.$('[data-role="probe-hint"]', root);
+    const resultBox = ui.$('[data-role="probe-result"]', root);
+    function syncProbeMode() {
+      const mode = modeSelect.value;
+      const dns = mode === 'dns';
+      dnsRow.hidden = !dns;
+      hint.textContent = dns ? '域名，例如 example.com' : (mode === 'tcp' ? 'host:port，例如 1.1.1.1:443' : (mode === 'icmp' ? 'IPv4 / IPv6 / 域名' : 'http(s):// URL'));
+      targetInput.placeholder = dns ? 'example.com' : (mode === 'tcp' ? '1.1.1.1:443' : (mode === 'icmp' ? '1.1.1.1' : 'https://www.gstatic.com/generate_204'));
+    }
+    modeSelect.addEventListener('change', syncProbeMode);
+    syncProbeMode();
+
+    function showProbe(data) {
+      if (!data) { resultBox.textContent = '无结果'; return; }
+      if (data.error) {
+        resultBox.textContent = '失败 · ' + data.error.code + ' · ' + data.error.message;
+        return;
+      }
+      const parts = [];
+      if (data.resolvedIp) parts.push('IP ' + data.resolvedIp);
+      if (data.dnsMs) parts.push('DNS ' + data.dnsMs + ' ms');
+      if (data.tcpMs) parts.push('TCP ' + data.tcpMs + ' ms');
+      if (data.tlsMs) parts.push('TLS ' + data.tlsMs + ' ms');
+      if (data.ttfbMs) parts.push('TTFB ' + data.ttfbMs + ' ms');
+      if (data.totalMs) parts.push('总计 ' + data.totalMs + ' ms');
+      if (data.httpStatus) parts.push('HTTP ' + data.httpStatus);
+      if (data.nativeResult && data.nativeResult.records && data.nativeResult.records.length) {
+        parts.push('记录 ' + data.nativeResult.records.join('；'));
+      }
+      resultBox.textContent = parts.join(' · ') || '成功（无分段数据）';
+    }
+
+    ui.$('[data-act="probe"]', root).addEventListener('click', function () {
+      const button = this;
+      const mode = modeSelect.value;
+      const target = targetInput.value.trim();
+      if (!target) { ui.toast('请输入目标', 'error'); return; }
+      const body = { target: target, mode: mode, timeoutMs: 5000 };
+      if (mode === 'dns') {
+        body.dnsServer = ui.$('[data-role="probe-dns"]', root).value.trim();
+        body.qtype = ui.$('[data-role="probe-qtype"]', root).value;
+      }
+      button.disabled = true;
+      resultBox.textContent = '探测中…';
+      ctx.api.probeDirect(body)
+        .then(showProbe)
+        .catch(function (error) { resultBox.textContent = '失败 · ' + error.message; })
+        .then(function () { button.disabled = false; });
     });
 
     return root;

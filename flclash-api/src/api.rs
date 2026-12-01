@@ -14,29 +14,57 @@ use serde_json::{json, Value};
 
 use crate::config::{file_config, save_config};
 use crate::ctrl::{core_reachable, ctrl_json, ctrl_req, CtrlReply};
-use crate::state::{core_pid, core_uptime, local_ipv4, rss_bytes, AppState};
 use crate::profiles;
+use crate::state::{core_pid, core_uptime, local_ipv4, rss_bytes, AppState};
 
 /// Controller request wrappers bound to the app state (timeout defaults).
 async fn req(st: &AppState, method: &str, path: &str) -> Result<CtrlReply, String> {
-    ctrl_req(&st.controller, st.secret.as_deref(), method, path, None, Duration::from_secs(10)).await
+    ctrl_req(
+        &st.controller,
+        st.secret.as_deref(),
+        method,
+        path,
+        None,
+        Duration::from_secs(10),
+    )
+    .await
 }
 
-async fn req_body(st: &AppState, method: &str, path: &str, body: &str) -> Result<CtrlReply, String> {
-    ctrl_req(&st.controller, st.secret.as_deref(), method, path, Some(body), Duration::from_secs(20)).await
+async fn req_body(
+    st: &AppState,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Result<CtrlReply, String> {
+    ctrl_req(
+        &st.controller,
+        st.secret.as_deref(),
+        method,
+        path,
+        Some(body),
+        Duration::from_secs(20),
+    )
+    .await
 }
 
 // ------------------------------------------------------------- reply helpers
 
 fn ok_json(value: Value) -> Response {
-    ([(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(value)).into_response()
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::Json(value),
+    )
+        .into_response()
 }
 
 fn ok_raw(body: Vec<u8>) -> Response {
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         (
-            [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            [(
+                axum::http::header::CONTENT_TYPE,
+                "application/json; charset=utf-8",
+            )],
             String::from_utf8_lossy(&body).into_owned(),
         ),
     )
@@ -45,7 +73,11 @@ fn ok_raw(body: Vec<u8>) -> Response {
 
 fn fail_json(status: StatusCode, err: &str) -> Response {
     // 与 task.error 共用同一套脱敏，避免订阅 token 顺着 HTTP 错误回显。
-    (status, axum::Json(json!({"error": crate::ctrl::redact_error(err)}))).into_response()
+    (
+        status,
+        axum::Json(json!({"error": crate::ctrl::redact_error(err)})),
+    )
+        .into_response()
 }
 
 fn bad_gateway(err: &str) -> Response {
@@ -53,7 +85,10 @@ fn bad_gateway(err: &str) -> Response {
 }
 
 fn core_down() -> Response {
-    fail_json(StatusCode::SERVICE_UNAVAILABLE, "内核未运行，请先在 LuCI 或状态页启动 FlClash")
+    fail_json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "内核未运行，请先在 LuCI 或状态页启动 FlClash",
+    )
 }
 
 /// 202 for operations that continue after the HTTP response.
@@ -222,9 +257,10 @@ async fn save_pending_selection(group: &str, name: &str) -> Result<(), String> {
             return Err(format!("保存预选节点失败: uci set {key}"));
         }
     }
-    let out = crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5))
-        .await
-        .map_err(|e| format!("保存预选节点失败: {e}"))?;
+    let out =
+        crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5))
+            .await
+            .map_err(|e| format!("保存预选节点失败: {e}"))?;
     if !out.status.success() {
         return Err("保存预选节点失败: uci commit".into());
     }
@@ -244,12 +280,20 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
     let mut groups: Vec<Value> = Vec::new();
 
     for item in group_seq {
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if name.is_empty() {
             continue;
         }
         group_names.push(name.to_string());
-        let kind = item.get("type").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let kind = item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         let members: Vec<String> = item
             .get("proxies")
             .and_then(|v| v.as_sequence())
@@ -279,8 +323,13 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
     let mut nodes: Vec<Value> = Vec::new();
     if let Some(list) = node_seq {
         for item in list {
-            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if name.is_empty() || group_names.iter().any(|g| g == name) || is_placeholder_node(name) {
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() || group_names.iter().any(|g| g == name) || is_placeholder_node(name)
+            {
                 continue;
             }
             let groups_of: Vec<String> = groups
@@ -333,7 +382,11 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
 /// Validate a staged selection against the offline payload, resolving an auto
 /// group to the first selector that contains the node (same contract as live).
 fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String, bool), String> {
-    let groups = payload.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let groups = payload
+        .get("groups")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let entry = groups
         .iter()
         .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(group))
@@ -346,7 +399,11 @@ fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String,
     if !has_member {
         return Err(format!("节点「{}」不属于策略组「{}」", name, group));
     }
-    if entry.get("selectable").and_then(|v| v.as_bool()).unwrap_or(false) {
+    if entry
+        .get("selectable")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
         return Ok((group.to_string(), false));
     }
     let mut fallback = None;
@@ -354,7 +411,11 @@ fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String,
         if item.get("name").and_then(|v| v.as_str()) == Some("GLOBAL") {
             continue;
         }
-        if !item.get("selectable").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if !item
+            .get("selectable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             continue;
         }
         if item
@@ -363,7 +424,10 @@ fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String,
             .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
             .unwrap_or(false)
         {
-            fallback = item.get("name").and_then(|v| v.as_str()).map(str::to_string);
+            fallback = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             break;
         }
     }
@@ -413,7 +477,10 @@ pub async fn apply_pending_selection(st: &AppState) -> Result<Option<Value>, Str
     {
         let now = confirmed.get("now").and_then(|v| v.as_str()).unwrap_or("");
         if now != name {
-            return Err(format!("预选节点未生效：策略组「{}」当前为「{}」", target, now));
+            return Err(format!(
+                "预选节点未生效：策略组「{}」当前为「{}」",
+                target, now
+            ));
         }
     }
     // Keep the saved choice: a selector is reset to the subscription's
@@ -438,7 +505,10 @@ pub(crate) fn build_proxies(proxies: &serde_json::Map<String, Value>) -> Value {
     let mut member_names: Vec<Vec<String>> = Vec::new();
 
     for (name, proxy) in proxies {
-        let all = proxy.get("all").and_then(|v| v.as_array()).unwrap_or(&empty);
+        let all = proxy
+            .get("all")
+            .and_then(|v| v.as_array())
+            .unwrap_or(&empty);
         if all.is_empty() {
             continue;
         }
@@ -718,7 +788,10 @@ fn groups_summary_from(data: &Value) -> Value {
             if is_global_group(name) {
                 continue;
             }
-            let all = proxy.get("all").and_then(|v| v.as_array()).unwrap_or(&empty);
+            let all = proxy
+                .get("all")
+                .and_then(|v| v.as_array())
+                .unwrap_or(&empty);
             if all.is_empty() {
                 continue;
             }
@@ -742,7 +815,12 @@ fn groups_summary_from(data: &Value) -> Value {
             }));
         }
     }
-    groups.sort_by_key(|g| g.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string());
+    groups.sort_by_key(|g| {
+        g.get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
     json!({"count": groups.len(), "timeout": timeout, "groups": groups})
 }
 
@@ -847,7 +925,9 @@ pub async fn status_payload(st: &AppState) -> Value {
                 cfg.ipv6 = v;
             }
             if let Some(v) = get_b("tun").or_else(|| {
-                data.get("tun").and_then(|v| v.get("enable")).and_then(|v| v.as_bool())
+                data.get("tun")
+                    .and_then(|v| v.get("enable"))
+                    .and_then(|v| v.as_bool())
             }) {
                 cfg.tun = v;
             }
@@ -899,7 +979,9 @@ pub async fn status_payload(st: &AppState) -> Value {
         let down_rate = hist.down.last().copied().unwrap_or(0.0);
         let quality = match &hist.ipinfo {
             Some(info) => json!({"type": info.quality_type(), "level": info.quality_level()}),
-            None => json!({"type": "直连", "level": if hist.outbound_ok { "正常" } else { "未知" }}),
+            None => {
+                json!({"type": "直连", "level": if hist.outbound_ok { "正常" } else { "未知" }})
+            }
         };
         let ipinfo = hist.ipinfo.as_ref().map(|info| {
             json!({
@@ -1039,7 +1121,8 @@ pub async fn ipinfo_refresh(State(st): State<Arc<AppState>>) -> Response {
     }
     // Reserve the slot before spawning so a double click cannot queue two
     // chains while the first one is still starting.
-    st.ip_refreshing.store(true, std::sync::atomic::Ordering::Relaxed);
+    st.ip_refreshing
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     // Commit the flag to the cached /status snapshot before returning; REST
     // serves that snapshot for 3 s and would otherwise report false + the old
     // sample, which the dashboard interpreted as "refresh failed".
@@ -1051,7 +1134,8 @@ pub async fn ipinfo_refresh(State(st): State<Arc<AppState>>) -> Response {
         // instead of waiting for the next 2.5 s status sampler.
         crate::loops::refresh_snapshot(&bg).await;
         if !ok {
-            bg.bus.publish("status", "ipinfo.refresh", json!({"ok": false}));
+            bg.bus
+                .publish("status", "ipinfo.refresh", json!({"ok": false}));
         }
     });
     ok_json(json!({"ok": true, "running": true, "started": true}))
@@ -1062,7 +1146,10 @@ pub async fn ipinfo_refresh(State(st): State<Arc<AppState>>) -> Response {
 /// is also available over REST, and both come from the same builders.
 pub async fn snapshot_payload(st: &AppState) -> Value {
     let status = status_payload(st).await;
-    let running = status.get("running").and_then(|v| v.as_bool()).unwrap_or(false);
+    let running = status
+        .get("running")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let proxies = if running {
         match proxies_payload(st).await {
             Ok(mut payload) => {
@@ -1196,7 +1283,9 @@ pub async fn config_get(State(st): State<Arc<AppState>>) -> Response {
                 live.ipv6 = v;
             }
             if let Some(v) = get_b("tun").or_else(|| {
-                data.get("tun").and_then(|v| v.get("enable")).and_then(|v| v.as_bool())
+                data.get("tun")
+                    .and_then(|v| v.get("enable"))
+                    .and_then(|v| v.as_bool())
             }) {
                 live.tun = v;
             }
@@ -1276,8 +1365,16 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let group = data.get("group").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let group = data
+        .get("group")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     if group.is_empty() || name.is_empty() {
         return fail_json(StatusCode::BAD_REQUEST, "group and name are required");
     }
@@ -1300,10 +1397,7 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     // No core_reachable preflight: liveness is decided by the PUT below (one
     // less 2s round-trip per switch). Keep the selector lookup short as well.
     let proxy_map = match ctrl_json(&st, "GET", "/proxies", None, Duration::from_secs(3)).await {
-        Ok(value) => value
-            .get("proxies")
-            .and_then(|v| v.as_object())
-            .cloned(),
+        Ok(value) => value.get("proxies").and_then(|v| v.as_object()).cloned(),
         Err(err) => {
             // Core is stopped/restarting: stage the choice in UCI instead of
             // failing. It is applied automatically on the next core start.
@@ -1633,7 +1727,10 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
     let path = format!("/connections/{}", urlencode(&id));
     match req(&st, "DELETE", &path).await {
         Ok(reply) if reply.status < 400 => ok_json(json!({"ok": true})),
-        Ok(reply) => bad_gateway(&format!("controller: {}", String::from_utf8_lossy(&reply.body).trim())),
+        Ok(reply) => bad_gateway(&format!(
+            "controller: {}",
+            String::from_utf8_lossy(&reply.body).trim()
+        )),
         Err(err) => bad_gateway(&err),
     }
 }
@@ -1643,8 +1740,10 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
 /// log-level=debug while this endpoint keeps being polled (the page is open)
 /// and back to its configured level afterwards.
 pub async fn dns_queries(State(st): State<Arc<AppState>>) -> Response {
-    st.dns_log_active
-        .store(crate::events::now_millis(), std::sync::atomic::Ordering::Relaxed);
+    st.dns_log_active.store(
+        crate::events::now_millis(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let entries = st.dns_log.lock().unwrap().clone();
     ok_json(json!(entries
         .iter()
@@ -1734,7 +1833,10 @@ pub async fn diagnostics(State(st): State<Arc<AppState>>) -> Response {
             "generatedAt": crate::events::now_millis(),
             "text": text,
         })),
-        Err(err) => fail_json(StatusCode::INTERNAL_SERVER_ERROR, &format!("诊断生成失败: {err}")),
+        Err(err) => fail_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("诊断生成失败: {err}"),
+        ),
     }
 }
 
@@ -1747,7 +1849,12 @@ pub async fn profiles_import(State(st): State<Arc<AppState>>, body: Bytes) -> Re
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let url = data.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let url = data
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if url.is_empty() {
         return fail_json(StatusCode::BAD_REQUEST, "url is required");
     }
@@ -1771,9 +1878,11 @@ pub async fn profiles_import(State(st): State<Arc<AppState>>, body: Bytes) -> Re
         match profiles::import_profile(&st_bg, &url, agent.as_deref()).await {
             Ok(item) => {
                 let payload = profiles::profile_payload(&st_bg, &item);
-                st_bg
-                    .bus
-                    .publish("profiles", "profiles.changed", profiles::list_payload(&st_bg));
+                st_bg.bus.publish(
+                    "profiles",
+                    "profiles.changed",
+                    profiles::list_payload(&st_bg),
+                );
                 crate::loops::refresh_snapshot(&st_bg).await;
                 handle.succeed(json!({"profile": payload}));
             }
@@ -1789,8 +1898,16 @@ pub async fn profiles_import_local(State(st): State<Arc<AppState>>, body: Bytes)
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let text = data.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let text = data
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if text.trim().is_empty() {
         return fail_json(StatusCode::BAD_REQUEST, "text is required");
     }
@@ -1806,9 +1923,11 @@ pub async fn profiles_import_local(State(st): State<Arc<AppState>>, body: Bytes)
         match result {
             Ok(Ok(item)) => {
                 let payload = profiles::profile_payload(&st_bg, &item);
-                st_bg
-                    .bus
-                    .publish("profiles", "profiles.changed", profiles::list_payload(&st_bg));
+                st_bg.bus.publish(
+                    "profiles",
+                    "profiles.changed",
+                    profiles::list_payload(&st_bg),
+                );
                 crate::loops::refresh_snapshot(&st_bg).await;
                 handle.succeed(json!({"profile": payload}));
             }
@@ -1826,9 +1945,11 @@ pub async fn profiles_update_all(State(st): State<Arc<AppState>>) -> Response {
     let st_bg = st.clone();
     tokio::spawn(async move {
         let result = profiles::update_all(&st_bg).await;
-        st_bg
-            .bus
-            .publish("profiles", "profiles.changed", profiles::list_payload(&st_bg));
+        st_bg.bus.publish(
+            "profiles",
+            "profiles.changed",
+            profiles::list_payload(&st_bg),
+        );
         crate::loops::refresh_snapshot(&st_bg).await;
         handle.succeed(result);
     });
@@ -1842,9 +1963,11 @@ pub async fn profiles_apply(State(st): State<Arc<AppState>>, Path(id): Path<Stri
     tokio::spawn(async move {
         match profiles::apply_profile(&st_bg, &id).await {
             Ok(()) => {
-                st_bg
-                    .bus
-                    .publish("profiles", "profiles.changed", profiles::list_payload(&st_bg));
+                st_bg.bus.publish(
+                    "profiles",
+                    "profiles.changed",
+                    profiles::list_payload(&st_bg),
+                );
                 crate::loops::refresh_snapshot(&st_bg).await;
                 handle.succeed(json!({"id": id}));
             }
@@ -1861,9 +1984,11 @@ pub async fn profiles_update(State(st): State<Arc<AppState>>, Path(id): Path<Str
     tokio::spawn(async move {
         match profiles::update_profile(&st_bg, &id).await {
             Ok(result) => {
-                st_bg
-                    .bus
-                    .publish("profiles", "profiles.changed", profiles::list_payload(&st_bg));
+                st_bg.bus.publish(
+                    "profiles",
+                    "profiles.changed",
+                    profiles::list_payload(&st_bg),
+                );
                 crate::loops::refresh_snapshot(&st_bg).await;
                 handle.succeed(result);
             }
@@ -1873,7 +1998,11 @@ pub async fn profiles_update(State(st): State<Arc<AppState>>, Path(id): Path<Str
     accepted(task_id)
 }
 
-pub async fn profiles_edit(State(st): State<Arc<AppState>>, Path(id): Path<String>, body: Bytes) -> Response {
+pub async fn profiles_edit(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
     let patch = match body_json(&body).await {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -2013,17 +2142,18 @@ async fn drop_stale_connections_after_switch(st: &AppState) {
     );
 }
 
-pub async fn proxy_toggle(
-    State(st): State<Arc<AppState>>,
-    Path(action): Path<String>,
-) -> Response {
+pub async fn proxy_toggle(State(st): State<Arc<AppState>>, Path(action): Path<String>) -> Response {
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
         return fail_json(StatusCode::BAD_REQUEST, "action must be start or stop");
     }
     let script = "/usr/libexec/flclash/proxy-rules.sh";
     // The state machine has no `restart` verb; start re-reads the current mode
     // and converges, which is the same semantics for this endpoint.
-    let script_action = if action == "restart" { "start" } else { action.as_str() };
+    let script_action = if action == "restart" {
+        "start"
+    } else {
+        action.as_str()
+    };
     let output = crate::ctrl::run_command_timeout(
         script,
         &[script_action],
@@ -2035,7 +2165,8 @@ pub async fn proxy_toggle(
             // Takeover on/off has converged (dns_on/dns_off included). Now make
             // it visible to already-open browser connections as well.
             drop_stale_connections_after_switch(&st).await;
-            st.bus.publish("system", "system.proxy", json!({"action": action}));
+            st.bus
+                .publish("system", "system.proxy", json!({"action": action}));
             crate::loops::refresh_snapshot(&st).await;
             // The helper owns the live state ("on"/"tun"/"off"). Do not
             // overwrite a successful TUN convergence with a generic "on".
@@ -2059,11 +2190,17 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     };
     let mode = data.get("mode").and_then(|v| v.as_str()).unwrap_or("");
     if !matches!(mode, "off" | "redirect" | "tproxy" | "tun") {
-        return fail_json(StatusCode::BAD_REQUEST, "mode must be off|redirect|tproxy|tun");
+        return fail_json(
+            StatusCode::BAD_REQUEST,
+            "mode must be off|redirect|tproxy|tun",
+        );
     }
     for (key, value) in [
         ("flclash.proxy.mode", mode),
-        ("flclash.proxy.enabled", if mode == "off" { "0" } else { "1" }),
+        (
+            "flclash.proxy.enabled",
+            if mode == "off" { "0" } else { "1" },
+        ),
     ] {
         let out = crate::ctrl::run_command_timeout(
             "uci",
@@ -2166,13 +2303,18 @@ fn validate_mirror(value: &str) -> Result<(), String> {
         return Err("mirror 主机非法（不能有 userinfo）".into());
     }
     let (host, port, ipv6) = if let Some(inner) = authority.strip_prefix('[') {
-        let end = inner.find(']').ok_or_else(|| "mirror IPv6 主机格式错误".to_string())?;
+        let end = inner
+            .find(']')
+            .ok_or_else(|| "mirror IPv6 主机格式错误".to_string())?;
         let host = &inner[..end];
         let tail = &inner[end + 1..];
         let port = if tail.is_empty() {
             None
         } else {
-            Some(tail.strip_prefix(':').ok_or_else(|| "mirror 端口格式错误".to_string())?)
+            Some(
+                tail.strip_prefix(':')
+                    .ok_or_else(|| "mirror 端口格式错误".to_string())?,
+            )
         };
         (host, port, true)
     } else if let Some((host, port)) = authority.rsplit_once(':') {
@@ -2202,7 +2344,8 @@ fn validate_mirror(value: &str) -> Result<(), String> {
         return Err("mirror 不能包含 query/fragment".into());
     }
     let lower = tail.to_ascii_lowercase();
-    if tail.contains("..") || tail.contains('\\') || lower.contains("%2e") || lower.contains("%5c") {
+    if tail.contains("..") || tail.contains('\\') || lower.contains("%2e") || lower.contains("%5c")
+    {
         return Err("mirror 路径不能包含遍历".into());
     }
     Ok(())
@@ -2275,7 +2418,10 @@ pub async fn rule_providers(State(st): State<Arc<AppState>>) -> Response {
 }
 
 /// Update one proxy provider (mihomo PUT /providers/proxies/{name}).
-pub async fn proxy_provider_update(State(st): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
+pub async fn proxy_provider_update(
+    State(st): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
     if name.is_empty() || name.len() > 256 {
         return fail_json(StatusCode::BAD_REQUEST, "invalid provider name");
     }
@@ -2285,16 +2431,23 @@ pub async fn proxy_provider_update(State(st): State<Arc<AppState>>, Path(name): 
     let path = format!("/providers/proxies/{}", urlencode(&name));
     match req_body(&st, "PUT", &path, "").await {
         Ok(reply) if reply.status < 400 => {
-            st.bus.publish("proxies", "provider.updated", json!({"provider": name}));
+            st.bus
+                .publish("proxies", "provider.updated", json!({"provider": name}));
             ok_json(json!({"ok": true, "name": name}))
         }
-        Ok(reply) => bad_gateway(&format!("controller: {}", String::from_utf8_lossy(&reply.body).trim())),
+        Ok(reply) => bad_gateway(&format!(
+            "controller: {}",
+            String::from_utf8_lossy(&reply.body).trim()
+        )),
         Err(err) => bad_gateway(&err),
     }
 }
 
 /// Update one rule provider (mihomo PUT /providers/rules/{name}).
-pub async fn rule_provider_update(State(st): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
+pub async fn rule_provider_update(
+    State(st): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
     if name.is_empty() || name.len() > 256 {
         return fail_json(StatusCode::BAD_REQUEST, "invalid provider name");
     }
@@ -2304,10 +2457,14 @@ pub async fn rule_provider_update(State(st): State<Arc<AppState>>, Path(name): P
     let path = format!("/providers/rules/{}", urlencode(&name));
     match req_body(&st, "PUT", &path, "").await {
         Ok(reply) if reply.status < 400 => {
-            st.bus.publish("rules", "rules.changed", json!({"provider": name}));
+            st.bus
+                .publish("rules", "rules.changed", json!({"provider": name}));
             ok_json(json!({"ok": true, "name": name}))
         }
-        Ok(reply) => bad_gateway(&format!("controller: {}", String::from_utf8_lossy(&reply.body).trim())),
+        Ok(reply) => bad_gateway(&format!(
+            "controller: {}",
+            String::from_utf8_lossy(&reply.body).trim()
+        )),
         Err(err) => bad_gateway(&err),
     }
 }
@@ -2335,30 +2492,45 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
                     let mut detail = String::new();
                     match std::fs::read_to_string(st.config_path()) {
                         Ok(yaml) => match crate::singbox::convert(&yaml) {
-                            Ok(json_text) => match crate::preflight::check_singbox_json_async(&json_text).await {
-                                Ok(()) => {
-                                    let path = std::path::Path::new(crate::coremgmt::SINGBOX_JSON);
-                                    if let Err(err) = crate::config::write_atomic(path, json_text.as_bytes()) {
-                                        detail = format!("规则集已更新，但写入转换配置失败: {err}");
-                                    } else if let Err(err) = crate::profiles::service(&st, "restart").await {
-                                        detail = format!("规则集已更新，但内核重启失败: {err}");
+                            Ok(json_text) => {
+                                match crate::preflight::check_singbox_json_async(&json_text).await {
+                                    Ok(()) => {
+                                        let path =
+                                            std::path::Path::new(crate::coremgmt::SINGBOX_JSON);
+                                        if let Err(err) =
+                                            crate::config::write_atomic(path, json_text.as_bytes())
+                                        {
+                                            detail =
+                                                format!("规则集已更新，但写入转换配置失败: {err}");
+                                        } else if let Err(err) =
+                                            crate::profiles::service(&st, "restart").await
+                                        {
+                                            detail = format!("规则集已更新，但内核重启失败: {err}");
+                                        }
+                                    }
+                                    Err(err) => {
+                                        detail = format!("规则集已更新，但配置预检失败: {err}")
                                     }
                                 }
-                                Err(err) => detail = format!("规则集已更新，但配置预检失败: {err}"),
-                            },
+                            }
                             Err(err) => detail = format!("规则集已更新，但转换失败: {err}"),
                         },
                         Err(err) => detail = format!("规则集已更新，但读取配置失败: {err}"),
                     }
                     if detail.is_empty() {
-                        handle.succeed(json!({"ok": true, "detail": "GeoIP / GeoSite 规则集已更新"}));
+                        handle
+                            .succeed(json!({"ok": true, "detail": "GeoIP / GeoSite 规则集已更新"}));
                     } else {
                         handle.succeed(json!({"ok": true, "warning": detail}));
                     }
                 }
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    handle.fail(if err.is_empty() { "geo-update.sh 执行失败" } else { &err });
+                    handle.fail(if err.is_empty() {
+                        "geo-update.sh 执行失败"
+                    } else {
+                        &err
+                    });
                 }
                 Err(err) => handle.fail(&format!("geo-update.sh: {err}")),
             }
@@ -2376,7 +2548,10 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
             Ok(reply) if reply.status < 400 => {
                 handle.succeed(json!({"ok": true, "detail": String::from_utf8_lossy(&reply.body).trim().to_string()}));
             }
-            Ok(reply) => handle.fail(&format!("controller: {}", String::from_utf8_lossy(&reply.body).trim())),
+            Ok(reply) => handle.fail(&format!(
+                "controller: {}",
+                String::from_utf8_lossy(&reply.body).trim()
+            )),
             Err(err) => handle.fail(&err),
         }
     });
@@ -2491,7 +2666,10 @@ async fn serve_file(st: &Arc<AppState>, rel: &str) -> Response {
                     // (exactly what made "manual switching" look broken after
                     // the backend was already fixed).
                     (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
-                    (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                    (
+                        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+                        "nosniff".to_string(),
+                    ),
                 ],
                 bytes,
             )
@@ -2547,7 +2725,11 @@ pub async fn mixin_put(State(st): State<Arc<AppState>>, body: Bytes) -> Response
     }
     match crate::mixin::save_mixin(&st.data_dir, text) {
         Ok(()) => {
-            st.bus.publish("system", "mixin.changed", json!({"enabled": !text.trim().is_empty()}));
+            st.bus.publish(
+                "system",
+                "mixin.changed",
+                json!({"enabled": !text.trim().is_empty()}),
+            );
             ok_json(json!({"ok": true}))
         }
         Err(err) => fail_json(StatusCode::BAD_REQUEST, &err),
@@ -2692,7 +2874,10 @@ pub async fn profile_raw_put(
     }
     if let Err(err) = std::fs::rename(&candidate, &path) {
         let _ = std::fs::remove_file(&candidate);
-        return fail_json(StatusCode::INTERNAL_SERVER_ERROR, &format!("写入配置失败: {err}"));
+        return fail_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("写入配置失败: {err}"),
+        );
     }
     if let Some(sb_path) = profiles::profile_singbox_path(&st, &id) {
         if let Err(err) = crate::config::write_atomic(&sb_path, singbox_json.as_bytes()) {
@@ -2726,8 +2911,11 @@ pub async fn profile_raw_put(
         });
         return accepted(task_id);
     }
-    st.bus
-        .publish("profiles", "profiles.changed", crate::profiles::list_payload(&st));
+    st.bus.publish(
+        "profiles",
+        "profiles.changed",
+        crate::profiles::list_payload(&st),
+    );
     ok_json(json!({"ok": true, "id": id, "applied": false}))
 }
 
@@ -2747,7 +2935,10 @@ pub async fn backup_create(State(st): State<Arc<AppState>>, body: Bytes) -> Resp
             Err(resp) => return resp,
         }
     };
-    let label = data.get("label").and_then(|v| v.as_str()).unwrap_or("manual");
+    let label = data
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("manual");
     match crate::backup::snapshot(&st, label, "") {
         Ok(meta) => {
             st.bus.publish("system", "backup.created", meta.clone());
@@ -2758,7 +2949,10 @@ pub async fn backup_create(State(st): State<Arc<AppState>>, body: Bytes) -> Resp
 }
 
 /// GET /backup/download/{name} → the stored snapshot as a gzip tarball.
-pub async fn backup_download(State(st): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
+pub async fn backup_download(
+    State(st): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
     match crate::backup::read_snapshot(&st, &name) {
         Ok(bytes) => {
             // Snapshot names are program-generated, but the path segment is
@@ -2817,8 +3011,11 @@ fn restore_task(st: Arc<AppState>, bytes: Vec<u8>) -> Response {
             Ok(result) => {
                 handle.progress(60.0, "重载内核");
                 crate::profiles::reload_core(&st).await;
-                st.bus
-                    .publish("profiles", "profiles.changed", crate::profiles::list_payload(&st));
+                st.bus.publish(
+                    "profiles",
+                    "profiles.changed",
+                    crate::profiles::list_payload(&st),
+                );
                 crate::loops::refresh_snapshot(&st).await;
                 handle.succeed(result);
             }
@@ -2831,7 +3028,8 @@ fn restore_task(st: Arc<AppState>, bytes: Vec<u8>) -> Response {
 pub async fn backup_delete(State(st): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
     match crate::backup::delete(&st, &name) {
         Ok(()) => {
-            st.bus.publish("system", "backup.deleted", json!({"name": name}));
+            st.bus
+                .publish("system", "backup.deleted", json!({"name": name}));
             ok_json(json!({"ok": true}))
         }
         Err(err) => fail_json(StatusCode::NOT_FOUND, &err),
@@ -2916,7 +3114,10 @@ mod proxy_tests {
 
         let jp = nodes.iter().find(|n| n["name"] == "日本 02").unwrap();
         assert_eq!(jp["delay"], 0);
-        assert_eq!(jp["tested"], true, "measured timeout must not look untested");
+        assert_eq!(
+            jp["tested"], true,
+            "measured timeout must not look untested"
+        );
 
         let auto = nodes.iter().find(|n| n["name"] == "自动选择").unwrap();
         assert_eq!(auto["isGroup"], true);
@@ -3029,8 +3230,7 @@ mod proxy_tests {
 
     #[tokio::test]
     async fn static_files_cannot_escape_the_ui_root() {
-        let dir = std::env::temp_dir()
-            .join(format!("flclash-ui-{}", crate::events::now_millis()));
+        let dir = std::env::temp_dir().join(format!("flclash-ui-{}", crate::events::now_millis()));
         std::fs::create_dir_all(dir.join("css")).unwrap();
         std::fs::write(dir.join("css/app.css"), "body{}").unwrap();
         let st = AppState::new(
@@ -3055,5 +3255,99 @@ mod proxy_tests {
             StatusCode::NOT_FOUND
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+// --------------------------------------------------------------- probe engine
+
+pub async fn probe_capabilities(State(st): State<Arc<AppState>>) -> Response {
+    let info = crate::probe::detect(&st).await;
+    let kind = if info.kind == "sing-box" {
+        crate::probe::KernelKind::SingBox
+    } else {
+        crate::probe::KernelKind::Mihomo
+    };
+    let mut caps = crate::probe::capabilities_for(kind);
+    caps.notes.push(format!(
+        "API {} · epoch {} · {}",
+        if info.api_version.is_empty() {
+            "未知"
+        } else {
+            &info.api_version
+        },
+        info.epoch,
+        if info.running {
+            "运行中"
+        } else {
+            "不可达"
+        }
+    ));
+    ok_json(json!({
+        "kernel": info,
+        "capabilities": caps,
+        "active": st.probe.active_tasks(),
+    }))
+}
+
+pub async fn probe_batch(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let data = if body.is_empty() {
+        json!({})
+    } else {
+        match body_json(&body).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        }
+    };
+    let request = match serde_json::from_value::<crate::probe::BatchRequest>(data) {
+        Ok(value) => value,
+        Err(err) => return fail_json(StatusCode::BAD_REQUEST, &format!("参数错误: {err}")),
+    };
+    match st.probe.start(&st, request).await {
+        Ok(value) => ok_json(value),
+        Err(err) => fail_json(
+            if err.code == "concurrency_limit" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            &err.message,
+        ),
+    }
+}
+
+pub async fn probe_cancel(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let task_id = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v.get("taskId").and_then(|v| v.as_str()).map(str::to_string))
+    };
+    match st.probe.cancel(task_id.as_deref()) {
+        Ok(count) => ok_json(json!({"ok": true, "cancelled": count})),
+        Err(err) => fail_json(StatusCode::BAD_REQUEST, &err),
+    }
+}
+
+pub async fn probe_direct(body: Bytes) -> Response {
+    let request = if body.is_empty() {
+        crate::probe::net::DirectRequest {
+            target: String::new(),
+            mode: String::new(),
+            timeout_ms: None,
+            dns_server: String::new(),
+            qtype: String::new(),
+            download_limit: None,
+            follow_redirects: None,
+        }
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(value) => value,
+            Err(err) => return fail_json(StatusCode::BAD_REQUEST, &format!("参数错误: {err}")),
+        }
+    };
+    match serde_json::to_value(crate::probe::net::direct(request).await) {
+        Ok(value) => ok_json(value),
+        Err(err) => fail_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
 }

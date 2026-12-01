@@ -68,15 +68,11 @@ pub fn load_profiles(st: &AppState) -> Vec<Profile> {
 }
 
 pub fn save_profiles(st: &AppState, list: &[Profile]) -> Result<(), String> {
-    std::fs::create_dir_all(st.profiles_dir())
-        .map_err(|e| format!("mkdir profiles: {}", e))?;
+    std::fs::create_dir_all(st.profiles_dir()).map_err(|e| format!("mkdir profiles: {}", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(
-            st.profiles_dir(),
-            std::fs::Permissions::from_mode(0o700),
-        );
+        let _ = std::fs::set_permissions(st.profiles_dir(), std::fs::Permissions::from_mode(0o700));
     }
     let data = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
     // Atomic: a power cut mid-write must not leave an unparseable index (which
@@ -233,7 +229,11 @@ fn profile_singbox_file(st: &AppState, id: &str) -> PathBuf {
 /// lets a core switch reuse the last prebuilt document instead of converting
 /// (and potentially failing) while the proxy is disabled.
 pub fn active_singbox_path(st: &AppState) -> PathBuf {
-    st.config_path().with_file_name("config.yaml.singbox.json")
+    active_singbox_path_for(std::path::Path::new(&st.data_dir))
+}
+
+pub fn active_singbox_path_for(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("config.yaml.singbox.json")
 }
 
 /// Applies user mixin + router invariants and returns the exact YAML that
@@ -256,8 +256,7 @@ fn render_core_yaml(st: &AppState, yaml: &str) -> Result<(String, Vec<String>), 
 /// works while the proxy is disabled.
 pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> {
     let (final_yaml, _) = render_core_yaml(st, yaml)?;
-    crate::singbox::convert(&final_yaml)
-        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+    crate::singbox::convert(&final_yaml).map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 
 /// Async twin of `singbox_for_profile`.
@@ -292,8 +291,7 @@ fn write_profile_files(
     yaml: &str,
     singbox_json: &str,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(st.profiles_dir())
-        .map_err(|e| format!("mkdir profiles: {e}"))?;
+    std::fs::create_dir_all(st.profiles_dir()).map_err(|e| format!("mkdir profiles: {e}"))?;
     write_atomic(&profile_file(st, id), yaml.as_bytes())
         .map_err(|e| format!("write profile yaml: {e}"))?;
     write_atomic(&profile_singbox_file(st, id), singbox_json.as_bytes())
@@ -304,10 +302,10 @@ fn write_profile_files(
 /// the current config.yaml. Called after settings saves / applies, so a core
 /// switch can use the prebuilt document directly.
 pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
-    let config = std::fs::read_to_string(st.config_path())
-        .map_err(|e| format!("read config.yaml: {e}"))?;
-    let json = crate::singbox::convert(&config)
-        .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
+    let config =
+        std::fs::read_to_string(st.config_path()).map_err(|e| format!("read config.yaml: {e}"))?;
+    let json =
+        crate::singbox::convert(&config).map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
     let active = load_profiles(st)
         .into_iter()
         .find(|item| item.active)
@@ -327,8 +325,12 @@ pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
 pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
     let config_path = st.config_path();
     let base_path = active_singbox_path(st);
-    let config_time = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
-    let base_time = std::fs::metadata(&base_path).and_then(|m| m.modified()).ok();
+    let config_time = std::fs::metadata(&config_path)
+        .and_then(|m| m.modified())
+        .ok();
+    let base_time = std::fs::metadata(&base_path)
+        .and_then(|m| m.modified())
+        .ok();
     let fresh = match (base_time, config_time) {
         (Some(base), Some(config)) => base >= config,
         _ => false,
@@ -340,10 +342,9 @@ pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
             }
         }
     }
-    let config = std::fs::read_to_string(&config_path)
-        .map_err(|e| format!("read config.yaml: {e}"))?;
-    crate::singbox::convert(&config)
-        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+    let config =
+        std::fs::read_to_string(&config_path).map_err(|e| format!("read config.yaml: {e}"))?;
+    crate::singbox::convert(&config).map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 
 /// Counts (proxies, groups, rules) for a stored profile, cached by mtime.
@@ -465,10 +466,13 @@ pub async fn import_profile(
     validate_subscription_url(url)?;
     let (yaml, meta) = fetch_profile(&st.config_path(), url, user_agent, 45, 1).await?;
     let singbox_json = singbox_for_profile_async(st, &yaml).await?;
-    let id = format!("p{}", std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0));
+    let id = format!(
+        "p{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
 
     write_profile_files(st, &id, &yaml, &singbox_json)?;
 
@@ -579,7 +583,9 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
         // a manual apply; a bad subscription must not overwrite a working one.
         apply_profile(st, id).await?;
     }
-    Ok(json!({"id": id, "updatedAt": now_secs(), "used": meta.used, "total": meta.total, "expire": meta.expire}))
+    Ok(
+        json!({"id": id, "updatedAt": now_secs(), "used": meta.used, "total": meta.total, "expire": meta.expire}),
+    )
 }
 
 /// Stores a user-provided YAML/share-link body as a local profile (no URL).
@@ -721,14 +727,13 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
         return Err(format!("配置不存在: {}", id));
     }
     let path = profile_file(st, id);
-    let data = std::fs::read_to_string(&path)
-        .map_err(|_| format!("配置不存在: {}", id))?;
+    let data = std::fs::read_to_string(&path).map_err(|_| format!("配置不存在: {}", id))?;
     let converted = crate::convert::convert_subscription(&st.config_path(), &data)
         .map_err(|e| format!("应用失败: {}", e))?;
     // User mixin + router invariants produce the one document both cores are
     // rendered from: mihomo gets config.yaml, sing-box gets native JSON.
-    let (final_yaml, touched) = render_core_yaml(st, &converted)
-        .map_err(|e| format!("应用失败: {e}"))?;
+    let (final_yaml, touched) =
+        render_core_yaml(st, &converted).map_err(|e| format!("应用失败: {e}"))?;
     let singbox_json = convert_to_singbox_async(&final_yaml).await?;
 
     // Never replace the live config until the core itself accepts the
@@ -947,6 +952,11 @@ pub async fn reload_core(st: &AppState) {
 pub async fn service(st: &AppState, action: &str) -> Result<(), String> {
     if !matches!(action, "start" | "stop" | "restart") {
         return Err(format!("未知操作: {}", action));
+    }
+    // A kernel restart invalidates every in-flight probe; late answers from
+    // the old process must not be written into the new kernel's node list.
+    if action != "start" {
+        st.probe.begin_kernel_switch();
     }
     let output = crate::ctrl::run_command_timeout(
         &st.init_script,

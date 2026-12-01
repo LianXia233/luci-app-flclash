@@ -26,7 +26,11 @@ pub fn bin_dir() -> PathBuf {
 }
 
 pub fn bin_path(core: &str) -> PathBuf {
-    bin_dir().join(if core == "sing-box" { "sing-box" } else { "mihomo" })
+    bin_dir().join(if core == "sing-box" {
+        "sing-box"
+    } else {
+        "mihomo"
+    })
 }
 
 pub fn installed(core: &str) -> bool {
@@ -71,7 +75,11 @@ fn uci(args: &[&str]) -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(format!("uci {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!(
+            "uci {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
     }
 }
 
@@ -113,6 +121,9 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
         return Err("内核未安装,请先在线更新".into());
     }
     let previous = active();
+    // The switch may take seconds; cancel probes before touching binaries or
+    // profiles so no request can be sent to the old controller mid-swap.
+    st.probe.begin_kernel_switch();
     let mut converted = false;
     if core == "sing-box" {
         // The active profile keeps a native JSON next to its mihomo YAML.
@@ -152,7 +163,11 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
         let _ = crate::profiles::service(st, "restart").await;
         return Err(format!("切换到 {core} 失败: {err}"));
     }
-    st.bus.publish("system", "system.service", json!({"core": core, "converted": converted}));
+    st.bus.publish(
+        "system",
+        "system.service",
+        json!({"core": core, "converted": converted}),
+    );
     Ok(json!({"ok": true, "core": core, "converted": converted}))
 }
 
@@ -200,7 +215,9 @@ pub fn update_start(core: &str) -> Result<Value, String> {
                 .try_clone()
                 .map(std::process::Stdio::from)
                 .unwrap_or_else(|_| std::process::Stdio::null());
-            command.stdout(std::process::Stdio::from(file)).stderr(stderr);
+            command
+                .stdout(std::process::Stdio::from(file))
+                .stderr(stderr);
         }
         Err(_) => {
             command

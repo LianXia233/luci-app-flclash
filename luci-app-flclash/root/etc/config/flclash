@@ -30,6 +30,12 @@ config flclash 'main'
 	option mem_limit ''
 	option gc_percent ''
 
+config flclash 'probe'
+	# Native async probe defaults. Request bodies may override per task.
+	option concurrency '8'
+	option timeout_ms '5000'
+	option url 'https://www.gstatic.com/generate_204'
+
 config flclash 'proxy'
 	# Legacy mirror of `mode`; keep in sync for 1.5.x consumers.
 	option enabled '0'

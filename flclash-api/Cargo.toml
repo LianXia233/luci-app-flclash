@@ -1,6 +1,6 @@
 [package]
 name = "flclash-api"
-version = "1.6.48"
+version = "1.7.0"
 edition = "2021"
 description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local mihomo controller and serves the static WebUI from the same origin."
 
@@ -20,6 +20,7 @@ serde_yaml = "0.9"
 # WebSocket fan-out: split sink/stream + application-level gzip for large
 # snapshots.
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 flate2 = "1"
 # Native HTTP(S) for the IP profile lookup and subscription downloads:
 # rustls + webpki-roots (no system CA dependency, no curl binary).
@@ -27,6 +28,10 @@ flate2 = "1"
 # rust-lld setup does not provide.
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+socket2 = { version = "0.6", features = ["all"] }
+webpki-roots = "0.26"
+
 
 [dev-dependencies]
 # Real WebSocket client for the transport integration tests.

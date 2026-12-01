@@ -153,6 +153,8 @@ pub struct AppState {
     pub bus: EventBus,
     /// Long-running operation registry.
     pub tasks: TaskManager,
+    /// Native async probe scheduler shared by both kernels.
+    pub probe: crate::probe::ProbeEngine,
     /// Latest authoritative status snapshot. REST `/status` and the WebSocket
     /// `status`/`snapshot` events both read this, so no two views can disagree.
     latest: tokio::sync::watch::Sender<Arc<Value>>,
@@ -184,6 +186,13 @@ impl AppState {
     ) -> Arc<Self> {
         let bus = EventBus::new();
         let tasks = TaskManager::new(bus.clone());
+        let probe = crate::probe::ProbeEngine::new(
+            controller.clone(),
+            secret.clone(),
+            std::path::PathBuf::from(&data_dir),
+            bus.clone(),
+            tasks.clone(),
+        );
         let (latest, _initial_rx) = tokio::sync::watch::channel(Arc::new(json!({
             "running": false,
             "generatedAt": 0,
@@ -209,6 +218,7 @@ impl AppState {
             node_domains: Mutex::default(),
             bus,
             tasks,
+            probe,
             latest,
             snapshot_at: AtomicI64::new(0),
             ws_clients: AtomicUsize::new(0),
@@ -287,7 +297,11 @@ pub fn human_bytes(v: i64) -> String {
         exp += 1;
         n /= UNIT;
     }
-    format!("{:.1} {}B", v as f64 / div as f64, ['K', 'M', 'G', 'T', 'P', 'E'][exp])
+    format!(
+        "{:.1} {}B",
+        v as f64 / div as f64,
+        ['K', 'M', 'G', 'T', 'P', 'E'][exp]
+    )
 }
 
 /// Relative-age label matching the Go bridge.
@@ -360,7 +374,9 @@ pub fn core_uptime(pid: u32) -> f64 {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) else {
         return 0.0;
     };
-    let Some(idx) = stat.rfind(')') else { return 0.0 };
+    let Some(idx) = stat.rfind(')') else {
+        return 0.0;
+    };
     let fields: Vec<&str> = stat[idx + 1..].split_whitespace().collect();
     if fields.len() < 20 {
         return 0.0;

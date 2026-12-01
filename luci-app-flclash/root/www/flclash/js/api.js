@@ -244,6 +244,18 @@ window.FlClashAPI = (function () {
     testGroupDelay: function (group) {
       return live('testGroupDelay', { path: '/proxies/group-delay', method: 'POST' }, { group: group });
     },
+    probeCapabilities: function () {
+      return live('probeCapabilities', { path: '/probe/capabilities', method: 'GET' });
+    },
+    probeBatch: function (body) {
+      return live('probeBatch', { path: '/probe/batch', method: 'POST' }, body);
+    },
+    probeCancel: function (taskId) {
+      return live('probeCancel', { path: '/probe/cancel', method: 'POST' }, taskId ? { taskId: taskId } : {});
+    },
+    probeDirect: function (body) {
+      return live('probeDirect', { path: '/probe/direct', method: 'POST' }, body);
+    },
     closeConnection: function (id) {
       return live('closeConnection', { path: '/connections/' + encodeURIComponent(id), method: 'DELETE' });
     },

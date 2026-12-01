@@ -28,6 +28,8 @@
     let keyword = '';
     let sortByDelay = false;
     let testing = false;
+    let probeTask = '';
+    let probeStartedAt = 0;
     let busy = false;
 
     root.innerHTML =
@@ -287,35 +289,82 @@
       renderNodes();
     }, 150));
 
+    function probeButton(text) {
+      const button = ui.$('[data-act="delay"]', root);
+      if (!button) return;
+      button.innerHTML = icon('bolt', 16) + text;
+    }
+
+    function finishProbe(task, failed) {
+      testing = false;
+      probeTask = '';
+      probeStartedAt = 0;
+      probeButton('测速');
+      if (failed) {
+        ui.toast('测速任务失败: ' + (task && task.error || '未知错误'), 'error');
+        return;
+      }
+      const stats = (task && task.result && task.result.stats) || {};
+      const total = Number(stats.total) || 0;
+      const success = Number(stats.success) || 0;
+      let message = '测速完成: ' + success + '/' + total + ' 节点可用';
+      if (stats.p50Ms) message += ' · P50 ' + Math.round(stats.p50Ms) + ' ms';
+      if (stats.p95Ms) message += ' · P95 ' + Math.round(stats.p95Ms) + ' ms';
+      if (stats.cancelled) message += ' · 已取消 ' + stats.cancelled;
+      ui.toast(message, 'ok');
+      if (ctx.reloadProxies) ctx.reloadProxies().catch(function () {});
+    }
+
+    if (ctx.watch) {
+      const offTasks = ctx.watch('tasks', function (task) {
+        if (!task || task.kind !== 'probe.batch') return;
+        // A running event can arrive before the POST response names the task;
+        // accept the first one started after this click.
+        if (!probeTask && task.startedAt && task.startedAt >= probeStartedAt - 1000) {
+          probeTask = task.id || '';
+          testing = true;
+        }
+        if (!probeTask || task.id !== probeTask) return;
+        if (task.state === 'running') {
+          testing = true;
+          const progress = Number(task.progress) || 0;
+          probeButton('测速中 ' + Math.round(progress) + '%');
+        } else if (task.state === 'done') {
+          finishProbe(task, false);
+        } else if (task.state === 'failed') {
+          finishProbe(task, true);
+        }
+      });
+      if (ctx.onTeardown && typeof offTasks === 'function') ctx.onTeardown(offTasks);
+    }
+
     ui.$('[data-act="delay"]', root).addEventListener('click', function () {
       const button = this;
-      if (testing) return;
+      if (testing) {
+        // Second click cancels the current task; it never queues another
+        // batch behind the one already running.
+        api.probeCancel(probeTask || undefined)
+          .then(function () { ui.toast('已请求取消测速', 'ok'); })
+          .catch(function (error) { ui.toast('取消失败: ' + error.message, 'error'); });
+        return;
+      }
       const groups = groupList();
       const target = activeGroup || (groups[0] && groups[0].name);
       if (!target) { ui.toast('没有可测速的策略组', 'error'); return; }
+      probeStartedAt = Date.now();
       testing = true;
-      button.disabled = true;
+      button.disabled = false;
       button.innerHTML = icon('refresh', 16) + '测速中…';
-      api.testGroupDelay(target)
-        .then(function (result) {
-          const delays = result && typeof result === 'object' ? result : {};
-          const names = Object.keys(delays);
-          if (names.length) {
-            const nodes = (state.proxies && state.proxies.nodes || []).map(function (node) {
-              if (!(node.name in delays)) return node;
-              return Object.assign({}, node, { delay: Number(delays[node.name]) || 0, tested: true });
-            });
-            if (state.proxies) state.proxies = Object.assign({}, state.proxies, { nodes: nodes });
-          }
-          const okCount = names.filter(function (key) { return delays[key] > 0; }).length;
-          ui.toast('测速完成: ' + okCount + '/' + names.length + ' 节点可用', 'ok');
-          renderNodes();
+      api.probeBatch({ group: target, mode: 'native', concurrency: 8, timeoutMs: 5000 })
+        .then(function (reply) {
+          probeTask = (reply && reply.taskId) || probeTask;
+          if (reply && reply.total) probeButton('测速中 0/' + reply.total);
         })
-        .catch(function (error) { ui.toast('测速失败: ' + error.message, 'error'); })
-        .then(function () {
+        .catch(function (error) {
           testing = false;
-          button.disabled = false;
+          probeTask = '';
           button.innerHTML = icon('bolt', 16) + '测速';
+          ui.toast('测速失败: ' + error.message, 'error');
         });
     });
 

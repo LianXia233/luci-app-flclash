@@ -25,16 +25,17 @@ mod api;
 mod backup;
 mod config;
 mod convert;
-mod diagnostics;
 mod core;
 mod coremgmt;
 mod ctrl;
+mod diagnostics;
 mod events;
 mod ipinfo;
 mod logring;
 mod loops;
 mod mixin;
 mod preflight;
+mod probe;
 mod profiles;
 mod singbox;
 mod state;
@@ -58,7 +59,10 @@ fn flag_value(args: &[String], name: &str, default: &str) -> String {
     let long = format!("-{}", name); // "-listen" -> "--listen"
     for (i, arg) in args.iter().enumerate() {
         if arg == name || arg == &long {
-            return args.get(i + 1).cloned().unwrap_or_else(|| default.to_string());
+            return args
+                .get(i + 1)
+                .cloned()
+                .unwrap_or_else(|| default.to_string());
         }
         for prefix in [format!("{}=", name), format!("{}=", long)] {
             if let Some(rest) = arg.strip_prefix(&prefix) {
@@ -171,10 +175,7 @@ fn enforce_secret(secret: &Option<String>) {
         }
         return;
     }
-    let valid = secret
-        .as_deref()
-        .map(secret_is_valid)
-        .unwrap_or(false);
+    let valid = secret.as_deref().map(secret_is_valid).unwrap_or(false);
     if !valid {
         eprintln!(
             "FATAL: refusing to start: FLCLASH_API_SECRET is missing or shorter than 16 printable chars. \
@@ -184,11 +185,7 @@ fn enforce_secret(secret: &Option<String>) {
     }
 }
 
-async fn auth(
-    State(st): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn auth(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     if let Some(secret) = &st.secret {
         let got = req
             .headers()
@@ -203,12 +200,13 @@ async fn auth(
             });
         let allowed = got
             .as_deref()
-            .map(|value| {
-                secret_eq(value.as_bytes(), secret.as_bytes()) || jump_token_valid(value)
-            })
+            .map(|value| secret_eq(value.as_bytes(), secret.as_bytes()) || jump_token_valid(value))
             .unwrap_or(false);
         if !allowed {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"})))
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "unauthorized"})),
+            )
                 .into_response();
         }
     }
@@ -262,7 +260,11 @@ async fn main() {
         listen,
         st.controller,
         st.ui_dir,
-        if st.secret.is_some() { "secret" } else { "disabled" }
+        if st.secret.is_some() {
+            "secret"
+        } else {
+            "disabled"
+        }
     );
 
     tokio::spawn(loops::sample_status(st.clone()));
@@ -282,15 +284,27 @@ async fn main() {
         .route("/memory", get(api::memory))
         .route("/rules", get(api::rules))
         .route("/providers/proxies", get(api::providers))
-        .route("/providers/proxies/{name}/update", post(api::proxy_provider_update))
+        .route(
+            "/providers/proxies/{name}/update",
+            post(api::proxy_provider_update),
+        )
         .route("/dns/resolve", get(api::dns_resolve))
         .route("/dns/queries", get(api::dns_queries))
         .route("/dns/flush", post(api::dns_flush))
-        .route("/config", get(api::config_get).put(api::config_put).patch(api::config_put))
+        .route(
+            "/config",
+            get(api::config_get)
+                .put(api::config_put)
+                .patch(api::config_put),
+        )
         .route("/proxies", get(api::proxies))
         .route("/proxies/select", post(api::proxies_select))
         .route("/proxies/delay", post(api::proxies_delay))
         .route("/proxies/group-delay", post(api::proxies_group_delay))
+        .route("/probe/capabilities", get(api::probe_capabilities))
+        .route("/probe/batch", post(api::probe_batch))
+        .route("/probe/cancel", post(api::probe_cancel))
+        .route("/probe/direct", post(api::probe_direct))
         .route("/connections", get(api::connections))
         .route("/connections/{id}", delete(api::connection_close))
         .route("/logs", get(api::logs))
@@ -300,9 +314,17 @@ async fn main() {
         .route("/tasks/{id}", get(api::task_get))
         .route("/core/capabilities", get(api::core_capabilities))
         .route("/ws/stats", get(api::ws_stats))
-        .route("/mixin", get(api::mixin_get).put(api::mixin_put).patch(api::mixin_put))
+        .route(
+            "/mixin",
+            get(api::mixin_get)
+                .put(api::mixin_put)
+                .patch(api::mixin_put),
+        )
         .route("/config/validate", post(api::config_validate))
-        .route("/profiles/{id}/raw", get(api::profile_raw).put(api::profile_raw_put))
+        .route(
+            "/profiles/{id}/raw",
+            get(api::profile_raw).put(api::profile_raw_put),
+        )
         .route("/backup", get(api::backup_list).post(api::backup_create))
         .route("/backup/download/{name}", get(api::backup_download))
         .route("/backup/restore", post(api::backup_restore_snapshot))
@@ -329,7 +351,10 @@ async fn main() {
         .route("/proxy/acl", get(api::acl_get).put(api::acl_put))
         .route("/dns/config", get(api::dns_config))
         .route("/providers/rules", get(api::rule_providers))
-        .route("/providers/rules/{name}/update", post(api::rule_provider_update))
+        .route(
+            "/providers/rules/{name}/update",
+            post(api::rule_provider_update),
+        )
         .route("/system/geo", post(api::geo_update))
         .route("/core", get(api::core_info))
         .route("/core/switch", post(api::core_switch))
@@ -356,10 +381,12 @@ async fn main() {
         .layer(axum::extract::DefaultBodyLimit::max(crate::state::MAX_BODY))
         .with_state(st.clone());
 
-    let server = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|err| {
-        eprintln!("flclash-api: 绑定 {listen} 失败: {err}");
-        std::process::exit(1);
-    });
+    let server = tokio::net::TcpListener::bind(&listen)
+        .await
+        .unwrap_or_else(|err| {
+            eprintln!("flclash-api: 绑定 {listen} 失败: {err}");
+            std::process::exit(1);
+        });
     if let Err(err) = axum::serve(server, app).await {
         // A transient accept error must not kill the control plane with
         // `panic = "abort"` — the router may need this API to recover.

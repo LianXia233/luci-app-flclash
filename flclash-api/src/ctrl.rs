@@ -177,16 +177,12 @@ fn redact_secrets(text: &str) -> String {
                             .unwrap_or(line.len())
                     } else {
                         line[value_start..]
-                            .find(|c: char| {
-                                c.is_whitespace() || c == ',' || c == '}' || c == ']'
-                            })
+                            .find(|c: char| c.is_whitespace() || c == ',' || c == '}' || c == ']')
                             .map(|i| value_start + i)
                             .unwrap_or(line.len())
                     };
                     let value = line[value_start..value_end].trim();
-                    if value.is_empty()
-                        || value.eq_ignore_ascii_case("null")
-                        || value == "REDACTED"
+                    if value.is_empty() || value.eq_ignore_ascii_case("null") || value == "REDACTED"
                     {
                         continue;
                     }
@@ -219,7 +215,8 @@ fn redact_urls(text: &str) -> String {
             let end = rest
                 .char_indices()
                 .find(|(_, c)| {
-                    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ',' | ';' | ')' | ']' | '}')
+                    c.is_whitespace()
+                        || matches!(c, '"' | '\'' | '<' | '>' | ',' | ';' | ')' | ']' | '}')
                 })
                 .map(|(idx, _)| idx)
                 .unwrap_or(rest.len());
@@ -227,7 +224,10 @@ fn redact_urls(text: &str) -> String {
             let mut suffix = "";
             // `fetch <url>: ...` 里的冒号属于句子而非 URL，剥掉再还原。
             while let Some(last) = url.chars().last() {
-                if matches!(last, '.' | ',' | ';' | ':' | '!' | ')' | ']' | '}' | '"' | '\'') {
+                if matches!(
+                    last,
+                    '.' | ',' | ';' | ':' | '!' | ')' | ']' | '}' | '"' | '\''
+                ) {
                     let cut = url.len() - last.len_utf8();
                     suffix = &url[cut..];
                     url = &url[..cut];
@@ -251,9 +251,12 @@ fn redact_urls(text: &str) -> String {
 fn dechunk(mut data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     loop {
-        let Some(line_end) = find_crlf(data) else { break };
+        let Some(line_end) = find_crlf(data) else {
+            break;
+        };
         let size_str = std::str::from_utf8(&data[..line_end]).unwrap_or("");
-        let size = match usize::from_str_radix(size_str.trim().split(';').next().unwrap_or(""), 16) {
+        let size = match usize::from_str_radix(size_str.trim().split(';').next().unwrap_or(""), 16)
+        {
             Ok(v) => v,
             Err(_) => break,
         };
@@ -302,38 +305,125 @@ async fn ctrl_req_inner(
     path: &str,
     body: Option<&str>,
 ) -> Result<CtrlReply, String> {
-    let mut req = format!("{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: */*\r\n", method, path, controller);
+    let mut req = format!(
+        "{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: */*\r\n",
+        method, path, controller
+    );
     if let Some(s) = secret {
         req.push_str(&format!("Authorization: Bearer {}\r\n", s));
     }
     if let Some(b) = body {
-        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            b.len()
+        ));
     }
     req.push_str("\r\n");
 
     let mut stream = TcpStream::connect(controller)
         .await
         .map_err(|e| format!("dial tcp {}: {}", controller, e))?;
-    stream.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
-    if let Some(b) = body {
-        stream.write_all(b.as_bytes()).await.map_err(|e| e.to_string())?;
-    }
-
-    let mut raw = Vec::with_capacity(16 * 1024);
-    // Cap the reply: /connections, /proxies and /logs can be large, but an
-    // unbounded read lets a misbehaving controller exhaust the router's RAM.
-    let mut limited = (&mut stream).take(MAX_CTRL_BYTES as u64 + 1);
-    limited
-        .read_to_end(&mut raw)
+    stream
+        .write_all(req.as_bytes())
         .await
         .map_err(|e| e.to_string())?;
-    if raw.len() > MAX_CTRL_BYTES {
-        return Err(format!(
-            "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
-            method, path
-        ));
+    if let Some(b) = body {
+        stream
+            .write_all(b.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
     }
+
+    let raw = read_reply_body(&mut stream, method, path).await?;
     parse_reply(&raw)
+}
+
+/// Reads one HTTP reply without assuming the peer closes the socket.
+///
+/// mihomo answers `Connection: close` but some builds keep the socket open
+/// until the client reads `Content-Length`; a blind `read_to_end` then burns
+/// the entire request timeout and makes a healthy core look unreachable. The
+/// helper honours Content-Length and chunked framing, and only falls back to
+/// EOF for a reply with neither.
+async fn read_reply_body(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::with_capacity(16 * 1024);
+    let mut buf = [0u8; 4096];
+    let mut header_end = None;
+    while header_end.is_none() {
+        let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if raw.len() > MAX_CTRL_BYTES {
+            return Err(format!(
+                "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
+                method, path
+            ));
+        }
+        header_end = find_subslice(&raw, b"\r\n\r\n").map(|i| i + 4);
+    }
+    let Some(split) = header_end else {
+        return Err(format!("controller {} {}: malformed reply", method, path));
+    };
+    let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let content_length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|value| value.trim().parse::<usize>().ok());
+    let chunked = head
+        .lines()
+        .any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked"));
+    if let Some(length) = content_length {
+        // `raw[split..]` may already contain part of the body.
+        let already = raw.len().saturating_sub(split);
+        let need = length.saturating_sub(already);
+        if need > 0 {
+            let mut rest = vec![0u8; need];
+            stream
+                .read_exact(&mut rest)
+                .await
+                .map_err(|e| e.to_string())?;
+            raw.extend_from_slice(&rest);
+        }
+    } else if chunked {
+        // Read until the terminal zero-length chunk. Cap the total buffer.
+        while !raw[split..].windows(5).any(|w| w == b"0\r\n\r\n")
+            && !raw[split..].windows(7).any(|w| w == b"\r\n0\r\n\r\n")
+        {
+            let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if raw.len() > MAX_CTRL_BYTES {
+                return Err(format!(
+                    "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
+                    method, path
+                ));
+            }
+        }
+    } else {
+        // No framing: the only safe terminator is EOF (bounded by the cap).
+        loop {
+            let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if raw.len() > MAX_CTRL_BYTES {
+                return Err(format!(
+                    "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
+                    method, path
+                ));
+            }
+        }
+    }
+    Ok(raw)
 }
 
 pub fn parse_reply(raw: &[u8]) -> Result<CtrlReply, String> {
@@ -359,7 +449,11 @@ pub fn parse_reply(raw: &[u8]) -> Result<CtrlReply, String> {
         }
     }
     let body_part = &raw[split..];
-    let body = if chunked { dechunk(body_part) } else { body_part.to_vec() };
+    let body = if chunked {
+        dechunk(body_part)
+    } else {
+        body_part.to_vec()
+    };
     Ok(CtrlReply { status, body })
 }
 
@@ -371,7 +465,15 @@ pub async fn ctrl_json(
     body: Option<&str>,
     timeout: Duration,
 ) -> Result<serde_json::Value, String> {
-    let reply = ctrl_req(&st.controller, st.secret.as_deref(), method, path, body, timeout).await?;
+    let reply = ctrl_req(
+        &st.controller,
+        st.secret.as_deref(),
+        method,
+        path,
+        body,
+        timeout,
+    )
+    .await?;
     if reply.status >= 400 {
         let text = String::from_utf8_lossy(&reply.body);
         return Err(format!("controller {} {}: {}", method, path, text.trim()));
@@ -582,10 +684,7 @@ pub async fn cf_trace_v6(timeout_secs: u64) -> Result<Vec<u8>, String> {
             // the cert carries the www.cloudflare.com name so TLS verifies.
             .resolve(
                 "www.cloudflare.com",
-                std::net::SocketAddr::new(
-                    "2606:4700:4700::1111".parse().expect("cf v6 addr"),
-                    443,
-                ),
+                std::net::SocketAddr::new("2606:4700:4700::1111".parse().expect("cf v6 addr"), 443),
             )
             .build()
             .expect("reqwest v6 client")
@@ -605,7 +704,10 @@ pub async fn cf_trace_v6(timeout_secs: u64) -> Result<Vec<u8>, String> {
 }
 
 /// Runs a short curl fetch whose body is JSON.
-pub async fn curl_json<T: serde::de::DeserializeOwned>(url: &str, timeout_secs: u64) -> Result<T, String> {
+pub async fn curl_json<T: serde::de::DeserializeOwned>(
+    url: &str,
+    timeout_secs: u64,
+) -> Result<T, String> {
     let (_headers, body) = curl_fetch(url, timeout_secs).await?;
     serde_json::from_slice(&body).map_err(|e| format!("bad json from {}: {}", redact_url(url), e))
 }
@@ -635,7 +737,10 @@ mod redact_tests {
         assert!(!out.contains("u:p@"));
         assert!(out.contains("https://h.example/sub"));
         assert!(out.ends_with(": timeout"));
-        assert_eq!(redact_error("配置预检失败: 缺少字段"), "配置预检失败: 缺少字段");
+        assert_eq!(
+            redact_error("配置预检失败: 缺少字段"),
+            "配置预检失败: 缺少字段"
+        );
     }
 
     #[test]
