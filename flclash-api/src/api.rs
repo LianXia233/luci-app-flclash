@@ -491,20 +491,11 @@ fn proxy_state() -> String {
 }
 
 fn proxy_wish() -> bool {
-    std::process::Command::new("uci")
-        .args(["-q", "get", "flclash.proxy.enabled"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-        .unwrap_or(false)
+    uci_value("flclash.proxy.enabled") == "1"
 }
 
 fn uci_value(key: &str) -> String {
-    std::process::Command::new("uci")
-        .args(["-q", "get", key])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default()
+    crate::config::uci_get_cached(key)
 }
 
 fn proxy_mode() -> String {
@@ -618,12 +609,69 @@ pub async fn status_payload(st: &AppState) -> Value {
         }
     }
 
-    let hist = st.hist.lock().unwrap();
-    if running {
-        stats_conns = hist.conn_count;
-    }
-    let up_rate = hist.up.last().copied().unwrap_or(0.0);
-    let down_rate = hist.down.last().copied().unwrap_or(0.0);
+    // Snapshot `st.hist` and drop the mutex before scanning `/proc`, reading
+    // `index.json`, or querying UCI so the sampler loop is never blocked.
+    let (
+        up_rate,
+        down_rate,
+        peak_up,
+        peak_down,
+        total_up,
+        total_dn,
+        up_hist,
+        down_hist,
+        outbound_ip,
+        outbound_ip6,
+        outbound_cc,
+        outbound_org,
+        quality,
+        ipinfo,
+    ) = {
+        let hist = st.hist.lock().unwrap();
+        if running {
+            stats_conns = hist.conn_count;
+        }
+        let up_rate = hist.up.last().copied().unwrap_or(0.0);
+        let down_rate = hist.down.last().copied().unwrap_or(0.0);
+        let quality = match &hist.ipinfo {
+            Some(info) => json!({"type": info.quality_type(), "level": info.quality_level()}),
+            None => json!({"type": "直连", "level": if hist.outbound_ok { "正常" } else { "未知" }}),
+        };
+        let ipinfo = hist.ipinfo.as_ref().map(|info| {
+            json!({
+                "ip": info.ip,
+                "country": info.country,
+                "countryCode": info.country_code,
+                "city": info.city,
+                "colo": info.colo,
+                "cfTrace": info.cf_trace.iter().map(|(k, v)| json!({ "key": k, "value": v }))
+                    .collect::<Vec<_>>(),
+                "isp": info.isp,
+                "org": info.org,
+                "asn": info.asn,
+                "proxy": info.proxy,
+                "hosting": info.hosting,
+                "mobile": info.mobile,
+            })
+        });
+        (
+            up_rate,
+            down_rate,
+            hist.peak_up,
+            hist.peak_down,
+            hist.total_up,
+            hist.total_dn,
+            hist.up.clone(),
+            hist.down.clone(),
+            hist.outbound_ip.clone(),
+            hist.outbound_ip6.clone(),
+            hist.outbound_cc.clone(),
+            hist.outbound_org.clone(),
+            quality,
+            ipinfo,
+        )
+    };
+
     let pid = core_pid();
     let core_rss = if pid != 0 { rss_bytes(pid) } else { 0.0 };
     let profile = profiles::load_profiles(st)
@@ -632,27 +680,6 @@ pub async fn status_payload(st: &AppState) -> Value {
         .map(|p| profiles::profile_payload(st, p))
         .unwrap_or_else(|| json!({}));
 
-    let quality = match &hist.ipinfo {
-        Some(info) => json!({"type": info.quality_type(), "level": info.quality_level()}),
-        None => json!({"type": "直连", "level": if hist.outbound_ok { "正常" } else { "未知" }}),
-    };
-    let ipinfo = hist.ipinfo.as_ref().map(|info| {
-        json!({
-            "ip": info.ip,
-            "country": info.country,
-            "countryCode": info.country_code,
-            "city": info.city,
-            "colo": info.colo,
-            "cfTrace": info.cf_trace.iter().map(|(k, v)| json!({ "key": k, "value": v }))
-                .collect::<Vec<_>>(),
-            "isp": info.isp,
-            "org": info.org,
-            "asn": info.asn,
-            "proxy": info.proxy,
-            "hosting": info.hosting,
-            "mobile": info.mobile,
-        })
-    });
     let dns_json = json!({
         "enable": cfg.dns_enable,
         "enhanced-mode": if cfg.dns_mode.is_empty() { "redir-host" } else { cfg.dns_mode.as_str() },
@@ -682,10 +709,10 @@ pub async fn status_payload(st: &AppState) -> Value {
         "apiVersion": env!("CARGO_PKG_VERSION"),
         "uptime": if pid != 0 { core_uptime(pid) } else { 0.0 },
         "mode": cfg.mode,
-        "outboundIp": hist.outbound_ip,
-        "outboundIp6": hist.outbound_ip6,
-        "countryCode": hist.outbound_cc,
-        "organization": hist.outbound_org,
+        "outboundIp": outbound_ip,
+        "outboundIp6": outbound_ip6,
+        "countryCode": outbound_cc,
+        "organization": outbound_org,
         "ipInfo": ipinfo,
         "quality": quality,
         "localIp": local_ipv4(),
@@ -709,9 +736,9 @@ pub async fn status_payload(st: &AppState) -> Value {
         "traffic": {
             "up": up_rate, "down": down_rate,
             "upRate": up_rate, "downRate": down_rate,
-            "peakUp": hist.peak_up, "peakDown": hist.peak_down,
-            "totalUp": hist.total_up, "totalDown": hist.total_dn,
-            "history": {"up": hist.up, "down": hist.down},
+            "peakUp": peak_up, "peakDown": peak_down,
+            "totalUp": total_up, "totalDown": total_dn,
+            "history": {"up": up_hist, "down": down_hist},
         },
         "memory": {"app": rss_bytes(std::process::id()), "core": core_rss},
         "services": [],
@@ -1523,23 +1550,32 @@ pub async fn proxy_status(State(st): State<Arc<AppState>>) -> Response {
     let state = proxy_state();
     let cfg = file_config(&st.config_path());
     let core_running = core_reachable(&st).await;
-    let backend = std::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg("backend")
-        .output()
+    let (backend_out, rules_out, lan_out) = tokio::join!(
+        crate::ctrl::run_command_timeout(
+            "/usr/libexec/flclash/proxy-rules.sh",
+            &["backend"],
+            std::time::Duration::from_secs(5),
+        ),
+        crate::ctrl::run_command_timeout(
+            "/usr/libexec/flclash/proxy-rules.sh",
+            &["status"],
+            std::time::Duration::from_secs(5),
+        ),
+        crate::ctrl::run_command_timeout(
+            "/usr/libexec/flclash/proxy-rules.sh",
+            &["lan"],
+            std::time::Duration::from_secs(5),
+        ),
+    );
+    let backend = backend_out
         .ok()
         .and_then(|o| {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             (s == "nftables").then_some(s)
         })
         .unwrap_or_else(|| "nftables".to_string());
-    let rules = std::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg("status")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    let lan_if = std::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg("lan")
-        .output()
+    let rules = rules_out.map(|o| o.status.success()).unwrap_or(false);
+    let lan_if = lan_out
         .ok()
         .and_then(|o| {
             if !o.status.success() {
@@ -1594,10 +1630,12 @@ pub async fn proxy_toggle(
     // The state machine has no `restart` verb; start re-reads the current mode
     // and converges, which is the same semantics for this endpoint.
     let script_action = if action == "restart" { "start" } else { action.as_str() };
-    let output = tokio::process::Command::new(script)
-        .arg(script_action)
-        .output()
-        .await;
+    let output = crate::ctrl::run_command_timeout(
+        script,
+        &[script_action],
+        std::time::Duration::from_secs(30),
+    )
+    .await;
     match output {
         Ok(out) if out.status.success() => {
             // Takeover on/off has converged (dns_on/dns_off included). Now make
@@ -1614,7 +1652,7 @@ pub async fn proxy_toggle(
             action,
             String::from_utf8_lossy(&out.stderr).trim()
         )),
-        Err(err) => bad_gateway(&format!("proxy-rules.sh: {}", err)),
+        Err(err) => bad_gateway(&err),
     }
 }
 
@@ -1633,26 +1671,33 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
         ("flclash.proxy.mode", mode),
         ("flclash.proxy.enabled", if mode == "off" { "0" } else { "1" }),
     ] {
-        let out = tokio::process::Command::new("uci")
-            .args(["set", &format!("{key}={value}")])
-            .output()
-            .await;
+        let out = crate::ctrl::run_command_timeout(
+            "uci",
+            &["set", &format!("{key}={value}")],
+            std::time::Duration::from_secs(5),
+        )
+        .await;
         if !matches!(&out, Ok(o) if o.status.success()) {
             return bad_gateway(&format!("uci set {key} failed"));
         }
     }
-    let commit = tokio::process::Command::new("uci")
-        .args(["commit", "flclash"])
-        .output()
-        .await;
+    let commit = crate::ctrl::run_command_timeout(
+        "uci",
+        &["commit", "flclash"],
+        std::time::Duration::from_secs(5),
+    )
+    .await;
     if !matches!(&commit, Ok(o) if o.status.success()) {
         return bad_gateway("uci commit flclash failed");
     }
+    crate::config::invalidate_uci_cache();
     let action = if mode == "off" { "stop" } else { "start" };
-    let output = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg(action)
-        .output()
-        .await;
+    let output = crate::ctrl::run_command_timeout(
+        "/usr/libexec/flclash/proxy-rules.sh",
+        &[action],
+        std::time::Duration::from_secs(30),
+    )
+    .await;
     match output {
         Ok(out) if out.status.success() => {
             // Mode change (including off) converged DNS + nft rules. Clear
@@ -1884,10 +1929,12 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
         let task_id = handle.id().to_string();
         handle.progress(5.0, "下载 CN 规则集");
         tokio::spawn(async move {
-            let output = tokio::process::Command::new("/usr/libexec/flclash/geo-update.sh")
-                .arg("sing-box")
-                .output()
-                .await;
+            let output = crate::ctrl::run_command_timeout(
+                "/usr/libexec/flclash/geo-update.sh",
+                &["sing-box"],
+                std::time::Duration::from_secs(120),
+            )
+            .await;
             match output {
                 Ok(out) if out.status.success() => {
                     handle.progress(70.0, "重新生成 sing-box 配置");
@@ -1977,14 +2024,17 @@ pub async fn acl_put(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
     st.bus.publish("system", "acl.changed", acl.to_json());
     // Rebuild live rules so the change takes effect immediately. reapply is
     // a no-op when the proxy is off or in TUN mode.
-    let out = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg("reapply")
-        .output()
-        .await;
+    let out = crate::ctrl::run_command_timeout(
+        "/usr/libexec/flclash/proxy-rules.sh",
+        &["reapply"],
+        std::time::Duration::from_secs(20),
+    )
+    .await;
     let reapplied = matches!(&out, Ok(o) if o.status.success());
-    let detail = out
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|_| "proxy-rules.sh 不可用（开发环境）".into());
+    let detail = match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        Err(err) => err,
+    };
     ok_json(json!({"ok": true, "acl": acl.to_json(), "reapplied": reapplied, "detail": detail}))
 }
 

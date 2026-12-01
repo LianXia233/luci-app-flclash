@@ -13,6 +13,23 @@ pub struct CtrlReply {
     pub body: Vec<u8>,
 }
 
+/// Runs an external command or shell script with a hard wall-clock timeout and
+/// `kill_on_drop(true)` so a hung script cannot pin an HTTP handler or leak an
+/// orphan child process.
+pub async fn run_command_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args).kill_on_drop(true);
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(err)) => Err(format!("{program}: {err}")),
+        Err(_) => Err(format!("{program} 执行超时（>{}s）", timeout.as_secs())),
+    }
+}
+
 /// Percent-decodes a string (share-link fragments / userinfo). Note `+` is
 /// kept literal: unlike form-encoding, base64 in share links uses `+` as a
 /// real character and only `%XX` sequences need unfolding.

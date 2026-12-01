@@ -11,30 +11,16 @@ use serde_json::{json, Value};
 /// only the core is gated by `flclash.main.enabled`. Subscription imports use
 /// this to decide whether the local proxy is a usable fetch path.
 pub fn proxy_enabled() -> bool {
-    std::process::Command::new("uci")
-        .args(["-q", "get", "flclash.main.enabled"])
-        .output()
-        .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim() == "1")
-        .unwrap_or(false)
+    crate::config::uci_get_cached("flclash.main.enabled") == "1"
 }
 
 /// Reads the configured core from UCI (`flclash.main.core_type`), defaulting
 /// to mihomo (the only binary shipped in the package).
 pub fn configured_core() -> String {
-    let out = std::process::Command::new("uci")
-        .args(["-q", "get", "flclash.main.core_type"])
-        .output();
-    match out {
-        Ok(out) => {
-            let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if value == "sing-box" {
-                "sing-box".into()
-            } else {
-                "mihomo".into()
-            }
-        }
-        Err(_) => "mihomo".into(),
+    if crate::config::uci_get_cached("flclash.main.core_type") == "sing-box" {
+        "sing-box".into()
+    } else {
+        "mihomo".into()
     }
 }
 

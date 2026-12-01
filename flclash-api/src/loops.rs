@@ -310,10 +310,12 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
 pub async fn sync_proxy(_st: std::sync::Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(20)).await;
-        let _ = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-            .arg("sync")
-            .output()
-            .await;
+        let _ = crate::ctrl::run_command_timeout(
+            "/usr/libexec/flclash/proxy-rules.sh",
+            &["sync"],
+            Duration::from_secs(30),
+        )
+        .await;
     }
 }
 
@@ -487,8 +489,7 @@ fn apply_dns_event(st: &AppState, event: DnsEvent, pending: &mut std::collection
 /// page is open so cache-hit rows can be tagged 代理 for node domains.
 fn refresh_node_domains(st: &AppState) {
     let Ok(text) = std::fs::read_to_string(st.config_path()) else { return };
-    let mut set = st.node_domains.lock().unwrap();
-    set.clear();
+    let mut next_set = std::collections::HashSet::new();
     for line in text.lines() {
         // Match the `server:` KEY, not any substring: `nameserver:` and
         // `proxy-server-nameserver:` both contain "server:", which used to
@@ -510,12 +511,14 @@ fn refresh_node_domains(st: &AppState) {
         let end = rest.find(|c| c == ',' || c == '}').unwrap_or(rest.len());
         let server = rest[..end].trim().trim_matches('\'').trim_matches('"').to_string();
         if server.contains('.') && !server.contains(' ') && !server.contains(':') {
-            set.insert(server);
+            next_set.insert(server);
+            if next_set.len() > 5000 {
+                next_set.clear();
+                break;
+            }
         }
     }
-    if set.len() > 5000 {
-        set.clear();
-    }
+    *st.node_domains.lock().unwrap() = next_set;
 }
 
 /// Streams mihomo's debug log and distils the `[DNS]` lines into the query

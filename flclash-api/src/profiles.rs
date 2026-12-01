@@ -911,10 +911,12 @@ pub async fn reload_core(st: &AppState) {
         std::time::Duration::from_secs(5),
     )
     .await;
-    let _ = tokio::process::Command::new("/etc/init.d/dnsmasq")
-        .arg("restart")
-        .output()
-        .await;
+    let _ = crate::ctrl::run_command_timeout(
+        "/etc/init.d/dnsmasq",
+        &["restart"],
+        std::time::Duration::from_secs(15),
+    )
+    .await;
 
     // A config apply / core switch rebuilds the listeners and swaps the
     // selector, but mihomo keeps every connection opened before the reload
@@ -940,19 +942,23 @@ pub async fn service(st: &AppState, action: &str) -> Result<(), String> {
     if !matches!(action, "start" | "stop" | "restart") {
         return Err(format!("未知操作: {}", action));
     }
-    let output = tokio::process::Command::new(&st.init_script)
-        .arg(action)
-        .output()
-        .await
-        .map_err(|e| format!("{}: {}", action, e))?;
+    let output = crate::ctrl::run_command_timeout(
+        &st.init_script,
+        &[action],
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(|e| format!("{}: {}", action, e))?;
     // Keep interception, DNS and core liveness in the same state. stop uses
     // teardown so it works even while the old process is still exiting;
     // start/restart waits briefly and then rebuilds the requested mode.
     let proxy_action = if action == "stop" { "teardown" } else { "sync" };
-    let _ = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-        .arg(proxy_action)
-        .output()
-        .await;
+    let _ = crate::ctrl::run_command_timeout(
+        "/usr/libexec/flclash/proxy-rules.sh",
+        &[proxy_action],
+        std::time::Duration::from_secs(30),
+    )
+    .await;
     if !output.status.success() {
         let text = format!(
             "{} {}",

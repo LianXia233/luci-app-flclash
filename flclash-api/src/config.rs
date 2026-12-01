@@ -468,11 +468,13 @@ pub async fn save_config(
         }
         if let Some(mode) = &mode {
             let action = if mode == "off" { "stop" } else { "start" };
-            let output = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-                .arg(action)
-                .output()
-                .await
-                .map_err(|e| format!("proxy-rules.sh {}: {}", action, e))?;
+            let output = crate::ctrl::run_command_timeout(
+                "/usr/libexec/flclash/proxy-rules.sh",
+                &[action],
+                std::time::Duration::from_secs(30),
+            )
+            .await
+            .map_err(|e| format!("proxy-rules.sh {}: {}", action, e))?;
             if !output.status.success() {
                 return Err(format!(
                     "透明代理{}失败",
@@ -482,10 +484,12 @@ pub async fn save_config(
         } else if proxy_touched && uci_get_key("flclash.proxy.mode") != "off" {
             // IPv6/QUIC change on a live proxy: rebuild rules, do not start a
             // stopped core as a side effect.
-            let _ = tokio::process::Command::new("/usr/libexec/flclash/proxy-rules.sh")
-                .arg("sync")
-                .output()
-                .await;
+            let _ = crate::ctrl::run_command_timeout(
+                "/usr/libexec/flclash/proxy-rules.sh",
+                &["sync"],
+                std::time::Duration::from_secs(30),
+            )
+            .await;
         }
         // The IPv6 policy is written into config.yaml by prepare_config (top
         // level + dns.ipv6). sing-box bakes both into DNS strategy and the TUN
@@ -592,6 +596,9 @@ fn uci_commit_pkg(pkg: &str) -> Result<(), String> {
         .output()
         .map_err(|e| format!("uci commit {pkg}: {e}"))?;
     if out.status.success() {
+        if pkg == "flclash" {
+            invalidate_uci_cache();
+        }
         Ok(())
     } else {
         Err(format!(
@@ -601,13 +608,132 @@ fn uci_commit_pkg(pkg: &str) -> Result<(), String> {
     }
 }
 
-fn uci_get_key(key: &str) -> String {
+static UCI_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(u128, std::collections::HashMap<String, String>)>>,
+> = std::sync::OnceLock::new();
+
+/// Clears the cached `flclash` UCI snapshot so the next read refreshes it.
+pub fn invalidate_uci_cache() {
+    if let Some(lock) = UCI_CACHE.get() {
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        *guard = None;
+    }
+}
+
+/// Parses `uci -q show flclash` output into `key -> value` pairs.
+/// Scalar values (`'redirect'`) are unquoted; list values (`'a' 'b'`) become
+/// space-joined items (`"a b"`), matching `uci -q get`.
+fn parse_uci_show(text: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for line in text.lines() {
+        let Some((key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let val = unquote_uci_value(raw_val.trim());
+        map.insert(key.to_string(), val);
+    }
+    map
+}
+
+fn unquote_uci_value(raw: &str) -> String {
+    if !raw.starts_with('\'') {
+        return raw.to_string();
+    }
+    let mut items: Vec<String> = Vec::new();
+    let mut rest = raw;
+    while !rest.is_empty() {
+        if let Some(after_open) = rest.strip_prefix('\'') {
+            let mut item = String::new();
+            let mut idx = 0usize;
+            let bytes = after_open.as_bytes();
+            let mut closed = false;
+            while idx < bytes.len() {
+                if bytes[idx] == b'\'' {
+                    if after_open[idx..].starts_with("'\\''") {
+                        item.push('\'');
+                        idx += 4;
+                        continue;
+                    }
+                    rest = after_open[idx + 1..].trim_start();
+                    closed = true;
+                    break;
+                }
+                let ch = after_open[idx..].chars().next().unwrap();
+                item.push(ch);
+                idx += ch.len_utf8();
+            }
+            items.push(item);
+            if !closed {
+                break;
+            }
+        } else {
+            let end = rest.find(' ').unwrap_or(rest.len());
+            items.push(rest[..end].to_string());
+            rest = rest[end..].trim_start();
+        }
+    }
+    items.join(" ")
+}
+
+/// Reads a `flclash.*` UCI key, caching the whole `flclash` config by
+/// `/etc/config/flclash` mtime so status polling does a single `stat()` instead
+/// of forking multiple `uci -q get` processes every tick.
+pub fn uci_get_cached(key: &str) -> String {
+    let stamp = std::fs::metadata("/etc/config/flclash")
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+
+    if let Some(stamp) = stamp {
+        let cache = UCI_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        {
+            let guard = match cache.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some((cached_stamp, map)) = guard.as_ref() {
+                if *cached_stamp == stamp {
+                    return map.get(key).cloned().unwrap_or_default();
+                }
+            }
+        }
+        // Run `uci -q show flclash` outside the mutex so concurrent readers
+        // never stall behind a subprocess.
+        if let Ok(out) = std::process::Command::new("uci")
+            .args(["-q", "show", "flclash"])
+            .output()
+        {
+            if out.status.success() {
+                let map = parse_uci_show(&String::from_utf8_lossy(&out.stdout));
+                let val = map.get(key).cloned().unwrap_or_default();
+                let mut guard = match cache.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                *guard = Some((stamp, map));
+                return val;
+            }
+        }
+    }
+
     std::process::Command::new("uci")
         .args(["-q", "get", key])
         .output()
         .ok()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+fn uci_get_key(key: &str) -> String {
+    uci_get_cached(key)
 }
 
 pub fn runtime_mode() -> String {
@@ -1683,5 +1809,24 @@ mod tests {
         assert!(!doc["dns"]["fallback"].as_array().unwrap().is_empty());
         assert!(doc["dns"]["nameserver-policy"]["geosite:cn"].is_array());
         assert!(doc["dns"]["nameserver-policy"]["geosite:geolocation-!cn"].is_array());
+    }
+
+    #[test]
+    fn parse_uci_show_handles_scalars_and_lists() {
+        let sample = "\
+flclash.main=flclash
+flclash.main.enabled='1'
+flclash.proxy.mode='redirect'
+flclash.dns.domestic_dns='223.5.5.5' '119.29.29.29'
+flclash.main.note='it'\\''s fine'
+";
+        let map = parse_uci_show(sample);
+        assert_eq!(map.get("flclash.main.enabled").map(String::as_str), Some("1"));
+        assert_eq!(map.get("flclash.proxy.mode").map(String::as_str), Some("redirect"));
+        assert_eq!(
+            map.get("flclash.dns.domestic_dns").map(String::as_str),
+            Some("223.5.5.5 119.29.29.29")
+        );
+        assert_eq!(map.get("flclash.main.note").map(String::as_str), Some("it's fine"));
     }
 }
