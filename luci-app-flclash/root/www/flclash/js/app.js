@@ -169,7 +169,7 @@
     const rail = document.getElementById('rail-theme');
     if (rail) {
       rail.setAttribute('data-icon', THEME_GLYPH[pref]);
-      rail.innerHTML = icon(THEME_GLYPH[pref]);
+      rail.innerHTML = icon(THEME_GLYPH[pref], 20);
       rail.setAttribute('aria-label', '切换主题（当前：' + THEME_LABEL[pref] + '）');
       rail.setAttribute('title', '当前主题：' + THEME_LABEL[pref]);
     }
@@ -211,9 +211,12 @@
     state.offline = false;
     const sideStatus = document.getElementById('rail-status');
     if (sideStatus) {
+      sideStatus.classList.toggle('is-ok', !!status.running);
       sideStatus.classList.toggle('is-off', !status.running);
-      sideStatus.innerHTML = icon(status.running ? 'status' : 'stop');
-      sideStatus.setAttribute('title', status.running ? '内核运行中' : '内核已停止');
+      sideStatus.innerHTML = status.running
+        ? window.FlClashIcons.statusPulse()
+        : icon('stop', 20);
+      sideStatus.setAttribute('title', status.running ? '内核运行中 · 点击停止' : '内核已停止 · 点击启动');
     }
     const version = document.querySelector('.rail-version');
     if (version) version.textContent = 'v' + (status.version || '—');
@@ -1083,10 +1086,10 @@
     if (headStatus) headStatus.addEventListener('click', toggleCore);
   }
 
+  window.FlClashIcons.mount(document);
   buildNav();
   bindRail();
   applyTheme();
-  window.FlClashIcons.mount(document);
 
   /* Single status subscription for the whole shell: header, rail, dashboard
    * and the settings page all read the same pushed snapshot. */

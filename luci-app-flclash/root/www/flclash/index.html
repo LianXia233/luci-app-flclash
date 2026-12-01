@@ -31,12 +31,28 @@
 <body>
   <div class="app-shell">
     <aside class="rail" id="rail">
-      <div class="brand" aria-hidden="true"><img src="img/icon.png" alt="" width="30" height="30"></div>
-      <button class="rail-btn rail-top" id="rail-collapse" type="button" aria-label="收起导航" data-icon="sidebar"></button>
+      <div class="rail-head">
+        <div class="brand" aria-hidden="true">
+          <svg class="brand-svg" viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <defs>
+              <linearGradient id="brand-g1" x1="4" y1="6" x2="32" y2="30" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#6c63ff"/>
+                <stop offset="0.55" stop-color="#2f7cf6"/>
+                <stop offset="1" stop-color="#38bdf8"/>
+              </linearGradient>
+            </defs>
+            <rect class="brand-bar b1" x="6" y="10" width="24" height="5" rx="2.5" transform="rotate(-26 18 12.5)" fill="url(#brand-g1)"/>
+            <rect class="brand-bar b2" x="10" y="18" width="16" height="5" rx="2.5" transform="rotate(-26 18 20.5)" fill="url(#brand-g1)"/>
+            <circle class="brand-dot" cx="18" cy="28" r="2.7" fill="#38bdf8"/>
+          </svg>
+          <span class="brand-name">FlClash</span>
+        </div>
+        <button class="rail-btn rail-top" id="rail-collapse" type="button" aria-label="收起导航"></button>
+      </div>
       <nav class="rail-nav" id="rail-nav" aria-label="主导航"></nav>
       <div class="rail-foot">
-        <button class="rail-btn" id="rail-theme" type="button" aria-label="切换主题" data-icon="theme"></button>
-        <button class="rail-btn" id="rail-status" type="button" aria-label="核心状态" data-icon="status"></button>
+        <button class="rail-btn" id="rail-theme" type="button" aria-label="切换主题" data-icon="theme" data-icon-size="20"></button>
+        <button class="rail-btn" id="rail-status" type="button" aria-label="核心状态" data-icon="status" data-icon-size="20"></button>
       </div>
     </aside>
 
