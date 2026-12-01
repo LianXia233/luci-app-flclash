@@ -39,6 +39,13 @@ case "$API_PORT" in
 	''|*[!0-9]*) API_PORT=9098 ;;
 esac
 [ "$API_PORT" -ge 1 ] 2>/dev/null && [ "$API_PORT" -le 65535 ] 2>/dev/null || API_PORT=9098
+# WebUI WAN exposure is opt-in. Fail closed when the key is absent (fresh
+# install before uci-defaults, or an in-place upgrade from an older schema).
+WEBUI_WAN=$(uci -q get flclash.webui.wan_access 2>/dev/null)
+case "$WEBUI_WAN" in
+	1|true|on|yes) WEBUI_WAN=1 ;;
+	*) WEBUI_WAN=0 ;;
+esac
 FWMARK=0x162
 CORE_MARK=0x14d
 STATE_FILE=/tmp/flclash-proxy.state
@@ -1019,15 +1026,21 @@ fw4_reload() {
 
 # Renders the include. Returns 0 when the content changed (caller reloads).
 fw4_input_render() {
-	local mode="$1" ports tmp template
+	local mode="$1" ports tmp template lan_nft
 	tmp="$FW4_INCLUDE.new"
 	template=/usr/share/ucode/flclash/fw4_input.ut
 	mkdir -p "$FW4_INCLUDE_DIR" 2>/dev/null
 	chmod 0700 "$FW4_INCLUDE_DIR" 2>/dev/null
-	ports="$MIXED_PORT, $REDIR_PORT, $TPROXY_PORT, $DNS_PORT, $API_PORT"
+	lan_nft="$LAN_IFS_NFT"
+	[ -n "$lan_nft" ] || lan_nft='"br-lan"'
+	# The WebUI port is only guarded when WAN access is off. Leaving it out of
+	# the proxy guard when opted in keeps WAN dashboard access working even
+	# while transparent interception is active.
+	ports="$MIXED_PORT, $REDIR_PORT, $TPROXY_PORT, $DNS_PORT"
+	[ "$WEBUI_WAN" = "1" ] || ports="$ports, $API_PORT"
 	if [ "$mode" = "on" ]; then
 		if [ -f "$template" ] && command -v utpl >/dev/null 2>&1; then
-			FLCLASH_LAN_NFT="$LAN_IFS_NFT" \
+			FLCLASH_LAN_NFT="$lan_nft" \
 			FLCLASH_PORTS="$ports" \
 			FLCLASH_REDIR_PORT="$REDIR_PORT" \
 			FLCLASH_DNS_PORT="$DNS_PORT" \
@@ -1038,19 +1051,26 @@ fw4_input_render() {
 			# utpl/ucode missing or template failed: identical shell fallback.
 			{
 				echo "meta mark $FWMARK accept comment \"FlClash TPROXY Accept\""
-				echo "iifname { $LAN_IFS_NFT } ct status dnat meta l4proto { tcp, udp } th dport { $REDIR_PORT, $DNS_PORT } accept comment \"FlClash Redirect Accept\""
-				echo "iifname != { $LAN_IFS_NFT } iifname != \"lo\" meta l4proto { tcp, udp } th dport { $ports } reject comment \"FlClash WAN Proxy Guard\""
+				echo "iifname { $lan_nft } ct status dnat meta l4proto { tcp, udp } th dport { $REDIR_PORT, $DNS_PORT } accept comment \"FlClash Redirect Accept\""
+				echo "iifname != { $lan_nft } iifname != \"lo\" meta l4proto { tcp, udp } th dport { $ports } reject comment \"FlClash WAN Proxy Guard\""
 			} > "$tmp" || return 1
 		fi
-	else
-		# A missing include is normal before the first start. Create the empty
-		# file but do not force a firewall reload for it.
+	elif [ "$WEBUI_WAN" = "1" ]; then
+		# Nothing left to guard. A missing include before the first start is
+		# normal; do not force a firewall reload just to create an empty file.
 		if [ ! -f "$FW4_INCLUDE" ]; then
 			: > "$FW4_INCLUDE"
 			chmod 0600 "$FW4_INCLUDE" 2>/dev/null
 			return 1
 		fi
 		: > "$tmp"
+	else
+		# Proxy is down but the WebUI must stay LAN-only: keep a dedicated
+		# guard instead of blanking the include on nft_off().
+		cat > "$tmp" <<EOF
+iifname != { $lan_nft } iifname != "lo" meta l4proto { tcp, udp } th dport { $API_PORT } reject comment "FlClash WebUI WAN Guard"
+EOF
+		[ -s "$tmp" ] || return 1
 	fi
 	if cmp -s "$tmp" "$FW4_INCLUDE" 2>/dev/null; then
 		rm -f "$tmp"

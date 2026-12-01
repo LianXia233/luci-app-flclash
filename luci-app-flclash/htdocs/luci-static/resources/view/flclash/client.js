@@ -539,6 +539,17 @@ return view.extend({
 		};
 		so.rmempty = true;
 
+		/* WebUI exposure lives in its own UCI section. The fw4 input guard is
+		 * re-rendered on uci.apply(), so Save stages the value and Save & Apply
+		 * makes it effective without touching the LAN/loopback path. */
+		o = s.taboption('access', form.SectionValue, '_webui', form.NamedSection, 'webui', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Flag, 'wan_access', _('Allow WebUI access from WAN'),
+			_('Off by default: the dashboard and API are reachable from LAN only. Enable to allow WAN clients.'));
+		so.default = '0';
+		so.rmempty = false;
+
 		/* ------------------------------------------------------------ Split DNS */
 
 		o = s.taboption('dns', form.SectionValue, '_dns', form.NamedSection, 'dns', 'flclash');

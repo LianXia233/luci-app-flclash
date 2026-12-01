@@ -100,6 +100,9 @@ config flclash 'webui'
 	option enabled '1'
 	option webui_path '/flclash/'
 	option webui_port '9098'
+	# 0 (default): dashboard/API are reachable from LAN and loopback only.
+	# 1: WAN clients may reach the WebUI too. Enforced by fw4 input guard.
+	option wan_access '0'
 
 config flclash 'update'
 	# stable | alpha (advisory; the updater tracks the latest release).

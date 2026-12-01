@@ -48,6 +48,9 @@ set_default flclash.webui flclash
 set_default flclash.webui.enabled '1'
 set_default flclash.webui.webui_path '/flclash/'
 set_default flclash.webui.webui_port '9098'
+# Security default: upgrades and configs written by older versions have no
+# key, so an in-place upgrade must never silently expose the WebUI on WAN.
+set_default flclash.webui.wan_access '0'
 
 set_default flclash.update flclash
 set_default flclash.update.channel 'stable'
