@@ -1,6 +1,6 @@
 # Rust Native Async Probe Engine — 源码审计与实现说明
 
-版本：`1.7.1`
+版本：`1.7.2`
 审计时间：2026-12-02  
 项目：`luci-app-flclash`
 
@@ -130,6 +130,6 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
 - sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
-- peer 学习依赖切换前 mihomo 仍在运行且能成功拨号；mihomo 也拨不通时不会写入伪造 peer，仍会保留原域名并如实返回错误。`mptcp` 节点不需要在 sing-box 侧声明 `tcp_multi_path`，用可达 peer 即可工作。
+- peer 学习依赖切换前 mihomo 仍在运行且能成功拨号；mihomo 也拨不通时不会写入伪造 peer，仍会保留原域名并如实返回错误。`mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
 - 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。

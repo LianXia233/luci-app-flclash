@@ -715,6 +715,13 @@ fn common(typ: &str, name: &str, y: &Y) -> J {
                 obj.insert("transport".into(), tr);
             }
         }
+        // Clash subscriptions expose `mptcp: true`; mihomo dials the node over
+        // Multipath TCP. Without this sing-box falls back to a single-path
+        // connection, which some providers reject with 502 even when the node
+        // is healthy. `tcp_multi_path` is a Dial Field in sing-box 1.4+.
+        if ybool(y, "mptcp") {
+            obj.insert("tcp_multi_path".into(), json!(true));
+        }
     }
     o
 }
@@ -3204,6 +3211,32 @@ rules:
             .unwrap();
         assert_eq!(node["plugin"], "obfs-local");
         assert_eq!(node["plugin_opts"], "obfs=tls;obfs-host=bing.com");
+    }
+
+    #[test]
+    fn mptcp_nodes_enable_tcp_multi_path() {
+        let yaml = r#"
+mixed-port: 7892
+proxies:
+  - name: mptcp-node
+    type: vmess
+    server: 1.2.3.4
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    alterId: 0
+    cipher: auto
+    mptcp: true
+rules:
+  - MATCH,DIRECT
+"#;
+        let v = parse(&convert(yaml).unwrap());
+        let node = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "mptcp-node")
+            .unwrap();
+        assert_eq!(node["tcp_multi_path"], true);
     }
 
     #[test]
