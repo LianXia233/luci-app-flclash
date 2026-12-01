@@ -22,15 +22,11 @@
  * panic header and makes a crash impossible to diagnose from this page. */
 const LOG_LINES = 1500;
 const VERSION_TICK = 30;   /* versions probe forks both core binaries; rare */
-/* One <div> per log row is expensive. 1500 lines are read (so filtering and
- * copying keep useful history), but only the newest 300 are mounted. The
- * status page used to rebuild 4000 rows every 4 s, which blocked clicks. */
-const LOG_RENDER_MAX = 300;
-/* First paint only needs the rows that are actually mounted. Pulling the full
- * 1500-line history before showing anything makes the panel sit on "Loading…";
- * fetch this small tail immediately, then upgrade to the full history in the
- * background. */
-const LOG_FAST_LINES = 300;
+/* Mount every fetched line; the old 300-row cap hid most of the log. Rows are
+ * added in small animation-frame batches so a 1500-line refresh never holds
+ * the main thread long enough to block buttons, filters or scrolling. */
+const LOG_RENDER_MAX = LOG_LINES;
+const LOG_RENDER_BATCH = 100;
 const LOG_TICK = 8000;
 /* syslog lines look like:
  *   Sun Nov 29 12:58:11 2026 daemon.err sing-box[22478]: \x1b[31mERROR\x1b[0m...
@@ -802,10 +798,22 @@ return view.extend({
 		let keywordTimer = null;
 		let logTimer = null;
 		let scrollGuard = false;
-		/* The background history upgrade usually leaves the newest 300 rows
-		 * exactly as the fast fetch drew them. Rebuilding identical DOM nodes
-		 * costs more than the fetch; remember the rendered slice and skip it. */
+		/* A repeated refresh usually leaves every row unchanged. Rebuilding
+		 * identical DOM nodes costs more than the fetch; remember the rendered
+		 * slice and skip it. */
 		let lastRenderSig = null;
+		/* Progressive mounting state. A 1500-row rebuild is split across
+		 * animation frames; a newer render bumps the token and cancels the
+		 * pending frame so stale chunks can never leak into the new list. */
+		let renderRaf = null;
+		let renderToken = 0;
+
+		function cancelLogRender() {
+			renderToken++;
+			if (renderRaf != null && typeof cancelAnimationFrame === 'function')
+				cancelAnimationFrame(renderRaf);
+			renderRaf = null;
+		}
 
 		function baseEntries() {
 			return clearCutoff == null
@@ -923,6 +931,7 @@ return view.extend({
 			logCopyBtn.disabled = visible.length === 0;
 
 			if (!visible.length) {
+				cancelLogRender();
 				let text;
 				if (viewCleared)
 					text = _('View cleared. Waiting for new log lines…');
@@ -945,9 +954,34 @@ return view.extend({
 			if (renderSig === lastRenderSig)
 				return;
 			lastRenderSig = renderSig;
-			dom.content(logView, rendered.map(logRow));
-			if (autoScroll)
-				scrollToBottom();
+
+			cancelLogRender();
+			const token = renderToken;
+			const keepScroll = autoScroll ? null : logView.scrollTop;
+			logView.textContent = '';
+			let index = 0;
+			const paintChunk = () => {
+				if (token !== renderToken)
+					return;
+				const frag = document.createDocumentFragment();
+				const end = Math.min(index + LOG_RENDER_BATCH, rendered.length);
+				for (; index < end; index++)
+					frag.appendChild(logRow(rendered[index]));
+				logView.appendChild(frag);
+				/* Keep the newest line in view while older chunks are added. */
+				if (autoScroll)
+					logView.scrollTop = logView.scrollHeight;
+				else if (keepScroll != null)
+					logView.scrollTop = keepScroll;
+				if (index < rendered.length) {
+					renderRaf = requestAnimationFrame(paintChunk);
+					return;
+				}
+				renderRaf = null;
+				if (autoScroll)
+					scrollToBottom();
+			};
+			paintChunk();
 		}
 
 		let logInFlight = false;
@@ -969,6 +1003,7 @@ return view.extend({
 					lastRaw = null;
 					lastBytes = -1;
 					lastRenderSig = null;
+					cancelLogRender();
 					dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 						_('Log read failed: %s').format(res.error)));
 					logInFlight = false;
@@ -991,6 +1026,7 @@ return view.extend({
 				lastRaw = null;
 				lastBytes = -1;
 				lastRenderSig = null;
+				cancelLogRender();
 				dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 					_('Log read failed: %s').format(error)));
 			}).finally(() => { logInFlight = false; });
@@ -1099,23 +1135,12 @@ return view.extend({
 			if (!document.hidden)
 				refreshLogs();
 		}, LOG_TICK);
-		/* Paint the visible 300-row tail as soon as the status view exists,
-		 * then upgrade to the 1500-line history in the background. The old
-		 * code waited 4 s before the first request and only then fetched the
-		 * full tail, so the panel sat on "Loading…" for the whole wait. */
+		/* Fetch the full 1500-line tail immediately. The RPC takes ~0.1 s on
+		 * this router, so waiting for an idle window only made the panel look
+		 * slower; mounting is what used to block, and that is now batched. */
 		setTimeout(() => {
-			if (document.hidden)
-				return;
-			refreshLogs(false, LOG_FAST_LINES).then(() => {
-				const loadHistory = () => {
-					if (!document.hidden)
-						refreshLogs(false, LOG_LINES);
-				};
-				if (typeof requestIdleCallback === 'function')
-					requestIdleCallback(loadHistory, { timeout: 1200 });
-				else
-					setTimeout(loadHistory, 400);
-			});
+			if (!document.hidden)
+				refreshLogs();
 		}, 0);
 		/* Connectivity probes each run a curl through the proxy and occupy
 		 * rpcd for ~1 s each. Do not fire all five on page open — that is the
@@ -1146,6 +1171,7 @@ return view.extend({
 			if (keywordTimer)
 				clearTimeout(keywordTimer);
 			keywordTimer = null;
+			cancelLogRender();
 			/* Older luci-base releases have no poll.remove(): calling it
 			 * unconditionally threw a TypeError and skipped the task
 			 * cleanup below. */
