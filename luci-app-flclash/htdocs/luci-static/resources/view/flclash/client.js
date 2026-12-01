@@ -279,6 +279,7 @@ function manualNodePicker(state, controller) {
 				return Promise.resolve();
 			}
 			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
+				.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))
 				.then(() => fc.proxies())
 				.then((res) => {
 					update(res);

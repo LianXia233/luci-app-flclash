@@ -1136,6 +1136,31 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
     if !core_reachable(&st).await {
         return core_down();
     }
+    if id == "all" {
+        /* 切换节点只对新连接生效：在途的长连接仍走旧节点，调用方要求全部
+         * 关闭后，流量才会立即改走新选的节点。 */
+        let list = match ctrl_json(&st, "GET", "/connections", None, Duration::from_secs(10)).await {
+            Ok(v) => v,
+            Err(err) => return bad_gateway(&err),
+        };
+        let Some(arr) = list.as_array() else {
+            return bad_gateway("controller returned an unexpected /connections payload");
+        };
+        let mut closed = 0usize;
+        for conn in arr {
+            let Some(cid) = conn.get("id").and_then(|v| v.as_str()) else { continue };
+            if cid.is_empty() || cid.len() > 128 {
+                continue;
+            }
+            let path = format!("/connections/{}", urlencode(cid));
+            if let Ok(reply) = req(&st, "DELETE", &path).await {
+                if reply.status < 400 {
+                    closed += 1;
+                }
+            }
+        }
+        return ok_json(json!({ "ok": true, "closed": closed }));
+    }
     let path = format!("/connections/{}", urlencode(&id));
     match req(&st, "DELETE", &path).await {
         Ok(reply) if reply.status < 400 => ok_json(json!({"ok": true})),

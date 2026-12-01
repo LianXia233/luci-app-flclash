@@ -225,63 +225,6 @@ function auth_conf() {
 	return CURL_CONF;
 }
 
-const API_START_LOCK = RUN_DIR + '/api-start.lock';
-
-/* flclash-api is the control plane: init.d starts it even when the proxy core
- * is disabled, so a dead API almost always means the service was never started
- * (fresh install before the first boot) or was stopped by hand. Probe the
- * process, not the port: curl already reports the port, and pidof is cheap. */
-function api_alive() {
-	return length(trim(run('pidof flclash-api 2>/dev/null'))) > 0;
-}
-
-/* Start the service on demand. `/etc/init.d/flclash start` is idempotent —
- * procd keeps unchanged instances, so a running core is not touched. flock
- * collapses the parallel RPC burst a single LuCI page issues into one start,
- * and honours api.enabled=0 so a deliberately disabled API stays disabled. */
-function api_start() {
-	const ctx = cursor();
-	if (ctx.get('flclash', 'api', 'enabled') == '0')
-		return false;
-	system('flock -w 20 ' + shquote(API_START_LOCK) + ' -c ' +
-		shquote('/etc/init.d/flclash start >/dev/null 2>&1'));
-	return true;
-}
-
-/* Split curl's `-w '\n%{http_code}'` trailer and the shell-appended
- * CURLRC=<exit code> line from the response body. The exit code tells a fast
- * "connection refused" (replay is safe and cheap) apart from --max-time (28:
- * the API is slow, replaying would only multiply the wait). */
-function parse_curl(raw) {
-	let lines = split(raw, '\n');
-	let rc = 0;
-	if (length(lines) > 0) {
-		const marker = match(trim(lines[length(lines) - 1]), /^CURLRC=([0-9]+)$/);
-		if (marker) {
-			rc = int(marker[1]);
-			lines = slice_safe(lines, 0, length(lines) - 1);
-		}
-	}
-	let code = '0';
-	if (length(lines) > 0) {
-		code = trim(lines[length(lines) - 1]);
-		if (!match(code, /^[0-9]{3}$/))
-			code = '0';
-		else
-			lines = slice_safe(lines, 0, length(lines) - 1);
-	}
-	const text = join('\n', lines);
-	let data = null;
-	if (length(trim(text)) > 0) {
-		try {
-			data = json(text);
-		} catch (e) {
-			data = text;
-		}
-	}
-	return { status: int(code), rc: rc, data: data };
-}
-
 function api_request(method, path, body, content_type, body_file) {
 	const conf = auth_conf();
 	if (conf == null)
@@ -300,54 +243,36 @@ function api_request(method, path, body, content_type, body_file) {
 		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/json')) +
 			' --data-binary ' + shquote('@' + tmp);
 	}
-	cmd += ' --url ' + shquote(API_BASE + path) + '; printf "\\nCURLRC=%s" "$?"';
+	cmd += ' --url ' + shquote(API_BASE + path);
 
-	const was_alive = api_alive();
-	let parsed = { status: 0, rc: 0, data: null };
-	/* Replay rules:
-	 *  - API was not running when the request started: the connection never
-	 *    reached it, so replaying is safe for POST too (no import job exists).
-	 *    Start the service once, then poll for a few seconds.
-	 *  - API was running: only idempotent GETs are replayed, because a write
-	 *    may already have been applied even if the reply was lost (a core
-	 *    switch restarts the API process itself).
-	 *  - curl exit 28 (--max-time) is never replayed: the API is slow, not
-	 *    unreachable, and each retry would add another 25 s. */
-	for (let attempt = 0; attempt < 6; attempt++) {
-		parsed = parse_curl(run(cmd));
-		if (parsed.status != 0 || parsed.rc == 28)
-			break;
-		if (!was_alive) {
-			if (attempt == 0)
-				api_start();
-			/* busybox sleep rejects fractions on this target. */
-			system('sleep 1');
-			continue;
-		}
-		if (method != 'GET' || attempt >= 2)
-			break;
-		system('sleep 1');
+	const raw = run(cmd);
+	let lines = split(raw, '\n');
+	let code = '0';
+	if (length(lines) > 0) {
+		code = trim(lines[length(lines) - 1]);
+		if (!match(code, /^[0-9]{3}$/))
+			code = '0';
+		else
+			lines = slice_safe(lines, 0, length(lines) - 1);
 	}
-	const status = parsed.status;
-	const data = parsed.data;
+	const text = join('\n', lines);
+	let data = null;
+	if (length(trim(text)) > 0) {
+		try {
+			data = json(text);
+		} catch (e) {
+			data = text;
+		}
+	}
+	const status = int(code);
 	if (status >= 200 && status < 300)
 		return { status: status, data: data };
-
-	const down = (status == 0) && !api_alive();
-	const error = (type(data) === 'object' && data != null && data.error) ? data.error :
-		(status == 0
-			? (down
-				? 'flclash-api is not running; start it from the Status page or run /etc/init.d/flclash start'
-				: (parsed.rc == 28
-					? 'flclash-api did not answer within 25 s (busy with a long task); try again in a moment'
-					: 'flclash-api did not answer (starting up or restarting); try again in a moment'))
-			: 'HTTP ' + status);
-	const out = { status: status, data: data, error: error };
-	/* Structured hint so the LuCI views can show an inline banner instead of
-	 * treating every poll as a user-facing failure. */
-	if (down)
-		out.api_down = true;
-	return out;
+	return {
+		status: status,
+		data: data,
+		error: (type(data) === 'object' && data != null && data.error) ? data.error :
+			(status == 0 ? 'cannot reach flclash-api (service not running?)' : 'HTTP ' + status)
+	};
 }
 
 function api_get(path) {
@@ -359,15 +284,6 @@ function api_body(path, body, method) {
 	 * sprintf('%J'). Using json(object) fails with "does not implement
 	 * read() method" at runtime. */
 	return api_request(method || 'POST', path, sprintf('%J', body), 'application/json');
-}
-
-/* Forward the structured api_down hint with the message, so polling views can
- * choose the right inline text without parsing an English string. */
-function error_result(res) {
-	const out = { error: res.error };
-	if (res.api_down)
-		out.api_down = true;
-	return out;
 }
 
 /* Return a task handle if the backend accepted an async job, else the data. */
@@ -1174,7 +1090,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/profiles');
 			if (res.error)
-				return error_result(res);
+				return { error: res.error };
 			return { profiles: (type(res.data) === 'array') ? res.data : [] };
 		}
 	},
@@ -1293,7 +1209,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/proxies');
 			if (res.error)
-				return error_result(res);
+				return { error: res.error };
 			return res.data;
 		}
 	},
@@ -1416,6 +1332,20 @@ const methods = {
 			const id = (req != null && req.args != null) ? '' + req.args.id : '';
 			if (length(id) == 0 || length(id) > 128 || !match(id, /^[A-Za-z0-9_.:-]+$/))
 				return { error: 'invalid connection id' };
+			if (id === 'all') {
+				/* 切换节点后旧长连接还挂在旧节点上：mihomo 的选择只对新连接
+				 * 生效，这里把在途连接全部关掉，流量才会立即改走新节点。 */
+				const list = api_request('GET', '/connections', null, null);
+				const arr = (list && type(list) === 'array') ? list : [];
+				let n = 0;
+				for (const conn of arr) {
+					const cid = conn && conn.id;
+					if (cid && length('' + cid) <= 128)
+						api_request('DELETE', '/connections/' + cid, null, null);
+					n++;
+				}
+				return { ok: true, closed: n };
+			}
 			return task_result(api_request('DELETE', '/connections/' + id, null, null));
 		}
 	},

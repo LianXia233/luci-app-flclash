@@ -223,8 +223,12 @@
           busy = true;
           node.classList.add('is-pending');
           api.selectProxy(group, name, { requestId: 'ui-' + Date.now() })
+            .then(function () {
+              /* 切换只对新连接生效：关掉在途连接，流量立即改走新节点 */
+              return api.closeConnection('all');
+            })
             .then(function (reply) {
-              const applied = (reply && reply.group) || group;
+              const applied = group;
               mergeGroupNow(applied, name);
               ui.toast('已在「' + applied + '」切换到 ' + name, 'ok');
               return ctx.reloadProxies();

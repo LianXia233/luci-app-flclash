@@ -89,58 +89,6 @@ return view.extend({
 		};
 
 		const controller = this;
-		/* Poll failures stay in a floating bubble: this page refreshes every
-		 * 5 s, and a toast per poll (or an inline block that reflows the
-		 * table) is far worse than one small dismissable overlay. */
-		let apiDismissed = false;
-		const apiNotice = E('div', {
-			'class': 'flclash-api-bubble',
-			'role': 'status',
-			'style': 'display:none'
-		});
-		function hideApiNotice() {
-			apiNotice.style.display = 'none';
-		}
-		function paintApiNotice(res) {
-			if (!res || !res.error) {
-				apiDismissed = false;
-				hideApiNotice();
-				return;
-			}
-			if (apiDismissed) {
-				hideApiNotice();
-				return;
-			}
-			const down = res.api_down || /is not running/i.test(res.error || '');
-			dom.content(apiNotice, [
-				E('div', { 'class': 'flclash-api-bubble-body' }, [
-					E('strong', {}, _('Cannot reach flclash-api.')),
-					E('div', {}, down
-						? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
-						: _('The backend is busy or restarting. The list refreshes automatically.')),
-					E('div', { 'class': 'flclash-api-bubble-actions' }, [
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': ui.createHandlerFn(controller, () => {
-								apiDismissed = false;
-								return refresh(true);
-							})
-						}, [ _('Retry') ])
-					])
-				]),
-				E('button', {
-					'class': 'flclash-api-bubble-close',
-					'title': _('Close'),
-					'aria-label': _('Close'),
-					'click': (ev) => {
-						ev.preventDefault();
-						apiDismissed = true;
-						hideApiNotice();
-					}
-				}, [ '×' ])
-			]);
-			apiNotice.style.display = '';
-		}
 		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
 		const nodeBody = E('tbody');
 		const summary = E('small');
@@ -253,7 +201,8 @@ return view.extend({
 							canSwitch ? E('button', {
 								'class': 'btn cbi-button cbi-button-positive',
 								'click': ui.createHandlerFn(controller, () => runAction(
-									() => fc.run(fc.selectProxy, { group: group.name, name: node.name })))
+									() => fc.run(fc.selectProxy, { group: group.name, name: node.name })
+										.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))))
 							}, [ _('Use node') ]) : '',
 							E('button', {
 								'class': 'btn cbi-button',
@@ -336,25 +285,18 @@ return view.extend({
 			paintNodes();
 		}
 
-		function refresh(toast) {
+		function refresh() {
 			if (state.view)
 				return Promise.resolve();
 			return Promise.resolve(fc.proxies()).then((res) => {
-				if (res && res.error) {
-					paintApiNotice(res);
-					if (toast)
-						fc.notifyError(res.error);
-					return;
-				}
-				paintApiNotice(null);
+				if (res && res.error)
+					throw new Error(res.error);
 				state.groups = (res && res.groups) || [];
 				state.nodes = (res && res.nodes) || [];
 				state.running = !!(res && res.running);
 				paint();
 			}).catch((error) => {
-				paintApiNotice({ error: (error && error.message) || String(error) });
-				if (toast)
-					fc.notifyError(error);
+				fc.notifyError(error);
 			});
 		}
 
@@ -403,7 +345,7 @@ return view.extend({
 					return runAction(() => fc.run(fc.testGroup, { group: group.name }, 60000));
 				})
 			}, [ _('Test group') ]),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh(true)) }, [ _('Refresh') ])
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, refresh) }, [ _('Refresh') ])
 			]),
 			E('span', { 'class': 'flclash-fill' }),
 			summary
@@ -417,7 +359,6 @@ return view.extend({
 			E('h2', {}, _('FlClash — Proxy Groups')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Switching a node applies to the selector group that actually contains it; URL-test groups are re-picked by the core.')),
-			apiNotice,
 			toolbar,
 			groupBar,
 			E('div', { 'class': 'cbi-section' }, [ table ])
