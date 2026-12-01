@@ -33,17 +33,56 @@
     <aside class="rail" id="rail">
       <div class="rail-head">
         <div class="brand" aria-hidden="true">
-          <svg class="brand-svg" viewBox="0 0 36 36" width="28" height="28" fill="none">
+          <svg class="brand-svg neko-svg" viewBox="0 0 40 40" width="30" height="30" fill="none">
             <defs>
-              <linearGradient id="brand-g1" x1="4" y1="6" x2="32" y2="30" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="#6c63ff"/>
-                <stop offset="0.55" stop-color="#2f7cf6"/>
-                <stop offset="1" stop-color="#38bdf8"/>
+              <linearGradient id="neko-coat" x1="6" y1="6" x2="34" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#7c74ff"/>
+                <stop offset="0.55" stop-color="#4a8cf7"/>
+                <stop offset="1" stop-color="#56c2ff"/>
+              </linearGradient>
+              <linearGradient id="neko-bell" x1="16" y1="31" x2="24" y2="38" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#ffd56b"/>
+                <stop offset="1" stop-color="#f59e0b"/>
               </linearGradient>
             </defs>
-            <rect class="brand-bar b1" x="6" y="10" width="24" height="5" rx="2.5" transform="rotate(-26 18 12.5)" fill="url(#brand-g1)"/>
-            <rect class="brand-bar b2" x="10" y="18" width="16" height="5" rx="2.5" transform="rotate(-26 18 20.5)" fill="url(#brand-g1)"/>
-            <circle class="brand-dot" cx="18" cy="28" r="2.7" fill="#38bdf8"/>
+            <!-- Left & right ears (twitch independently) -->
+            <g class="neko-ear left">
+              <path d="M8.5 18.5L7.2 6.8c-.2-1.5 1.4-2.5 2.7-1.7l8.2 5.2Z" fill="url(#neko-coat)"/>
+              <path d="M10.1 16.2L9.3 9.2c-.1-.8.8-1.4 1.5-.9l4.9 3.2Z" fill="#ff94c2"/>
+            </g>
+            <g class="neko-ear right">
+              <path d="M31.5 18.5l1.3-11.7c.2-1.5-1.4-2.5-2.7-1.7l-8.2 5.2Z" fill="url(#neko-coat)"/>
+              <path d="M29.9 16.2l.8-7c.1-.8-.8-1.4-1.5-.9l-4.9 3.2Z" fill="#ff94c2"/>
+            </g>
+            <!-- Chubby neko head -->
+            <ellipse cx="20" cy="22.5" rx="13.5" ry="11.5" fill="url(#neko-coat)"/>
+            <!-- Soft inner face mask -->
+            <ellipse cx="20" cy="23.8" rx="10.8" ry="8.8" fill="#ffffff" fill-opacity="0.92"/>
+            <!-- Rosy cheeks -->
+            <ellipse cx="12.6" cy="24.6" rx="2.1" ry="1.2" fill="#ff85b8" fill-opacity="0.65"/>
+            <ellipse cx="27.4" cy="24.6" rx="2.1" ry="1.2" fill="#ff85b8" fill-opacity="0.65"/>
+            <!-- Blinking eyes with catchlights -->
+            <g class="neko-eyes">
+              <g class="neko-eye left">
+                <ellipse cx="15.2" cy="21.6" rx="1.8" ry="2.3" fill="#2b2d42"/>
+                <circle cx="15.8" cy="20.7" r="0.7" fill="#ffffff"/>
+              </g>
+              <g class="neko-eye right">
+                <ellipse cx="24.8" cy="21.6" rx="1.8" ry="2.3" fill="#2b2d42"/>
+                <circle cx="25.4" cy="20.7" r="0.7" fill="#ffffff"/>
+              </g>
+            </g>
+            <!-- Nose + :3 mouth -->
+            <path d="M19 24.1h2l-1 1.2Z" fill="#ff6b9e"/>
+            <path d="M17.2 26.1c.7.9 2.1.9 2.8-.1.7 1 2.1 1 2.8.1" stroke="#4a4e69" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <!-- Whiskers -->
+            <path d="M7.5 22.8l3.2.5M7.2 25.2l3.4-.2M32.5 22.8l-3.2.5M32.8 25.2l-3.4-.2" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1.1" stroke-linecap="round"/>
+            <!-- Collar & swaying bell -->
+            <path d="M14 32.5c3.5 1.4 8.5 1.4 12 0" stroke="#ff6b9e" stroke-width="2" stroke-linecap="round"/>
+            <g class="neko-bell">
+              <circle cx="20" cy="35" r="2.8" fill="url(#neko-bell)"/>
+              <circle cx="20" cy="35.6" r="0.7" fill="#92400e"/>
+            </g>
           </svg>
           <span class="brand-name">FlClash</span>
         </div>

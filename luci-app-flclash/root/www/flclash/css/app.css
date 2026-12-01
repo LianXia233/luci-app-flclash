@@ -142,17 +142,35 @@ svg { display: block; }
 .rail .brand { margin: 0; display: flex; align-items: center; gap: 9px; min-width: 0; padding-left: 4px; }
 .rail.is-collapsed .brand { padding-left: 0; }
 .rail .brand img, .rail .brand svg { border-radius: 9px; flex: 0 0 auto; }
-.brand-bar { transition: opacity 0.25s var(--ease); }
-.brand-svg:hover .brand-bar.b1 { animation: brand-pulse 1.2s var(--ease) infinite; }
-.brand-svg:hover .brand-bar.b2 { animation: brand-pulse 1.2s var(--ease) 0.15s infinite; }
-.brand-dot { transform-origin: 18px 28px; animation: brand-dot-breathe 3s var(--ease) infinite; }
-@keyframes brand-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
+.neko-ear.left { transform-origin: 12px 15px; animation: neko-ear-l 4.6s var(--ease) infinite; }
+.neko-ear.right { transform-origin: 28px 15px; animation: neko-ear-r 5.2s var(--ease) infinite; }
+.neko-eyes { transform-origin: 20px 21.6px; animation: neko-blink 4.2s ease-in-out infinite; }
+.neko-bell { transform-origin: 20px 32.5px; transition: transform 0.25s var(--ease); }
+.neko-svg:hover .neko-bell { animation: neko-bell-ring 0.7s ease-in-out; }
+.neko-svg:hover .neko-ear.left { animation-duration: 1.2s; }
+.neko-svg:hover .neko-ear.right { animation-duration: 1.2s; }
+@keyframes neko-ear-l {
+  0%, 72%, 100% { transform: rotate(0deg); }
+  78% { transform: rotate(-9deg); }
+  84% { transform: rotate(3deg); }
+  90% { transform: rotate(-5deg); }
 }
-@keyframes brand-dot-breathe {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(1.25); opacity: 1; }
+@keyframes neko-ear-r {
+  0%, 64%, 100% { transform: rotate(0deg); }
+  70% { transform: rotate(9deg); }
+  76% { transform: rotate(-3deg); }
+  82% { transform: rotate(5deg); }
+}
+@keyframes neko-blink {
+  0%, 88%, 100% { transform: scaleY(1); }
+  92% { transform: scaleY(0.12); }
+  96% { transform: scaleY(1); }
+}
+@keyframes neko-bell-ring {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(16deg); }
+  50% { transform: rotate(-14deg); }
+  75% { transform: rotate(8deg); }
 }
 .brand-name { font-weight: 800; font-size: 15px; letter-spacing: 0.01em; color: var(--text); white-space: nowrap; }
 .rail.is-collapsed .brand-name { display: none; }
