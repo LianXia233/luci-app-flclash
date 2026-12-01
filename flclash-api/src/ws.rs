@@ -138,6 +138,13 @@ pub async fn ws_handler(
     }
     // Header/query auth is accepted for non-browser clients; browsers cannot
     // set headers on WebSocket, so they authenticate with an `auth` message.
+    //
+    // The long-term API secret is accepted from headers ONLY. A secret in the
+    // query string lands in browser history, proxy access logs and
+    // /proc/<pid>/cmdline, which contradicts the documented promise that the
+    // long-term key never travels in a URL. Short-lived jump tokens stay
+    // allowed in the query because that is exactly how the LuCI "Open WebUI"
+    // handoff works.
     let pre_auth = match &st.secret {
         None => true,
         Some(secret) => {
@@ -146,9 +153,12 @@ pub async fn ws_handler(
                     || crate::jump_token_valid(value)
             };
             let provided = header_secret(&headers);
-            let query_secret = query.get("secret");
-            provided.as_deref().map(valid) == Some(true)
-                || query_secret.map(|v| valid(v)) == Some(true)
+            let header_ok = provided.as_deref().map(valid) == Some(true);
+            let token_ok = query
+                .get("token")
+                .map(|v| crate::jump_token_valid(v))
+                .unwrap_or(false);
+            header_ok || token_ok
         }
     };
     ws.max_message_size(MAX_CLIENT_MESSAGE)
@@ -241,6 +251,14 @@ pub async fn serve(socket: WebSocket, st: Arc<AppState>, pre_auth: bool) {
         let remaining = budget.saturating_sub(handshake_start.elapsed());
         if remaining.is_zero() {
             break;
+        }
+        // Rate-limit the handshake too: the session limit only applies after
+        // the handshake, so an unauthenticated client could otherwise send an
+        // unbounded number of `auth` frames (each one a secret comparison and
+        // a token lookup) inside the handshake budget.
+        if !conn.allow_message() {
+            close(&mut sink, 4029, "rate limit").await;
+            return;
         }
         let next = tokio::time::timeout(remaining, stream.next()).await;
         let message = match next {

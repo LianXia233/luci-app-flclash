@@ -876,6 +876,15 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
     root.remove("listeners");
     root.remove("authentication");
     root.remove("bind-address");
+    // `external-ui` makes the core publish an arbitrary directory as a static
+    // site on the controller port (e.g. /etc). This plugin serves its own
+    // WebUI, so the core must never expose a second one.
+    root.remove("external-ui");
+    root.remove("external_ui");
+    // The controller password lives in the 0600 api.secret file and is passed
+    // to the core via the environment; a leftover `secret:` in the YAML would
+    // silently override it and lock the API out.
+    root.remove("secret");
 
     // Subscriptions may omit dns: entirely; the split layer still has to be
     // written so the nft DNS hijack has a listener with the right servers.

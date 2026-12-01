@@ -9,6 +9,22 @@ use crate::config::write_atomic;
 use crate::convert::{convert_subscription, count_top_level_list, fetch_profile};
 use crate::state::{human_age, human_bytes, now_secs, AppState};
 
+/// A collision-free suffix for temporary files (candidate configs, …).
+///
+/// Combines the wall clock with the process id and a monotonic counter so two
+/// concurrent writers can never pick the same name, even inside the same
+/// nanosecond.
+fn unique_suffix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{}-{}", std::process::id(), nanos, seq)
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
     #[serde(default)]
@@ -68,6 +84,26 @@ pub fn save_profiles(st: &AppState, list: &[Profile]) -> Result<(), String> {
     write_atomic(&st.index_path(), &data)
 }
 
+/// Runs a read-modify-write cycle on `index.json` under the profile lock.
+///
+/// Every mutation of the profile index goes through here: without it two
+/// concurrent writers (an import next to the auto-update cron, or two
+/// parallel PATCH requests) each loaded their own snapshot and the second
+/// `save` silently discarded the first one's change.
+pub fn update_profiles<F>(st: &AppState, mutate: F) -> Result<Vec<Profile>, String>
+where
+    F: FnOnce(&mut Vec<Profile>) -> Result<(), String>,
+{
+    let _guard = st
+        .profiles_lock
+        .lock()
+        .map_err(|_| "profile store lock poisoned".to_string())?;
+    let mut list = load_profiles(st);
+    mutate(&mut list)?;
+    save_profiles(st, &list)?;
+    Ok(list)
+}
+
 /// Shared host check for subscription URLs and every redirect hop: blocks
 /// loopback / link-local / multicast / unspecified literals and localhost
 /// names. Private LAN hosts stay allowed (self-hosted subscriptions are a
@@ -88,12 +124,32 @@ pub fn host_blocked(host: &str) -> bool {
                     || v4.is_multicast()
             }
             std::net::IpAddr::V6(v6) => {
+                // `::ffff:127.0.0.1` is an IPv4 address wearing an IPv6 hat:
+                // `is_loopback()` is false for it, so the mapped form has to
+                // be unwrapped explicitly.
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    return v4.is_loopback()
+                        || v4.is_unspecified()
+                        || v4.is_link_local()
+                        || v4.is_broadcast()
+                        || v4.is_multicast();
+                }
                 v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || (v6.segments()[0] & 0xffc0) == 0xfe80
             }
         };
+    }
+    // Decimal integer form of an IPv4 address ("http://2130706433/" is
+    // 127.0.0.1). `str::parse::<IpAddr>` rejects it, so it is decoded here.
+    if let Ok(number) = host.parse::<u32>() {
+        let v4 = std::net::Ipv4Addr::from(number);
+        return v4.is_loopback()
+            || v4.is_unspecified()
+            || v4.is_link_local()
+            || v4.is_broadcast()
+            || v4.is_multicast();
     }
     false
 }
@@ -201,6 +257,29 @@ fn render_core_yaml(st: &AppState, yaml: &str) -> Result<(String, Vec<String>), 
 pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> {
     let (final_yaml, _) = render_core_yaml(st, yaml)?;
     crate::singbox::convert(&final_yaml)
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+}
+
+/// Async twin of `singbox_for_profile`.
+///
+/// The conversion may resolve every node domain through the airport DoH and
+/// TCP-probe the answers, so it is CPU/IO bound and must never run on a
+/// Tokio worker thread (on a 1-2 core router that stalls the whole API).
+pub async fn singbox_for_profile_async(st: &AppState, yaml: &str) -> Result<String, String> {
+    let (final_yaml, _) = render_core_yaml(st, yaml)?;
+    let owned = final_yaml.clone();
+    tokio::task::spawn_blocking(move || crate::singbox::convert(&owned))
+        .await
+        .map_err(|e| format!("sing-box 转换任务失败: {e}"))?
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+}
+
+/// Async twin of `singbox::convert` for a raw YAML document.
+pub async fn convert_to_singbox_async(yaml: &str) -> Result<String, String> {
+    let owned = yaml.to_string();
+    tokio::task::spawn_blocking(move || crate::singbox::convert(&owned))
+        .await
+        .map_err(|e| format!("sing-box 转换任务失败: {e}"))?
         .map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 
@@ -385,7 +464,7 @@ pub async fn import_profile(
     let url = url.trim();
     validate_subscription_url(url)?;
     let (yaml, meta) = fetch_profile(&st.config_path(), url, user_agent, 45, 1).await?;
-    let singbox_json = singbox_for_profile(st, &yaml)?;
+    let singbox_json = singbox_for_profile_async(st, &yaml).await?;
     let id = format!("p{}", std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -410,9 +489,10 @@ pub async fn import_profile(
         last_success: now_secs(),
         active: false,
     };
-    let mut list = load_profiles(st);
-    list.push(item.clone());
-    save_profiles(st, &list)?;
+    update_profiles(st, |list| {
+        list.push(item.clone());
+        Ok(())
+    })?;
     Ok(item)
 }
 
@@ -448,48 +528,51 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
         Ok(value) => value,
         Err(err) => {
             // Keep the old body and record the failure for the UI/cron.
-            let mut list = load_profiles(st);
-            for item in list.iter_mut() {
-                if item.id == id {
-                    item.last_error = crate::ctrl::redact_error(&err);
+            let _ = update_profiles(st, |list| {
+                for item in list.iter_mut() {
+                    if item.id == id {
+                        item.last_error = crate::ctrl::redact_error(&err);
+                    }
                 }
-            }
-            let _ = save_profiles(st, &list);
+                Ok(())
+            });
             return Err(err);
         }
     };
-    let singbox_json = match singbox_for_profile(st, &yaml) {
+    let singbox_json = match singbox_for_profile_async(st, &yaml).await {
         Ok(json) => json,
         Err(err) => {
-            let mut list = load_profiles(st);
-            for item in list.iter_mut() {
-                if item.id == id {
-                    item.last_error = crate::ctrl::redact_error(&err);
+            let _ = update_profiles(st, |list| {
+                for item in list.iter_mut() {
+                    if item.id == id {
+                        item.last_error = crate::ctrl::redact_error(&err);
+                    }
                 }
-            }
-            let _ = save_profiles(st, &list);
+                Ok(())
+            });
             return Err(err);
         }
     };
     write_profile_files(st, id, &yaml, &singbox_json)?;
 
-    let mut list = load_profiles(st);
     let mut was_active = false;
-    for item in list.iter_mut() {
-        if item.id == id {
-            item.updated_at = now_secs();
-            item.used = meta.used;
-            item.total = meta.total;
-            item.expire = meta.expire;
-            if meta.update_interval > 0 {
-                item.interval = meta.update_interval;
+    update_profiles(st, |list| {
+        for item in list.iter_mut() {
+            if item.id == id {
+                item.updated_at = now_secs();
+                item.used = meta.used;
+                item.total = meta.total;
+                item.expire = meta.expire;
+                if meta.update_interval > 0 {
+                    item.interval = meta.update_interval;
+                }
+                item.last_error.clear();
+                item.last_success = now_secs();
+                was_active = item.active;
             }
-            item.last_error.clear();
-            item.last_success = now_secs();
-            was_active = item.active;
         }
-    }
-    save_profiles(st, &list)?;
+        Ok(())
+    })?;
 
     if was_active {
         // Route through the same candidate + preflight + atomic rename path as
@@ -552,9 +635,10 @@ pub fn import_local(st: &AppState, name: &str, text: &str) -> Result<Profile, St
         last_success: now_secs(),
         ..Default::default()
     };
-    let mut list = load_profiles(st);
-    list.push(item.clone());
-    save_profiles(st, &list)?;
+    update_profiles(st, |list| {
+        list.push(item.clone());
+        Ok(())
+    })?;
     Ok(item)
 }
 
@@ -584,48 +668,50 @@ pub fn patch_profile(st: &AppState, id: &str, patch: &Value) -> Result<(), Strin
     if !valid_id(id) {
         return Err(format!("配置不存在: {}", id));
     }
-    let mut list = load_profiles(st);
-    let mut found = false;
-    for item in list.iter_mut() {
-        if item.id == id {
-            found = true;
-            if let Some(v) = patch.get("name").and_then(|v| v.as_str()) {
-                let v = v.trim();
-                if !v.is_empty() {
-                    item.name = v.to_string();
+    update_profiles(st, |list| {
+        let mut found = false;
+        for item in list.iter_mut() {
+            if item.id == id {
+                found = true;
+                if let Some(v) = patch.get("name").and_then(|v| v.as_str()) {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        item.name = v.to_string();
+                    }
                 }
-            }
-            if let Some(v) = patch.get("url").and_then(|v| v.as_str()) {
-                let v = v.trim();
-                if !v.is_empty() {
-                    validate_subscription_url(v)?;
+                if let Some(v) = patch.get("url").and_then(|v| v.as_str()) {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        validate_subscription_url(v)?;
+                    }
+                    item.url = v.to_string();
+                    if !item.url.is_empty() {
+                        item.ptype = "url".into();
+                    }
                 }
-                item.url = v.to_string();
-                if !item.url.is_empty() {
-                    item.ptype = "url".into();
+                if let Some(v) = patch.get("interval").and_then(|v| v.as_i64()) {
+                    item.interval = v.max(0);
                 }
-            }
-            if let Some(v) = patch.get("interval").and_then(|v| v.as_i64()) {
-                item.interval = v.max(0);
-            }
-            if let Some(v) = patch.get("userAgent").and_then(|v| v.as_str()) {
-                if v.len() > 512 || v.chars().any(|c| c.is_control()) {
-                    return Err("User-Agent 非法".into());
+                if let Some(v) = patch.get("userAgent").and_then(|v| v.as_str()) {
+                    if v.len() > 512 || v.chars().any(|c| c.is_control()) {
+                        return Err("User-Agent 非法".into());
+                    }
+                    item.user_agent = v.trim().to_string();
                 }
-                item.user_agent = v.trim().to_string();
-            }
-            if let Some(v) = patch.get("timeout").and_then(|v| v.as_i64()) {
-                item.timeout = v.clamp(5, 300);
-            }
-            if let Some(v) = patch.get("retry").and_then(|v| v.as_i64()) {
-                item.retry = v.clamp(0, 5);
+                if let Some(v) = patch.get("timeout").and_then(|v| v.as_i64()) {
+                    item.timeout = v.clamp(5, 300);
+                }
+                if let Some(v) = patch.get("retry").and_then(|v| v.as_i64()) {
+                    item.retry = v.clamp(0, 5);
+                }
             }
         }
-    }
-    if !found {
-        return Err(format!("配置不存在: {}", id));
-    }
-    save_profiles(st, &list)
+        if !found {
+            return Err(format!("配置不存在: {}", id));
+        }
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 /// Activates a profile: converts (legacy raw profiles are healed here),
@@ -643,14 +729,20 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
     // rendered from: mihomo gets config.yaml, sing-box gets native JSON.
     let (final_yaml, touched) = render_core_yaml(st, &converted)
         .map_err(|e| format!("应用失败: {e}"))?;
-    let singbox_json = crate::singbox::convert(&final_yaml)
-        .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
+    let singbox_json = convert_to_singbox_async(&final_yaml).await?;
 
     // Never replace the live config until the core itself accepts the
     // candidate. The bundled IPC core has no `-t`, so preflight drives the
     // bridge's core.init/config.setup against a sanitised copy.
+    //
+    // The candidate file name carries a unique suffix: two concurrent applies
+    // (a double click, or an apply racing the auto-update cron) used to share
+    // one fixed "config.yaml.candidate" name, so the second writer overwrote
+    // the file the first was preflighting — the first then renamed a config
+    // it had never validated.
     let config_path = st.config_path();
-    let candidate = config_path.with_file_name("config.yaml.candidate");
+    let unique = unique_suffix();
+    let candidate = config_path.with_file_name(format!("config.yaml.candidate.{unique}"));
     let last_good = config_path.with_file_name("config.yaml.last-good");
     crate::config::write_atomic(&candidate, final_yaml.as_bytes())?;
     if let Err(err) = crate::preflight::validate_config(candidate.clone()).await {
@@ -679,11 +771,12 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
         );
     }
 
-    let mut list = load_profiles(st);
-    for item in list.iter_mut() {
-        item.active = item.id == id;
-    }
-    save_profiles(st, &list)?;
+    update_profiles(st, |list| {
+        for item in list.iter_mut() {
+            item.active = item.id == id;
+        }
+        Ok(())
+    })?;
 
     reload_core(st).await;
     Ok(())
@@ -693,14 +786,12 @@ pub fn delete_profile(st: &AppState, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err(format!("配置不存在: {}", id));
     }
-    let was_active = load_profiles(st)
-        .iter()
-        .any(|item| item.id == id && item.active);
-    let list: Vec<Profile> = load_profiles(st)
-        .into_iter()
-        .filter(|item| item.id != id)
-        .collect();
-    save_profiles(st, &list)?;
+    let mut was_active = false;
+    update_profiles(st, |list| {
+        was_active = list.iter().any(|item| item.id == id && item.active);
+        list.retain(|item| item.id != id);
+        Ok(())
+    })?;
     let _ = std::fs::remove_file(profile_file(st, id));
     let _ = std::fs::remove_file(profile_singbox_file(st, id));
     if was_active {
@@ -752,7 +843,7 @@ pub async fn reload_core(st: &AppState) {
         // stale or missing, fall back to converting the live config; a failed
         // conversion keeps the previous working JSON.
         match active_singbox_json(st) {
-            Ok(json) => match crate::preflight::check_singbox_json(&json) {
+            Ok(json) => match crate::preflight::check_singbox_json_async(&json).await {
                 Ok(()) => {
                     let _ = crate::config::write_atomic(
                         std::path::Path::new("/tmp/flclash-singbox.json"),
@@ -915,5 +1006,16 @@ mod tests {
         assert!(validate_subscription_url(&long).is_ok());
         let too_long = format!("https://example.com/sub?token={}", "a".repeat(8200));
         assert!(validate_subscription_url(&too_long).is_err());
+    }
+
+    #[test]
+    fn subscription_urls_block_mapped_and_decimal_loopback() {
+        // ::ffff:127.0.0.1 is 127.0.0.1 wearing an IPv6 hat.
+        assert!(validate_subscription_url("http://[::ffff:127.0.0.1]/x").is_err());
+        assert!(validate_subscription_url("http://[::ffff:169.254.169.254]/x").is_err());
+        // Decimal integer form of 127.0.0.1.
+        assert!(validate_subscription_url("http://2130706433/x").is_err());
+        // The metadata address in decimal form.
+        assert!(validate_subscription_url("http://2852039166/x").is_err());
     }
 }

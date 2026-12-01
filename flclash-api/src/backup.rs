@@ -123,7 +123,11 @@ fn header(name: &str, size: usize) -> Vec<u8> {
 }
 
 /// Builds a `.tar.gz` from `(relative-name, bytes)` pairs.
-pub fn pack(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+///
+/// Returns a `Result` instead of panicking: the release profile uses
+/// `panic = "abort"`, so an `expect` here would kill the whole API process
+/// instead of failing one request.
+pub fn pack(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut tar = Vec::new();
     for (name, data) in entries {
         tar.extend_from_slice(&header(name, data.len()));
@@ -133,15 +137,27 @@ pub fn pack(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     }
     tar.extend_from_slice(&[0u8; 1024]);
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-    enc.write_all(&tar).expect("gzip write");
-    enc.finish().expect("gzip finish")
+    enc.write_all(&tar).map_err(|e| format!("gzip 压缩失败: {e}"))?;
+    enc.finish().map_err(|e| format!("gzip 收尾失败: {e}"))
 }
 
 /// Unpacks `data`, enforcing the restore policy. Returns `(name, bytes)`.
+///
+/// The decompressed size is capped *while streaming*: a 24 MiB body that
+/// expands to gigabytes (a gzip bomb) must not be able to OOM the router
+/// before the per-entry checks below ever run.
 pub fn unpack(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut dec = GzDecoder::new(data);
     let mut raw = Vec::new();
-    dec.read_to_end(&mut raw).map_err(|e| format!("不是有效的 gzip 备份: {}", e))?;
+    // Read one byte past the cap so an oversized stream is detected instead of
+    // silently truncated into a half-valid archive.
+    let read = (&mut dec)
+        .take(MAX_TOTAL_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("不是有效的 gzip 备份: {}", e))?;
+    if read > MAX_TOTAL_BYTES {
+        return Err("备份解压后超出大小限制".into());
+    }
     let mut out = Vec::new();
     let mut total = 0usize;
     let mut offset = 0usize;
@@ -366,7 +382,7 @@ pub fn snapshot(st: &crate::state::AppState, label: &str, prefix: &str) -> Resul
         prefix.trim_end_matches('-').to_string()
     };
     let name = format!("{}-{}.tar.gz", label_part, ts);
-    let bytes = pack(&entries);
+    let bytes = pack(&entries)?;
     crate::config::write_atomic(&folder.join(&name), &bytes)?;
     prune(&folder);
     Ok(json!({
@@ -575,7 +591,7 @@ mod tests {
             ("long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/file.yaml"
                 .replace("long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/", "profiles/"), vec![0u8; 3]),
         ];
-        let bytes = pack(&entries);
+        let bytes = pack(&entries).expect("pack");
         let back = unpack(&bytes).expect("unpack");
         assert_eq!(back.len(), 3);
         assert_eq!(back[0].1, entries[0].1);
@@ -586,18 +602,31 @@ mod tests {
         let bad = vec![
             ("../etc/passwd".to_string(), vec![1u8]),
         ];
-        let bytes = pack(&bad);
+        let bytes = pack(&bad).expect("pack");
         let err = unpack(&bytes).unwrap_err();
         assert!(err.contains("不允许"));
 
         let unknown = vec![("authorized_keys".to_string(), vec![1u8])];
-        assert!(unpack(&pack(&unknown)).is_err());
+        assert!(unpack(&pack(&unknown).expect("pack")).is_err());
+    }
+
+    #[test]
+    fn rejects_gzip_bomb_before_allocating() {
+        // 64 MiB of zeros compresses to a few KiB; unpacking it must fail
+        // on the decompressed-size cap instead of allocating the whole thing.
+        let raw = vec![0u8; 64 << 20];
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw).unwrap();
+        let bomb = enc.finish().unwrap();
+        assert!(bomb.len() < 1 << 20, "bomb should compress well");
+        let err = unpack(&bomb).unwrap_err();
+        assert!(err.contains("超出大小限制"), "{}", err);
     }
 
     #[test]
     fn rejects_invalid_yaml() {
         let entries = vec![("config.yaml".to_string(), b"a: [1,\n".to_vec())];
-        let bytes = pack(&entries);
+        let bytes = pack(&entries).expect("pack");
         let st = crate::state::AppState::new(
             "127.0.0.1:9".into(),
             "/tmp/none".into(),
@@ -612,7 +641,7 @@ mod tests {
 
     #[test]
     fn tar_entry_mode_is_0600() {
-        let tar = pack(&[("config.yaml".to_string(), b"a: 1\n".to_vec())]);
+        let tar = pack(&[("config.yaml".to_string(), b"a: 1\n".to_vec())]).expect("pack");
         // gzip 包：解压后读 ustar mode 字段 [100..108]。
         use flate2::read::GzDecoder;
         let mut raw = Vec::new();
@@ -651,7 +680,7 @@ mod tests {
     #[test]
     fn rejects_corrupted_header_checksum() {
         let entries = vec![("config.yaml".to_string(), b"mixed-port: 7892\n".to_vec())];
-        let gz = pack(&entries);
+        let gz = pack(&entries).expect("pack");
         let mut dec = GzDecoder::new(&gz[..]);
         let mut raw = Vec::new();
         dec.read_to_end(&mut raw).unwrap();

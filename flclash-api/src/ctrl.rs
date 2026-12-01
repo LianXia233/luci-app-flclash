@@ -86,7 +86,86 @@ pub fn redact_url(url: &str) -> String {
 
 /// 把自由文本里出现的每个 http(s) URL 替换成脱敏形式，其余文字原样保留。
 /// 用于 `task.error` / `last_error` 这类由下游拼装、可能夹带订阅地址的字段。
+///
+/// 节点凭据（`password` / `uuid` / `token` / `psk` …）也会被抹掉：mihomo 与
+/// sing-box 的校验报错经常把出错的节点配置片段整段打印出来。
 pub fn redact_error(text: &str) -> String {
+    let out = redact_urls(text);
+    redact_secrets(&out)
+}
+
+/// Removes `key: value` pairs whose key looks like a credential. The value is
+/// replaced with `REDACTED`, the key is kept so the message stays readable.
+fn redact_secrets(text: &str) -> String {
+    const SECRET_KEYS: [&str; 10] = [
+        "password",
+        "passwd",
+        "uuid",
+        "token",
+        "secret",
+        "psk",
+        "auth",
+        "apikey",
+        "api-key",
+        "private-key",
+    ];
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut handled = false;
+        for key in SECRET_KEYS {
+            let needle = format!("{key}");
+            let lower = line.to_ascii_lowercase();
+            let mut idx = 0usize;
+            while let Some(found) = lower[idx..].find(&needle) {
+                let start = idx + found;
+                idx = start + needle.len();
+                // Only treat it as a key when it is followed by a separator,
+                // otherwise "tokenizer" would be mangled.
+                let rest = &line[idx..];
+                let sep = rest
+                    .char_indices()
+                    .find(|(_, c)| *c == ':' || *c == '=')
+                    .map(|(i, _)| i);
+                let Some(sep) = sep else { continue };
+                // The key must be at a word boundary.
+                if start > 0 {
+                    let prev = line[..start].chars().next_back().unwrap_or(' ');
+                    if prev.is_alphanumeric() || prev == '-' || prev == '_' {
+                        continue;
+                    }
+                }
+                // Skip the separator and any whitespace before the value.
+                let after_sep = idx + sep + 1;
+                let value_start = after_sep
+                    + line[after_sep..].len()
+                    - line[after_sep..].trim_start().len();
+                let value_end = line[value_start..]
+                    .find(|c: char| c.is_whitespace() || c == ',' || c == '}')
+                    .map(|i| value_start + i)
+                    .unwrap_or(line.len());
+                let value = line[value_start..value_end].trim();
+                if value.is_empty() || value.eq_ignore_ascii_case("null") {
+                    continue;
+                }
+                out.push_str(&line[..value_start]);
+                out.push_str("REDACTED");
+                out.push_str(&line[value_end..]);
+                handled = true;
+                break;
+            }
+            if handled {
+                break;
+            }
+        }
+        if !handled {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Replaces every http(s) URL in the text with its redacted form.
+fn redact_urls(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
@@ -116,7 +195,7 @@ pub fn redact_error(text: &str) -> String {
             out.push_str(suffix);
             i += end;
         } else {
-            let ch = text[i..].chars().next().expect("char boundary");
+            let ch = text[i..].chars().next().unwrap_or('\u{FFFD}');
             out.push(ch);
             i += ch.len_utf8();
         }
@@ -197,7 +276,19 @@ async fn ctrl_req_inner(
     }
 
     let mut raw = Vec::with_capacity(16 * 1024);
-    stream.read_to_end(&mut raw).await.map_err(|e| e.to_string())?;
+    // Cap the reply: /connections, /proxies and /logs can be large, but an
+    // unbounded read lets a misbehaving controller exhaust the router's RAM.
+    let mut limited = (&mut stream).take(MAX_CTRL_BYTES as u64 + 1);
+    limited
+        .read_to_end(&mut raw)
+        .await
+        .map_err(|e| e.to_string())?;
+    if raw.len() > MAX_CTRL_BYTES {
+        return Err(format!(
+            "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
+            method, path
+        ));
+    }
     parse_reply(&raw)
 }
 
@@ -272,7 +363,19 @@ fn http_client() -> &'static reqwest::Client {
             .redirect(redirect_policy())
             .local_address(Some(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)))
             .build()
-            .expect("reqwest client")
+            // A client build failure (e.g. the bundled root store cannot be
+            // loaded) must not abort the whole process: the release profile
+            // uses `panic = "abort"`, which would take the API down with it.
+            .unwrap_or_else(|err| {
+                eprintln!("flclash: reqwest client 构建失败: {err}");
+                reqwest::Client::builder()
+                    .user_agent("clash.meta/v1.19.0")
+                    .redirect(redirect_policy())
+                    .local_address(Some(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)))
+                    .no_proxy()
+                    .build()
+                    .unwrap_or_default()
+            })
     })
 }
 
@@ -289,7 +392,10 @@ fn http_client_direct() -> &'static reqwest::Client {
             .local_address(Some(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)))
             .no_proxy()
             .build()
-            .expect("direct reqwest client")
+            .unwrap_or_else(|err| {
+                eprintln!("flclash: 直连 reqwest client 构建失败: {err}");
+                reqwest::Client::new()
+            })
     })
 }
 
@@ -361,6 +467,11 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
 /// Hard cap for a downloaded body (subscriptions, outbound lookup). Without it
 /// a hostile or broken URL could make the API allocate until the router OOMs.
 pub const MAX_FETCH_BYTES: usize = 8 << 20;
+
+/// Hard cap for a single reply from the local controller. `/connections`,
+/// `/proxies` and `/logs` are legitimately large, but they must stay bounded:
+/// the router has 128 MiB of usable RAM at best.
+pub const MAX_CTRL_BYTES: usize = 16 << 20;
 
 /// Fetches a URL natively (TLS via rustls/webpki-roots) and returns
 /// (headers, body). Never fails on non-2xx: callers inspect the payload
@@ -481,5 +592,22 @@ mod redact_tests {
         assert!(out.contains("https://h.example/sub"));
         assert!(out.ends_with(": timeout"));
         assert_eq!(redact_error("配置预检失败: 缺少字段"), "配置预检失败: 缺少字段");
+    }
+
+    #[test]
+    fn redact_error_hides_node_credentials() {
+        let text = "proxy vm1: password: hunter2 server: 1.2.3.4:443";
+        let out = redact_error(text);
+        assert!(!out.contains("hunter2"), "{}", out);
+        assert!(out.contains("REDACTED"), "{}", out);
+        // The server address is not a credential and must survive.
+        assert!(out.contains("1.2.3.4:443"), "{}", out);
+    }
+
+    #[test]
+    fn redact_error_keeps_words_that_only_contain_a_key() {
+        // "tokenizer" must not be treated as the "token" key.
+        let out = redact_error("tokenizer enabled");
+        assert_eq!(out, "tokenizer enabled");
     }
 }

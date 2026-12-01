@@ -107,10 +107,44 @@ pub(crate) fn jump_token_valid(provided: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    let Ok(data) = std::fs::read_to_string(path) else {
+    // Cache the token file by (path, mtime): the auth middleware runs on
+    // every request, and a failed authentication used to trigger a blocking
+    // file read on a Tokio worker each time.
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(String, u64, Vec<String>)>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let stamp = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let reusable = match guard.as_ref() {
+        Some((cached_path, cached_stamp, _)) => cached_path == &path && *cached_stamp == stamp,
+        None => false,
+    };
+    if !reusable {
+        let Ok(data) = std::fs::read_to_string(&path) else {
+            *guard = None;
+            return false;
+        };
+        let tokens: Vec<String> = data
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect();
+        *guard = Some((path.clone(), stamp, tokens));
+    }
+    let Some((_, _, tokens)) = guard.as_ref() else {
         return false;
     };
-    token_in_text(&data, provided)
+    tokens.iter().any(|token| {
+        token.len() == provided.len() && secret_eq(token.as_bytes(), provided.as_bytes())
+    })
 }
 
 fn api_secret() -> Option<String> {
@@ -321,10 +355,16 @@ async fn main() {
         .layer(axum::extract::DefaultBodyLimit::max(crate::state::MAX_BODY))
         .with_state(st.clone());
 
-    let server = tokio::net::TcpListener::bind(&listen)
-        .await
-        .expect("failed to bind listen address");
-    axum::serve(server, app).await.expect("server error");
+    let server = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|err| {
+        eprintln!("flclash-api: 绑定 {listen} 失败: {err}");
+        std::process::exit(1);
+    });
+    if let Err(err) = axum::serve(server, app).await {
+        // A transient accept error must not kill the control plane with
+        // `panic = "abort"` — the router may need this API to recover.
+        eprintln!("flclash-api: 服务异常退出: {err}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
