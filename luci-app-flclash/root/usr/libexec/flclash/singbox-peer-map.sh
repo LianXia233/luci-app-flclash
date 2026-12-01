@@ -29,9 +29,93 @@ mkdir -p /var/run/flclash 2>/dev/null || true
 # active core, /proc/net/tcp contains sing-box's failed dial to the dead
 # address and must never be cached as a "peer".
 ver=$(curl -sS -m 2 "$API/version" 2>/dev/null || true)
-case "$ver" in *sing-box*) exit 0 ;; esac
+MODE=unknown
+case "$ver" in
+	*sing-box*) MODE=sing-box ;;
+	*version*) MODE=mihomo ;;
+esac
 
-rm -f "$MAP"
+HELPER=""
+HELPER_PID=""
+cleanup_helper() {
+	if [ -n "$HELPER_PID" ]; then
+		kill "$HELPER_PID" 2>/dev/null || true
+		HELPER_PID=""
+	fi
+}
+trap cleanup_helper EXIT INT TERM
+
+# If the active core is sing-box, no live mihomo exists to learn from. When the
+# package still ships the official mihomo binary (normal installs do), start a
+# temporary, TUN-less mihomo on an alternate controller just long enough to
+# dial the nodes and expose their real peers in /proc/net/tcp. It is used for
+# peer discovery only; delays are still measured by the active sing-box.
+if [ "$MODE" != "mihomo" ] && [ -x /usr/bin/mihomo ] && [ -s "$IN" ]; then
+	HELPER=/tmp/flclash-peer
+	mkdir -p "$HELPER"
+	kill "$(cat "$HELPER/pid" 2>/dev/null)" 2>/dev/null || true
+	{
+		echo "mixed-port: 17890"
+		echo "external-controller: 127.0.0.1:19097"
+		echo "routing-mark: 333"
+		echo "mode: rule"
+		echo "log-level: warning"
+		echo "dns:"
+		echo "  enable: true"
+		echo "  listen: \"127.0.0.1:19053\""
+		echo "  ipv6: true"
+		echo "  enhanced-mode: normal"
+		echo "  nameserver:"
+		echo "    - 223.5.5.5"
+		echo "  proxy-server-nameserver:"
+		awk '
+			/^  proxy-server-nameserver:/ { p=1; next }
+			p && /^  [A-Za-z]/ { p=0 }
+			p { print }
+		' "$IN" | sed 's/^  -/    -/'
+		awk '
+			/^proxies:/ { p=1; print; next }
+			/^proxy-groups:/ { p=1; print; next }
+			/^[^ \t-]/ { p=0 }
+			p { print }
+		' "$IN"
+		echo "rules:"
+		echo "  - MATCH,DIRECT"
+	} > "$HELPER/config.yaml"
+	setsid /usr/bin/mihomo -d "$HELPER" -f "$HELPER/config.yaml" \
+		-ext-ctl 127.0.0.1:19097 >"$HELPER/log" 2>&1 < /dev/null &
+	HELPER_PID=$!
+	echo "$HELPER_PID" > "$HELPER/pid"
+	i=0
+	while [ "$i" -lt 8 ]; do
+		hv=$(curl -sS -m 2 "http://127.0.0.1:19097/version" 2>/dev/null || true)
+		case "$hv" in *version*) break ;; esac
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ "$i" -ge 8 ]; then
+		cleanup_helper
+		HELPER=""
+	else
+		API="http://127.0.0.1:19097"
+	fi
+fi
+
+# No helper and no live mihomo: reuse the last peer map learned on this device.
+# It is persisted under /etc/flclash so a reboot or a sing-box-only upgrade can
+# still start from a known endpoint; never invent an address.
+if [ "$MODE" != "mihomo" ] && [ -z "$HELPER" ]; then
+	if [ -s /etc/flclash/singbox-node-peer.map ]; then
+		mkdir -p /var/run/flclash
+		cp /etc/flclash/singbox-node-peer.map "$MAP"
+		PATCH_ONLY=1
+	else
+		exit 0
+	fi
+fi
+
+if [ "${PATCH_ONLY:-0}" != 1 ]; then
+	rm -f "$MAP"
 PID=$(awk '/"id": /{gsub(/[",]/,"",$2); id=$2} /"active": true/{print id; exit}' /etc/flclash/index.json 2>/dev/null || true)
 
 # Node lines are "name|domain|port". Only domain servers need learning; a
@@ -77,7 +161,7 @@ if [ -n "$groups" ]; then
 	printf '%s\n' "$groups" | while IFS= read -r g; do
 		[ -n "$g" ] || continue
 		g_enc=$(urlencode "$g")
-		curl -sS -m 10 "http://127.0.0.1:9097/group/${g_enc}/delay?timeout=5000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204" >/dev/null 2>&1 &
+		curl -sS -m 10 "$API/group/${g_enc}/delay?timeout=5000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204" >/dev/null 2>&1 &
 	done
 	TRIGGERED=1
 else
@@ -87,7 +171,7 @@ else
 		[ -n "$name" ] || continue
 		[ "$i" -lt 16 ] || break
 		name_enc=$(urlencode "$name")
-		curl -sS -m 10 "http://127.0.0.1:9097/proxies/${name_enc}/delay?timeout=5000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204" >/dev/null 2>&1 &
+		curl -sS -m 10 "$API/proxies/${name_enc}/delay?timeout=5000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204" >/dev/null 2>&1 &
 		i=$((i + 1))
 	done
 	TRIGGERED=1
@@ -119,6 +203,9 @@ printf '%s\n' "$nodes" | while IFS='|' read -r name domain port; do
 		}' /proc/net/tcp 2>/dev/null | sort -u); do
 		[ ${#peer} -eq 8 ] || continue
 		ip=$(hex2ip "$peer")
+		# Never repeat sing-box's fake-ip: it is a local TUN address, not a
+		# reachable proxy peer, and must not be written to the outbound.
+		case "$ip" in 198.18.*|198.19.*|127.*) continue ;; esac
 		# This address came from mihomo's own established/closed peer
 		# socket for this exact node port; no extra nc probe is used because
 		# it would run without mihomo's routing mark and could loop through
@@ -130,6 +217,8 @@ done
 
 [ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
 mv "$tmp" "$MAP"
+	cp "$MAP" /etc/flclash/singbox-node-peer.map 2>/dev/null || true
+fi
 
 # Patch only outbound server fields whose domain+port matches a learned peer.
 # JSON field order emitted by flclash-api always places server before

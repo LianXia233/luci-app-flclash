@@ -1,6 +1,6 @@
 # Rust Native Async Probe Engine — 源码审计与实现说明
 
-版本：`1.7.2`
+版本：`1.7.3`
 审计时间：2026-12-02  
 项目：`luci-app-flclash`
 
@@ -116,6 +116,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - 取消：并发 1、超时 5000，启动后立即取消，任务 `done`、`cancelled:true`，保留已完成结果。
 - 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增。首次切换时逐节点 `/delay` 返回 HTTP 503，日志为 `dial tcp 155.103.116.238:32001: connect: no route to host`。排查确认：节点带 `mptcp: true`，mihomo 实际连接的是 `172.236.139.17` 等 MPTCP peer，而系统 DNS 只返回不可达的 `155.103.116.238`；sing-box 没有 MPTCP outbound，因此仍拨死地址。引擎把 503 归一化为 `proxy_handshake_error`，没有伪造延迟。
 - 修复：切换到 sing-box 前在 mihomo 仍运行时触发组延迟，从 `/proc/net/tcp` 学习每个节点端口的真实 peer，再按 `server_port` 改写 sing-box JSON 的 `server`（`singbox-peer-map.sh`，由转换器和 `coremgmt::switch` 调用）。实测批量 4 节点得到 `SGP 239ms / HKG 292ms / TWN 380ms` 成功、`USA 503` 失败（success 3/4）；代理出口与 mihomo 一致为 `58.96.192.65`。USA 的 503 是该节点上游不可用，不是 Adapter 或 sing-box 识别错误。
+- sing-box-only 兜底实测（活动内核 sing-box、主 mihomo 未运行）：临时 mihomo 在 19097 启动，组延迟实际拨通 HKG/SGP/TWN/USA（596/636/524/829ms），从 `/proc/net/tcp` 学到 `3.0.61.224` 等真实 peer；临时进程退出后，sing-box 用这些 peer 批量得到 3/4 成功（SGP 296、HKG 356、TWN 372ms，USA 仍 503）。未写入 fake-ip。
 - 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
 
 ## 6.1 设备实测补充（1.7.0 首包与 1.7.1 peer 修复）
@@ -130,6 +131,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
 - sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
-- peer 学习依赖切换前 mihomo 仍在运行且能成功拨号；mihomo 也拨不通时不会写入伪造 peer，仍会保留原域名并如实返回错误。`mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
+- peer 学习优先复用运行中的 mihomo；当活动内核是 sing-box、且 `/usr/bin/mihomo` 仍在时，会启动一个 TUN-less、独立控制器（19097）和 DNS（19053）的临时 mihomo，只拨号学习 `/proc/net/tcp` 中的真实 peer，随后立即退出；延迟仍由 sing-box 自己测量。若 mihomo 二进制也不存在，则复用 `/etc/flclash/singbox-node-peer.map`；两条都不可用时保留原地址并如实报错，绝不写 `198.18/15` fake-ip 或编造 peer。
+- `mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
 - 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
