@@ -1,7 +1,9 @@
 # FlClash 全面审查、修复与实机部署报告
 
-时间：2026-12-01 · 仓库：`LianXia233/luci-app-flclash` @ `a7cc262` · **版本号已同步至 1.6.38（= 实机 1.6.38-r1）**
+时间：2026-12-01 · 仓库：`LianXia233/luci-app-flclash` @ `b932ebd`（release 1.6.39）· **版本号 1.6.39（= 实机 1.6.39-r1）**
 实机：ImmortalWrt SNAPSHOT / 内核 6.18.60 / aarch64_cortex-a53
+
+> 本文件正文中出现的 `1.6.38` 均为历史过程记录（当时从 1.6.36 同步到 1.6.38 的步骤）；**当前交付版本为 1.6.39**，见文末 §12。
 
 ---
 
@@ -235,3 +237,32 @@
 | **start** | redirect / 1（已收敛） | server=127.0.0.1#1053, noresolv=1 | dns_saved=1 | 4 / 5 | on | 恢复接管 |
 
 收尾：watchdog `CONFIRMED`，SSH×2 存活。陈旧连接清理经 API 端点与 LuCI apply 双路径接入。
+
+---
+
+## 十二、发版 1.6.39：推送 → CI 编译 → 部署实机
+
+**版本提升**：`1.6.38 → 1.6.39`，五处同步（Makefile `PKG_VERSION` / Cargo.toml / Cargo.lock / compat.js `FLCLASH_UI_VERSION` / README 徽章与说明），`cargo check --locked` 通过，版本一致性断言全等。`artifacts/`（旧 1.6.38 编译产物）加入 `.gitignore` 排除。
+
+**提交与推送**：
+
+| 项 | 值 |
+| --- | --- |
+| 本地提交 | `b932ebd release: 1.6.39 - sing-box reverse import, stale-flow cleanup, DNS convergence`（31 文件，+2633/-465） |
+| 推送 | `a7cc262..b932ebd main -> main`，远端 HEAD = `b932ebd` |
+| 认证 | GitHub PAT（用户提供），未持久化到仓库配置 |
+
+**CI 编译**（push 到 main 自动触发 `build-apk.yml`，paths 命中 `luci-app-flclash/**` 与 `flclash-api/**`）：
+
+| Run | 结果 |
+| --- | --- |
+| gitleaks @ `b932ebd` | **completed / success**（必需检查通过） |
+| Build single-package APK/IPK @ `b932ebd` | **completed / success** |
+
+**Release `v1.6.39`**（`FlClash v1.6.39 — official mihomo core (apk + ipk)`）产物：aarch64_cortex-a53（immortalwrt-25.12.2 / immortalwrt-snapshot / openwrt-23.05 / openwrt-24.10 / openwrt-25.12）与 x86_64 共 10 包 + `sha256sums.txt`，均由官方 mihomo release digest 校验。
+
+**实机部署**（watchdog 红线流程）：备份 `/tmp/flclash_backup_1639/flclash-api.bin` → 武装 120s → 上传校验 sha256 `68bcc10f...` 一致 → 覆盖 `/usr/bin/flclash-api` → 重启 → 验证 `apiVersion:1.6.39` / 进程 `30451` / SSH×3 → 写 `--ok`。全程 SSH/LAN 保活，未回滚。
+
+**终态**：实机 `apiVersion 1.6.39`、`mode=redirect/enabled=1`、watchdog `CONFIRMED`；仓库 HEAD `b932ebd`，远端 release `v1.6.39` 已发布。
+
+**安全提醒**：本次用户提供的 GitHub PAT 已在对话中出现，建议发版完成后吊销重发。
