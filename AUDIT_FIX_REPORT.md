@@ -393,3 +393,29 @@
 前端首屏从 status+versions+health+5×连通性+日志 ≈10 个串行 RPC 降为 status 1 个，其余 idle/低频执行；按钮操作不再被轮询饿死。
 
 **CI/发版**：commit `867ce25` 已推送 `main`；gitleaks（必需检查）+ Build APK/IPK 两个 workflow 已触发（GitHub 侧排队中）。release 二进制本地 sha256 `65803c01…1c0f84`。
+
+### 14.6 CI 正式包安装实机（2026-12-01 18:47）
+
+此前 1.6.39/1.6.40/1.6.41 均为手动覆盖文件，apk 数据库仍停留在 `1.6.38-r1`。本次将 CI 正式产物正规安装：
+
+| 项 | 值 |
+| --- | --- |
+| CI run | `46624560738`（workflow_dispatch, publish=true），`completed/success` |
+| Release | `v1.6.41`，10 个包（6 apk + 4 ipk）+ sha256sums |
+| 目标包 | `luci-app-flclash_1.6.41-r1_aarch64_cortex-a53_immortalwrt-snapshot.apk` |
+| 包 sha256 | `7fca5d6ccc5ea7baa58a37925a0880412bfb6299e937301d2c747a5575c2eba6`（本地=release digest=设备上传后校验，三处一致） |
+| 下载方式 | release asset 直链 502（对象存储链路受限），改用 GitHub API `GET /releases/assets/<id>` + `Accept: application/octet-stream`，走 api.github.com 成功 |
+
+部署：备份配置+关键文件到 `/tmp/flclash_backup/pre_ci_1641_...`（8 文件 md5 校验，3.2M）→ SFTP 上传 → sha256 校验 OK → watchdog `--arm 120` → `apk add --allow-untrusted`（`1.6.38-r1 → 1.6.41-r1`，conffiles `/etc/config/flclash` 保留）→ `/etc/init.d/flclash restart` → 收敛验证 → watchdog `--ok`。
+
+| 验证项 | 结果 |
+| --- | --- |
+| apk 数据库版本 | `V:1.6.41-r1` |
+| apiVersion | 1.6.41 |
+| 包内新文件生效 | status.js 15 处新逻辑命中、ucode 6 处缓存命中 |
+| 代理收敛 | take=on / nft 4 链 / DNS 127.0.0.1#1053 |
+| 本机代理 | 200 |
+| **下挂设备（netns 192.168.10.99）代理** | `code=200 ip=198.18.0.7 t=0.84s` |
+| **下挂设备 DNS** | www.google.com → 198.18.0.4（fake-ip） |
+| 状态页 RPC | get_status 105ms / get_versions 110ms / get_health 105ms |
+| 保活红线 | SSH 22、br-lan 192.168.10.1 不变，watchdog CONFIRMED |
