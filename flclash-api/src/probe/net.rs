@@ -156,6 +156,19 @@ fn parse_url(raw: &str) -> Result<UrlParts, ProbeError> {
     })
 }
 
+fn is_fake_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            octets[0] == 198 && (octets[1] == 18 || octets[1] == 19)
+        }
+        std::net::IpAddr::V6(v6) => {
+            let octets = v6.octets();
+            octets[0] == 0xfc || octets[0] == 0xfd
+        }
+    }
+}
+
 async fn resolve(
     host: &str,
     port: u16,
@@ -166,14 +179,45 @@ async fn resolve(
     }
     let started = Instant::now();
     let result = tokio::time::timeout(timeout, tokio::net::lookup_host((host, port))).await;
-    match result {
-        Err(_) => Err(ProbeError::new("dns_timeout", "dns", "目标域名解析超时").retryable(true)),
-        Ok(Err(err)) => Err(ProbeError::new("dns_error", "dns", err.to_string()).retryable(true)),
+    let addr = match result {
+        Err(_) => {
+            return Err(ProbeError::new("dns_timeout", "dns", "目标域名解析超时").retryable(true))
+        }
+        Ok(Err(err)) => {
+            return Err(ProbeError::new("dns_error", "dns", err.to_string()).retryable(true))
+        }
         Ok(Ok(mut addrs)) => addrs
             .next()
-            .map(|addr| (addr.ip(), millis(started)))
-            .ok_or_else(|| ProbeError::new("dns_error", "dns", "目标域名没有地址")),
+            .ok_or_else(|| ProbeError::new("dns_error", "dns", "目标域名没有地址"))?,
+    };
+    if !is_fake_ip(addr.ip()) {
+        return Ok((addr.ip(), millis(started)));
     }
+    // The router's system resolver is the kernel's fake-ip DNS. Connecting to
+    // 198.18.x.x would hit the TUN/proxy path, so a "direct" probe must re-resolve
+    // through a real upstream resolver before it touches a socket.
+    let resolver = crate::config::uci_get_cached("flclash.probe.dns");
+    let resolver = if resolver.trim().is_empty() {
+        "223.5.5.5:53".to_string()
+    } else {
+        resolver
+    };
+    let answer = match dns_query(&resolver, host, "A", timeout).await {
+        Ok(value) if !value.ips.is_empty() => value,
+        _ => dns_query(&resolver, host, "AAAA", timeout).await?,
+    };
+    let ip = answer
+        .ips
+        .iter()
+        .find_map(|value| value.parse::<std::net::IpAddr>().ok())
+        .ok_or_else(|| {
+            ProbeError::new(
+                "dns_error",
+                "dns",
+                "系统 DNS 返回 fake-ip，且上游 DNS 没有真实地址",
+            )
+        })?;
+    Ok((ip, millis(started)))
 }
 
 async fn connect(addr: std::net::SocketAddr, timeout: Duration) -> Result<TcpStream, ProbeError> {
@@ -1007,14 +1051,29 @@ async fn icmp_probe(host: &str, timeout: Duration) -> Result<Value, ProbeError> 
             std::net::SocketAddr::new(std::net::IpAddr::V6(v6), 0),
         ),
     };
-    let socket = Socket::new(domain, Type::DGRAM, Some(proto)).map_err(|err| {
-        let code = if err.raw_os_error() == Some(1) {
-            "permission_denied"
-        } else {
-            "icmp_socket_error"
-        };
-        ProbeError::new(code, "icmp", format!("无法创建 ICMP 套接字: {err}"))
-    })?;
+    let (socket, raw_ip) = match Socket::new(domain, Type::DGRAM, Some(proto)) {
+        Ok(socket) => (socket, false),
+        Err(dgram_err) => {
+            // OpenWrt may set ping_group_range so even root gets EPERM on the
+            // datagram ping socket. Root normally still has CAP_NET_RAW; the
+            // raw socket is a real ICMP implementation, not a shell fallback.
+            match Socket::new(domain, Type::RAW, Some(proto)) {
+                Ok(socket) => (socket, true),
+                Err(raw_err) => {
+                    let code = if dgram_err.raw_os_error() == Some(1) || raw_err.raw_os_error() == Some(1) {
+                        "permission_denied"
+                    } else {
+                        "icmp_socket_error"
+                    };
+                    return Err(ProbeError::new(
+                        code,
+                        "icmp",
+                        format!("无法创建 ICMP 套接字: {dgram_err}; raw: {raw_err}"),
+                    ));
+                }
+            }
+        }
+    };
     socket
         .set_nonblocking(true)
         .map_err(|err| ProbeError::new("icmp_socket_error", "icmp", err.to_string()))?;
@@ -1048,9 +1107,15 @@ async fn icmp_probe(host: &str, timeout: Duration) -> Result<Value, ProbeError> 
                 Err(_) => break,
                 Ok(Err(err)) => return Err(ProbeError::new("icmp_error", "icmp", err.to_string())),
                 Ok(Ok(_)) => {
-                    // dgram ping sockets deliver the ICMP header at offset 0.
-                    if buf.len() >= 8 {
-                        let ty = buf[0];
+                    // DGRAM ping sockets deliver the ICMP header at offset 0;
+                    // RAW IPv4 sockets include the IP header, so skip IHL first.
+                    let offset = if raw_ip && !v6 && buf.len() >= 20 {
+                        ((buf[0] & 0x0f) as usize) * 4
+                    } else {
+                        0
+                    };
+                    if buf.len() >= offset + 8 {
+                        let ty = buf[offset];
                         if (v6 && ty == 129) || (!v6 && ty == 0) {
                             got = true;
                             break;

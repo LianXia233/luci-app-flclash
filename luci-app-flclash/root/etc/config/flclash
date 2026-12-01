@@ -35,6 +35,8 @@ config flclash 'probe'
 	option concurrency '8'
 	option timeout_ms '5000'
 	option url 'https://www.gstatic.com/generate_204'
+	# Direct probes that hit a fake-ip resolver re-resolve through this upstream.
+	option dns '223.5.5.5:53'
 
 config flclash 'proxy'
 	# Legacy mirror of `mode`; keep in sync for 1.5.x consumers.
