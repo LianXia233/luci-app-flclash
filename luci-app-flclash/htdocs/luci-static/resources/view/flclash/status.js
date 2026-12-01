@@ -346,7 +346,13 @@ return view.extend({
 
 		const testBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(controller, () => runTests())
+			/* Plain handler: ui.createHandlerFn would disable the button and
+			 * spin it for the whole request, which is exactly the block this
+			 * change removes. runTests() owns its own visual state. */
+			'click': (ev) => {
+				ev.preventDefault();
+				runTests();
+			}
 		}, [ _('Test all') ]);
 
 		/* One backend call runs all sites in parallel; a dead site no longer
