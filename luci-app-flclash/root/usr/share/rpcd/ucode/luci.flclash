@@ -962,8 +962,9 @@ const methods = {
 					return { error: 'unknown proxy mode' };
 				uci_set(ctx, 'proxy', 'mode', opts.proxy_mode);
 				uci_set(ctx, 'proxy', 'enabled', opts.proxy_mode == 'off' ? '0' : '1');
-				if (opts.proxy_mode != 'off')
-					uci_set(ctx, 'main', 'enabled', '1');
+				/* main.enabled 是独立开关，只由 set_service 的显式 start/stop
+				 * 和 LuCI 表单写入。这里不得回写 1，否则保存代理模式会覆盖
+				 * 用户刚关闭的内核状态。 */
 			}
 			if (opts.ipv6 != null) {
 				if (index(IPV6_MODES, '' + opts.ipv6) < 0)

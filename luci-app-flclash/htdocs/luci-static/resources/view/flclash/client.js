@@ -376,12 +376,13 @@ return view.extend({
 				const mode = uci.get('flclash', 'proxy', 'mode');
 				if (!mode || mode === 'off')
 					uci.set('flclash', 'proxy', 'mode', 'redirect');
-				/* 没开内核时接管没有意义，一并打开。 */
-				uci.set('flclash', 'main', 'enabled', '1');
 			}
 			else {
 				uci.set('flclash', 'proxy', 'mode', 'off');
 			}
+			/* 绝不写 main.enabled：内核开关是独立项，由上方 'enabled' 表单项
+			 * 单独暂存。这里回写 1 会在 Save/Save & Apply 的 uci.save() 阶段
+			 * 覆盖用户刚关闭的内核状态。 */
 		};
 
 		/* Runtime-only control, deliberately a DummyValue: the selection lives
@@ -450,8 +451,8 @@ return view.extend({
 		so.write = function (section_id, value) {
 			this.super('write', [ section_id, value ]);
 			uci.set('flclash', 'proxy', 'enabled', value === 'off' ? '0' : '1');
-			if (value !== 'off')
-				uci.set('flclash', 'main', 'enabled', '1');
+			/* 透明代理模式与内核启停解耦：非 off 只表示允许接管，不代替用户
+			 * 打开内核。main.enabled 仅由 'enabled' 表单项写入。 */
 		};
 
 		so = ss.option(form.ListValue, 'ipv6', _('IPv6 policy'),
