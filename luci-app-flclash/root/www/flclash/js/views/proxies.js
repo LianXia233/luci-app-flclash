@@ -318,11 +318,12 @@
     if (ctx.watch) {
       const offTasks = ctx.watch('tasks', function (task) {
         if (!task || task.kind !== 'probe.batch') return;
-        // A running event can arrive before the POST response names the task;
-        // accept the first one started after this click.
-        if (!probeTask && task.startedAt && task.startedAt >= probeStartedAt - 1000) {
+        // A running event can arrive before the POST response names the task.
+        // The engine allows only one batch at a time, so the first running
+        // probe.batch event belongs to this click; do not compare router and
+        // browser clocks, which can differ by minutes.
+        if (!probeTask && testing && task.state === 'running') {
           probeTask = task.id || '';
-          testing = true;
         }
         if (!probeTask || task.id !== probeTask) return;
         if (task.state === 'running') {
