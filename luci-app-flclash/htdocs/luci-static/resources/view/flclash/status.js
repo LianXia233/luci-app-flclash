@@ -368,13 +368,64 @@ return view.extend({
 			}
 			const quality = outbound.quality || {};
 			const caption = outbound.country ? ((outbound.country || '') + (outbound.org ? ' · ' + outbound.org : '')) : '';
-			dom.content(outboundNode, E('div', { 'class': 'flclash-kv' }, [
-				kv(_('IPv4'), outbound.ip || '—',
-					caption ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.7' }, caption) : ''),
-				kv(_('IPv6'), outbound.ip6 || '—'),
-				kv(_('Quality'), (quality.type || quality.level)
-					? '%s · %s'.format(quality.type || '—', quality.level || '—') : '—'),
-				kv(_('ISP'), (outbound.ipinfo && outbound.ipinfo.isp) || '—')
+			const info = outbound.ipinfo || {};
+			const trace = info.cfTrace || [];
+
+			/* Cloudflare trace fields: raw value plus a plain-language
+			 * explanation so the panel is readable without checking docs. */
+			const traceMeanings = {
+				ip: [ _('出口 IP'), _('Cloudflare 看到的源地址') ],
+				loc: [ _('地区代码'), _('出口 IP 的 ISO 地区') ],
+				colo: [ _('边缘节点'), _('处理本次探测的 Cloudflare 机场代码') ],
+				http: [ _('HTTP 版本'), _('探测使用的 HTTP 协议') ],
+				fl: [ _('请求标志'), _('Cloudflare 内部请求标记') ],
+				h: [ _('目标主机'), _('探测请求的目标域名') ],
+				ts: [ _('探测时间'), _('原始值为 UTC 时间戳，此处转为本地时间') ],
+				visit_scheme: [ _('访问协议'), _('客户端到 Cloudflare 的协议') ],
+				uag: [ _('客户端标识'), _('探测使用的 User-Agent') ],
+				useragent: [ _('客户端标识'), _('探测使用的 User-Agent') ],
+				sliver: [ _('节点细分'), _('边缘节点的服务器分组标识') ],
+				sloc: [ _('边缘位置'), _('边缘节点所在城市') ],
+				tls: [ _('TLS 版本'), _('实际协商的 TLS 协议') ],
+				sni: [ _('SNI 状态'), _('plaintext 表示未加密 SNI') ],
+				warp: [ _('WARP 状态'), _('off 表示未走 Cloudflare WARP') ],
+				gateway: [ _('网关模式'), _('Cloudflare 网关状态') ],
+				rbi: [ _('区域限制'), _('区域封锁检查状态') ],
+				kex: [ _('密钥交换'), _('TLS 密钥交换算法') ]
+			};
+			const traceRows = trace.map((item) => {
+				const meta = traceMeanings[item.key] || [ item.key, '' ];
+				const value = (item.key === 'ts' && /^\d+(?:\.\d+)?$/.test(item.value))
+					? new Date(Number(item.value) * 1000).toLocaleString()
+					: item.value;
+				return kv(meta[0], value,
+					meta[1] ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.65' }, meta[1]) : '');
+			});
+			const traceDetails = E('details', { 'style': 'margin-top:8px' }, [
+				E('summary', {}, _('Cloudflare trace 详情与解析')),
+				E('div', { 'class': 'flclash-kv', 'style': 'margin-top:6px' }, traceRows.length
+					? traceRows
+					: [ E('div', {}, _('暂无 trace 数据')) ]),
+				E('div', { 'style': 'margin-top:6px;opacity:.7;font-size:.9em' }, [
+					_('原始数据源：'),
+					E('a', {
+						'href': 'https://www.cloudflare.com/cdn-cgi/trace',
+						'target': '_blank', 'rel': 'noreferrer noopener'
+					}, 'https://www.cloudflare.com/cdn-cgi/trace')
+				])
+			]);
+
+			dom.content(outboundNode, E('div', {}, [
+				E('div', { 'class': 'flclash-kv' }, [
+					kv(_('IPv4'), outbound.ip || '—',
+						caption ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.7' }, caption) : ''),
+					kv(_('IPv6'), outbound.ip6 || '—'),
+					kv(_('Quality'), (quality.type || quality.level)
+						? '%s · %s'.format(quality.type || '—', quality.level || '—') : '—'),
+					kv(_('ISP'), info.isp || '—'),
+					kv(_('CF 节点'), info.colo || '—')
+				]),
+				traceDetails
 			]));
 		}
 

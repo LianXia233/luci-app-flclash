@@ -642,6 +642,9 @@ pub async fn status_payload(st: &AppState) -> Value {
             "country": info.country,
             "countryCode": info.country_code,
             "city": info.city,
+            "colo": info.colo,
+            "cfTrace": info.cf_trace.iter().map(|(k, v)| json!({ "key": k, "value": v }))
+                .collect::<Vec<_>>(),
             "isp": info.isp,
             "org": info.org,
             "asn": info.asn,

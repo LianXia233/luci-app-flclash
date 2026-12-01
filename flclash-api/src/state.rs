@@ -63,6 +63,12 @@ pub struct IpInfo {
     pub country: String,
     pub country_code: String,
     pub city: String,
+    /// Cloudflare `cdn-cgi/trace` edge PoP (`colo=`), kept separately from
+    /// the geo `city` so the dashboard can show which CF edge saw the exit.
+    pub colo: String,
+    /// Every key=value line from the trace response, in wire order. The UI
+    /// renders these as the raw detail with localized explanations.
+    pub cf_trace: Vec<(String, String)>,
     pub isp: String,
     pub org: String,
     pub asn: String,

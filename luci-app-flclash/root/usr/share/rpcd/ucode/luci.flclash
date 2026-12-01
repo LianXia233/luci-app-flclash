@@ -41,7 +41,9 @@ const SITES = {
 	wanmei: 'https://yh.wanmei.com/',
 	google: 'https://www.google.com/',
 	github: 'https://github.com/',
-	youtube: 'https://www.youtube.com/'
+	youtube: 'https://www.youtube.com/',
+	x: 'https://x.com/',
+	cloudflare: 'https://www.cloudflare.com/'
 };
 
 const PROXY_MODES = ['off', 'redirect', 'tproxy', 'tun'];

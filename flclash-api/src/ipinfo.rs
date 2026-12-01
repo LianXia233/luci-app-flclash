@@ -127,11 +127,21 @@ async fn lookup_once(st: &AppState) -> bool {
         let mut colo = String::new();
         for line in text.lines() {
             let mut kv = line.splitn(2, '=');
-            match (kv.next(), kv.next()) {
-                (Some("ip"), Some(v)) => info.ip = v.trim().to_string(),
-                (Some("loc"), Some(v)) => info.country_code = v.trim().to_string(),
-                (Some("colo"), Some(v)) => colo = v.trim().to_string(),
-                (Some("warp"), Some(v)) => info.proxy = v.trim() != "off",
+            let key = kv.next().unwrap_or("").trim();
+            let val = kv.next().unwrap_or("").trim();
+            // Keep the complete trace (ip/loc/colo/http/tls/warp/ts/...)
+            // so the LuCI status page can show raw detail and its meaning.
+            if !key.is_empty() && !val.is_empty() {
+                info.cf_trace.push((key.to_string(), val.to_string()));
+            }
+            match key {
+                "ip" => info.ip = val.to_string(),
+                "loc" => info.country_code = val.to_string(),
+                "colo" => {
+                    colo = val.to_string();
+                    info.colo = colo.clone();
+                },
+                "warp" => info.proxy = val != "off",
                 _ => {}
             }
         }
@@ -153,6 +163,17 @@ async fn lookup_once(st: &AppState) -> bool {
     // pin (no DNS involved — works even with dns.ipv6 filtering on).
     if let Ok(body) = crate::ctrl::cf_trace_v6(8).await {
         let text = String::from_utf8_lossy(&body);
+        // When the v4 trace failed, keep the v6 response's detail as well.
+        if info.cf_trace.is_empty() {
+            for line in text.lines() {
+                let mut kv = line.splitn(2, '=');
+                let key = kv.next().unwrap_or("").trim();
+                let val = kv.next().unwrap_or("").trim();
+                if !key.is_empty() && !val.is_empty() {
+                    info.cf_trace.push((key.to_string(), val.to_string()));
+                }
+            }
+        }
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("ip=") {
                 let v = rest.trim();

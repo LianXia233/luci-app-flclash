@@ -135,7 +135,9 @@ const SITES = [
 	{ type: 'wanmei', name: _('完美世界'), url: 'https://yh.wanmei.com/' },
 	{ type: 'google', name: _('Google'), url: 'https://www.google.com/' },
 	{ type: 'github', name: _('GitHub'), url: 'https://github.com/' },
-	{ type: 'youtube', name: _('YouTube'), url: 'https://www.youtube.com/' }
+	{ type: 'youtube', name: _('YouTube'), url: 'https://www.youtube.com/' },
+	{ type: 'x', name: _('X'), url: 'https://x.com/' },
+	{ type: 'cloudflare', name: _('Cloudflare'), url: 'https://www.cloudflare.com/' }
 ];
 
 function fmtBytes(bytes) {
