@@ -507,7 +507,20 @@ pub fn import_local(st: &AppState, name: &str, text: &str) -> Result<Profile, St
     if text.len() > 4 << 20 {
         return Err("配置内容过大".into());
     }
-    let yaml = convert_subscription(&st.config_path(), text)?;
+    // The WebUI also advertises "a sing-box JSON" for local import. A native
+    // sing-box config has no `proxies:` section, so the YAML normalizer would
+    // reject it; translate it back to mihomo YAML first and keep the rest of
+    // the import pipeline (and the YAML source of truth) unchanged.
+    let trimmed = text.trim();
+    let is_singbox_json = trimmed.starts_with('{')
+        && serde_json::from_str::<Value>(trimmed)
+            .map(|v| v.get("outbounds").and_then(|o| o.as_array()).is_some())
+            .unwrap_or(false);
+    let yaml = if is_singbox_json {
+        crate::singbox::to_clash_yaml(trimmed)?
+    } else {
+        convert_subscription(&st.config_path(), text)?
+    };
     let (errors, _) = crate::mixin::validate(&yaml);
     if !errors.is_empty() {
         return Err(format!("配置校验失败: {}", errors.join("；")));

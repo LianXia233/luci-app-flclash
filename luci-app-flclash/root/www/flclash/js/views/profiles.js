@@ -194,7 +194,7 @@
             api.deleteProfile(id)
               .then(function () { ui.toast('配置已删除'); return ctx.reloadProfiles(); })
               .catch(function (error) { ui.toast('删除失败: ' + error.message, 'error'); });
-          });
+          }, true, button);
         });
       });
     }

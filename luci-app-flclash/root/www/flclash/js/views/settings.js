@@ -14,6 +14,16 @@
     const cfg = ctx.state.config || {};
     const status = ctx.state.status || {};
 
+    /* Generic switches are saved in one batch. Remember the value from
+     * before the user's edit so a failed save can roll it back. */
+    const switchKeys = ['allowLan', 'ipv6', 'tun', 'dnsEnable'];
+    let pendingSwitch = {};
+    let serviceBusy = false;
+    function paintSaveDirty() {
+      const button = ui.$('[data-act="save"]', root);
+      if (button) button.classList.toggle('is-dirty', Object.keys(pendingSwitch).length > 0);
+    }
+
     root.innerHTML =
       '<div class="settings-group"><div class="settings-title">网络</div>' +
         '<div class="settings-card">' +
@@ -166,13 +176,12 @@
       controls.quic.value = statusNow.quic || cfgNow.quic || 'proxy';
       controls.mixedPort.value = cfgNow.mixedPort || statusNow.mixedPort || 7892;
       controls.logLevel.value = cfgNow.logLevel || statusNow.logLevel || 'info';
-      ['allowLan', 'ipv6', 'tun'].forEach(function (key) {
+      switchKeys.forEach(function (key) {
+        if (Object.prototype.hasOwnProperty.call(pendingSwitch, key)) return;
+        if (key === 'dnsEnable') { ui.setSwitch(controls[key], dns.enable !== false); return; }
         const value = cfgNow[key] != null ? cfgNow[key] : statusNow[key];
-        controls[key].classList.toggle('is-on', !!value);
-        controls[key].setAttribute('aria-checked', String(!!value));
+        ui.setSwitch(controls[key], !!value);
       });
-      controls.dnsEnable.classList.toggle('is-on', dns.enable !== false);
-      controls.dnsEnable.setAttribute('aria-checked', String(dns.enable !== false));
       controls.dnsMode.value = cfgNow.dnsMode || dns['enhanced-mode'] || 'fake-ip';
       controls.dnsNameservers.value = (dns.nameserver || []).join('\n');
       controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
@@ -206,8 +215,7 @@
       ctx.api.proxyStatus().then(function (data) {
         const on = !!(data && (data.enabled || data.rulesActive));
         if (data && data.proxyMode) controls.proxyMode.value = data.proxyMode;
-        controls.proxyLan.classList.toggle('is-on', on);
-        controls.proxyLan.setAttribute('aria-checked', String(on));
+        ui.setSwitch(controls.proxyLan, on);
         const stateNode = ui.$('[data-role="proxy-state"]', root);
         if (stateNode) stateNode.textContent = on ? '已接管局域网 TCP/UDP/DNS' : '未接管,管理面不受影响';
         const chip = ui.$('[data-role="proxy-chip"]', root);
@@ -247,8 +255,15 @@
     fillProxy();
     fillCoreInfo();
 
-    ['allowLan', 'ipv6', 'tun', 'dnsEnable'].forEach(function (key) {
-      controls[key].addEventListener('click', function () { controls[key].classList.toggle('is-on'); });
+    switchKeys.forEach(function (key) {
+      controls[key].addEventListener('click', function () {
+        if (controls[key].dataset.busy === '1') return;
+        if (!Object.prototype.hasOwnProperty.call(pendingSwitch, key)) {
+          pendingSwitch[key] = ui.isSwitchOn(controls[key]);
+        }
+        ui.setSwitch(controls[key], !ui.isSwitchOn(controls[key]));
+        paintSaveDirty();
+      });
     });
 
     controls.dnsPreset.addEventListener('change', function () {
@@ -274,16 +289,16 @@
       const sw = controls.proxyLan;
       if (sw.dataset.busy === '1') return;
       sw.dataset.busy = '1';
-      const on = sw.classList.contains('is-on');
+      const on = ui.isSwitchOn(sw);
       const action = on ? 'stop' : 'start';
-      sw.classList.toggle('is-on', !on);
+      ui.setSwitch(sw, !on);
       ctx.api.proxyToggle(action)
         .then(function () {
           ui.toast(action === 'start' ? '局域网接管已开启' : '局域网接管已关闭', 'ok');
           return fillProxy();
         })
         .catch(function (error) {
-          sw.classList.toggle('is-on', on);
+          ui.setSwitch(sw, on);
           ui.toast((action === 'start' ? '开启失败: ' : '关闭失败: ') + error.message, 'error');
         })
         .then(function () { sw.dataset.busy = ''; });
@@ -294,26 +309,34 @@
       const next = controls.coreType.value;
       const prev = (ctx.state.config && ctx.state.config.coreType) || status.coreType || 'mihomo';
       if (next === prev) return;
-      controls.coreType.disabled = true;
-      ctx.api.coreSwitch(next)
-        .then(function () {
-          ctx.state.status = ctx.state.status || {};
-          ctx.state.status.coreType = next;
-          // Clear the stale version; refreshStatus() below repopulates the real
-          // one from the core so we never show a hard-coded wrong version.
-          ctx.state.status.coreVersion = '';
-          ctx.state.config = ctx.state.config || {};
-          ctx.state.config.coreType = next;
-          ui.toast('已切换到 ' + (next === 'sing-box' ? 'sing-box' : 'mihomo') + ' 内核', 'ok');
-          fill();
-          fillCoreInfo();
-          return ctx.refreshStatus();
-        })
-        .catch(function (error) {
-          controls.coreType.value = prev;
-          ui.toast('切换失败: ' + error.message, 'error');
-        })
-        .then(function () { controls.coreType.disabled = false; });
+      /* Restore immediately: cancelling (or dismissing) the bubble leaves the
+       * select on the running kernel; only a confirmed switch proceeds. */
+      controls.coreType.value = prev;
+      const label = function (value) { return value === 'sing-box' ? 'sing-box' : 'mihomo'; };
+      ui.confirmSheet('切换内核',
+        '确定从 ' + label(prev) + ' 切换到 ' + label(next) + ' 吗？内核将重启并建立新连接。',
+        function () {
+          controls.coreType.disabled = true;
+          ctx.api.coreSwitch(next)
+            .then(function () {
+              ctx.state.status = ctx.state.status || {};
+              ctx.state.status.coreType = next;
+              // Clear the stale version; refreshStatus() below repopulates the
+              // real one from the core, never a hard-coded wrong version.
+              ctx.state.status.coreVersion = '';
+              ctx.state.config = ctx.state.config || {};
+              ctx.state.config.coreType = next;
+              ui.toast('已切换到 ' + label(next) + ' 内核', 'ok');
+              fill();
+              fillCoreInfo();
+              return ctx.refreshStatus();
+            })
+            .catch(function (error) {
+              controls.coreType.value = prev;
+              ui.toast('切换失败: ' + error.message, 'error');
+            })
+            .then(function () { controls.coreType.disabled = false; });
+        }, false, controls.coreType);
     });
 
     /* Online core update: start the backend updater and poll its state,
@@ -388,25 +411,53 @@
       if (ctx.openLayoutEditor) ctx.openLayoutEditor();
     });
 
-    ui.$('[data-act="toggle"]', root).addEventListener('click', function () {
+    const toggleBtn = ui.$('[data-act="toggle"]', root);
+    toggleBtn.addEventListener('click', function () {
+      if (serviceBusy) return;
+      serviceBusy = true;
+      toggleBtn.disabled = true;
+      toggleBtn.classList.add('is-busy');
+      toggleBtn.setAttribute('aria-busy', 'true');
+      toggleBtn.textContent = '处理中…';
       const running = !!(ctx.state.status && ctx.state.status.running);
       ctx.api.service(running ? 'stop' : 'start')
         .then(settleTask)
         .then(function () { ui.toast(running ? '内核已停止' : '内核已启动', 'ok'); return ctx.refreshStatus(); })
-        .then(fill)
-        .catch(function (error) { ui.toast('操作失败: ' + error.message, 'error'); });
+        .catch(function (error) { ui.toast('操作失败: ' + error.message, 'error'); })
+        .then(function () {
+          serviceBusy = false;
+          toggleBtn.disabled = false;
+          toggleBtn.classList.remove('is-busy');
+          toggleBtn.removeAttribute('aria-busy');
+          fill();
+        });
     });
 
-    ui.$('[data-act="restart"]', root).addEventListener('click', function () {
+    const restartBtn = ui.$('[data-act="restart"]', root);
+    restartBtn.addEventListener('click', function () {
+      if (serviceBusy) return;
+      serviceBusy = true;
+      const original = restartBtn.textContent;
+      restartBtn.disabled = true;
+      restartBtn.classList.add('is-busy');
+      restartBtn.setAttribute('aria-busy', 'true');
+      restartBtn.textContent = '重启中…';
       ctx.api.service('restart')
         .then(settleTask)
         .then(function () { ui.toast('内核已重启', 'ok'); return ctx.refreshStatus(); })
-        .then(fill)
-        .catch(function (error) { ui.toast('重启失败: ' + error.message, 'error'); });
+        .catch(function (error) { ui.toast('重启失败: ' + error.message, 'error'); })
+        .then(function () {
+          serviceBusy = false;
+          restartBtn.disabled = false;
+          restartBtn.classList.remove('is-busy');
+          restartBtn.removeAttribute('aria-busy');
+          restartBtn.textContent = original;
+        });
     });
 
     ui.$('[data-act="save"]', root).addEventListener('click', function (event) {
       const button = event.currentTarget;
+      if (button.disabled) return;
       /* The input carries min/max, but a typed or pasted value can still
        * bypass them; validate before sending anything to the backend. */
       const port = Number(controls.mixedPort.value);
@@ -416,18 +467,22 @@
         return;
       }
       button.disabled = true;
+      button.classList.add('is-busy');
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = '保存中…';
+      switchKeys.forEach(function (key) { controls[key].disabled = true; });
       const patch = {
         mode: controls.mode.value,
         mixedPort: port,
         logLevel: controls.logLevel.value,
-        allowLan: controls.allowLan.classList.contains('is-on'),
-        ipv6: controls.ipv6.classList.contains('is-on'),
+        allowLan: ui.isSwitchOn(controls.allowLan),
+        ipv6: ui.isSwitchOn(controls.ipv6),
         ipv6Mode: controls.ipv6Mode.value,
         quic: controls.quic.value,
-        tun: controls.tun.classList.contains('is-on'),
+        tun: ui.isSwitchOn(controls.tun),
         tunStack: controls.tunStack.value,
         dns: {
-          enable: controls.dnsEnable.classList.contains('is-on'),
+          enable: ui.isSwitchOn(controls.dnsEnable),
           'enhanced-mode': controls.dnsMode.value,
           nameserver: (controls.dnsNameservers.value || '').split('\n')
             .map(function (s) { return s.trim(); }).filter(Boolean),
@@ -441,11 +496,26 @@
       ctx.api.saveConfig(patch)
         .then(function () {
           ctx.state.config = patch;
+          pendingSwitch = {};
           ui.toast('设置已保存(重启后依然生效)', 'ok');
-          return ctx.refreshStatus();
+          return ctx.refreshStatus().catch(function () {});
         })
-        .catch(function (error) { ui.toast('保存失败: ' + error.message, 'error'); })
-        .then(function () { button.disabled = false; });
+        .catch(function (error) {
+          /* Roll back only the switches the user changed in this batch. */
+          Object.keys(pendingSwitch).forEach(function (key) {
+            ui.setSwitch(controls[key], pendingSwitch[key]);
+          });
+          pendingSwitch = {};
+          ui.toast('保存失败: ' + error.message, 'error');
+        })
+        .then(function () {
+          button.disabled = false;
+          button.classList.remove('is-busy');
+          button.removeAttribute('aria-busy');
+          button.innerHTML = icon('check', 16) + '保存设置';
+          switchKeys.forEach(function (key) { controls[key].disabled = false; });
+          paintSaveDirty();
+        });
     });
 
     return root;

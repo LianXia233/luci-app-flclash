@@ -104,18 +104,47 @@ window.FlClashUI = (function () {
 
   /* ----------------------------------------------------------------- toast */
 
+  /* Toasts are deduplicated by text and capped: a chatty status stream used
+   * to stack dozens of nodes on top of the header. Repeats just restart the
+   * lifetime of the existing bubble; a fourth message evicts the oldest. */
+  const toastItems = [];
+
+  function dropToast(item) {
+    if (item.removed) return;
+    item.removed = true;
+    const index = toastItems.indexOf(item);
+    if (index >= 0) toastItems.splice(index, 1);
+    window.clearTimeout(item.timer);
+    window.clearTimeout(item.fadeTimer);
+    item.node.classList.remove('is-in');
+    item.fadeTimer = window.setTimeout(function () { item.node.remove(); }, 240);
+  }
+
   function toast(message, kind) {
     const stack = document.getElementById('toast-stack');
     if (!stack) return;
+    const cls = kind === 'error' ? 'is-error' : kind === 'ok' ? 'is-ok' : '';
+    const key = cls + '|' + message;
+    let item = null;
+    for (let i = 0; i < toastItems.length; i++) {
+      if (toastItems[i].key === key) { item = toastItems[i]; break; }
+    }
+    if (item) {
+      window.clearTimeout(item.timer);
+      window.clearTimeout(item.fadeTimer);
+      item.node.classList.add('is-in');
+      item.timer = window.setTimeout(function () { dropToast(item); }, 3200);
+      return;
+    }
     const node = document.createElement('div');
-    node.className = 'toast ' + (kind === 'error' ? 'is-error' : kind === 'ok' ? 'is-ok' : '');
+    node.className = 'toast ' + cls;
     node.innerHTML = '<span class="toast-dot"></span><span>' + esc(message) + '</span>';
     stack.appendChild(node);
+    item = { key: key, node: node, timer: null, fadeTimer: null, removed: false };
+    toastItems.push(item);
     window.requestAnimationFrame(function () { node.classList.add('is-in'); });
-    window.setTimeout(function () {
-      node.classList.remove('is-in');
-      window.setTimeout(function () { node.remove(); }, 240);
-    }, 3200);
+    item.timer = window.setTimeout(function () { dropToast(item); }, 3200);
+    while (toastItems.length > 3) dropToast(toastItems[0]);
   }
 
   /* ----------------------------------------------------------------- sheet */
@@ -219,14 +248,81 @@ window.FlClashUI = (function () {
     if (sheet && sheet.getAttribute('aria-hidden') === 'false') requestSheetClose();
   });
 
-  function confirmSheet(title, text, onConfirm, danger) {
-    openSheet(title,
-      '<p class="sheet-note">' + esc(text) + '</p>' +
-      '<div class="sheet-actions"><button class="btn" data-cancel type="button">取消</button>' +
-      '<button class="btn ' + (danger === false ? 'is-primary' : 'is-danger') + '" data-confirm type="button">确定</button></div>',
-      function (body, close) {
-        $('[data-cancel]', body).addEventListener('click', close);
-        $('[data-confirm]', body).addEventListener('click', function () {
+  /* ------------------------------------------------------------- popover */
+
+  let activePopover = null;
+
+  /* Anchored bubble for one-shot questions. No backdrop and no aria-modal:
+   * the page is never squeezed into a drawer or dimmed. Dismissal is Esc or
+   * an outside click; the form itself supplies explicit buttons. */
+  function showPopover(anchor, html, bind, opts) {
+    const options = opts || {};
+    if (activePopover) activePopover.close();
+
+    const pop = document.createElement('div');
+    pop.className = 'ui-popover' + (options.placement === 'top' ? ' is-top' : '');
+    pop.setAttribute('role', 'dialog');
+    pop.innerHTML = '<div class="ui-popover-card">' + html + '</div>';
+    const card = pop.firstElementChild;
+    let disposed = false;
+
+    function place() {
+      if (options.placement === 'top') return;
+      pop.style.left = '';
+      pop.style.top = '';
+      pop.classList.remove('is-centered');
+      const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+      const w = pop.offsetWidth, h = pop.offsetHeight, m = 10;
+      if (!rect || !rect.width || window.innerWidth < 560 || rect.top < h + m * 2) {
+        pop.classList.add('is-centered');
+        return;
+      }
+      const left = Math.max(m, Math.min(rect.left + rect.width / 2 - w / 2, window.innerWidth - w - m));
+      let top = rect.top - h - m;
+      if (top < m) top = Math.min(rect.bottom + m, window.innerHeight - h - m);
+      pop.style.left = left + 'px';
+      pop.style.top = Math.max(m, top) + 'px';
+    }
+
+    function close() {
+      if (disposed) return;
+      disposed = true;
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onKey, true);
+      if (activePopover && activePopover.close === close) activePopover = null;
+      pop.classList.remove('is-in');
+      window.setTimeout(function () { pop.remove(); }, 180);
+      if (typeof options.onDismiss === 'function') options.onDismiss();
+    }
+    function onOutside(event) {
+      if (!disposed && options.outsideClose !== false && !pop.contains(event.target)) close();
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') { event.stopPropagation(); close(); }
+    }
+
+    activePopover = { close: close };
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(pop);
+    if (typeof bind === 'function') bind(card, close);
+    window.requestAnimationFrame(function () { pop.classList.add('is-in'); place(); });
+    return { close: close, node: pop };
+  }
+
+  function confirmSheet(title, text, onConfirm, danger, anchor) {
+    const trigger = anchor || (document.activeElement && document.activeElement !== document.body
+      ? document.activeElement : null);
+    showPopover(trigger,
+      '<div class="popover-title">' + esc(title) + '</div>' +
+      '<div class="popover-note">' + esc(text) + '</div>' +
+      '<div class="popover-actions">' +
+        '<button class="btn btn-sm" data-cancel type="button">取消</button>' +
+        '<button class="btn btn-sm ' + (danger === false ? 'is-primary' : 'is-danger') + '" data-confirm type="button">确定</button>' +
+      '</div>',
+      function (card, close) {
+        $('[data-cancel]', card).addEventListener('click', close);
+        $('[data-confirm]', card).addEventListener('click', function () {
           close();
           onConfirm();
         });
@@ -240,6 +336,17 @@ window.FlClashUI = (function () {
       (!!on) + '" aria-label="' + esc(label || key) + '" data-switch="' + esc(key) + '" type="button">' +
       '<span class="thumb"></span></button>';
   }
+
+  /* One switch state, one source of truth: visual class and ARIA must never
+   * drift apart (an optimistic toggle used to leave aria-checked stale). */
+  function setSwitch(el, on) {
+    if (!el) return;
+    const value = !!on;
+    el.classList.toggle('is-on', value);
+    el.setAttribute('aria-checked', String(value));
+  }
+
+  function isSwitchOn(el) { return !!(el && el.classList.contains('is-on')); }
 
   function head(title, opts) {
     const options = opts || {};
@@ -349,65 +456,42 @@ window.FlClashUI = (function () {
     return '<span class="letter-tile ' + (cls || '') + '">' + esc(first) + '</span>';
   }
 
-  /* API-key prompt for backends that answer 401. Resolves with the typed
-   * secret or null on cancel; persistence is the caller's job. */
+  /* API-key prompt for backends that answer 401. Top bubble instead of a
+   * full-screen scrim; resolves with the typed secret or null on dismiss.
+   * Persistence and the 401 dedup stay with api.js / comm.js. */
   function promptSecret(message) {
     return new Promise(function (resolve) {
-      const overlay = document.createElement('div');
-      overlay.setAttribute('style',
-        'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:20px');
-      const card = document.createElement('form');
-      card.className = 'card';
-      card.setAttribute('style', 'width:100%;max-width:380px;padding:22px;display:flex;flex-direction:column;gap:12px;margin:0');
-      const title = document.createElement('h3');
-      title.textContent = 'WebUI 登录密钥';
-      title.setAttribute('style', 'margin:0;font-size:16px');
-      const desc = document.createElement('p');
-      desc.textContent = message || '请输入 WebUI 登录密钥后继续。';
-      desc.setAttribute('style', 'margin:0;font-size:13px;opacity:.75;line-height:1.5');
-      const input = document.createElement('input');
-      input.type = 'password';
-      input.className = 'input';
-      input.autocomplete = 'current-password';
-      input.placeholder = '登录密钥';
-      const row = document.createElement('div');
-      row.setAttribute('style', 'display:flex;gap:10px;justify-content:flex-end');
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.className = 'btn';
-      cancel.textContent = '取消';
-      const ok = document.createElement('button');
-      ok.type = 'submit';
-      ok.className = 'btn is-primary';
-      ok.textContent = '确定';
-      row.appendChild(cancel);
-      row.appendChild(ok);
-      card.appendChild(title);
-      card.appendChild(desc);
-      card.appendChild(input);
-      card.appendChild(row);
-      overlay.appendChild(card);
-
+      let settled = false;
+      let closePop = function () {};
       function finish(value) {
-        window.removeEventListener('keydown', onKey, true);
-        overlay.remove();
+        if (settled) return;
+        settled = true;
+        closePop();
         resolve(value);
       }
-      function onKey(event) {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          finish(null);
-        }
-      }
-      cancel.addEventListener('click', function () { finish(null); });
-      card.addEventListener('submit', function (event) {
-        event.preventDefault();
-        const value = input.value.trim();
-        if (value) finish(value);
-      });
-      window.addEventListener('keydown', onKey, true);
-      document.body.appendChild(overlay);
-      window.setTimeout(function () { input.focus(); }, 30);
+      showPopover(null,
+        '<form class="secret-form" novalidate>' +
+          '<div class="popover-title">WebUI 登录密钥</div>' +
+          '<div class="popover-note">' + esc(message || '请输入 WebUI 登录密钥后继续。') + '</div>' +
+          '<input class="input" type="password" autocomplete="current-password" placeholder="登录密钥" aria-label="登录密钥">' +
+          '<div class="popover-actions">' +
+            '<button class="btn btn-sm" type="button" data-cancel>取消</button>' +
+            '<button class="btn btn-sm is-primary" type="submit">确定</button>' +
+          '</div>' +
+        '</form>',
+        function (card, close) {
+          closePop = close;
+          const form = $('form', card);
+          const input = $('input', card);
+          $('[data-cancel]', card).addEventListener('click', function () { finish(null); });
+          form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const value = input.value.trim();
+            if (value) finish(value);
+          });
+          window.setTimeout(function () { input.focus(); }, 30);
+        },
+        { placement: 'top', outsideClose: false, onDismiss: function () { finish(null); } });
     });
   }
 
@@ -416,6 +500,7 @@ window.FlClashUI = (function () {
     count: count, duration: duration, clock: clock, delayTone: delayTone,
     every: every, stop: stop, stopAll: stopAll, debounce: debounce,
     toast: toast, openSheet: openSheet, closeSheet: closeSheet, confirmSheet: confirmSheet,
+    showPopover: showPopover, setSwitch: setSwitch, isSwitchOn: isSwitchOn,
     switchHtml: switchHtml, head: head, empty: empty, skeletonRows: skeletonRows,
     pressable: pressable, countUp: countUp, renderChart: renderChart, wave: wave,
     letterTile: letterTile, promptSecret: promptSecret

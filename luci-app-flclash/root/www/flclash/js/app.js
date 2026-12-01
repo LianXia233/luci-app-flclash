@@ -47,6 +47,34 @@
 
   function isMobile() { return window.innerWidth < 860; }
 
+  /* Every core start/stop entry point (side rail, header button, dashboard
+   * FAB) shares this lock and the same busy feedback, so repeated clicks
+   * cannot queue parallel service calls. */
+  let coreBusy = false;
+  function setCoreBusy(busy) {
+    if (coreBusy === busy) return;
+    coreBusy = busy;
+    [document.getElementById('rail-status'), document.getElementById('core-status'),
+      dashboardNode && ui.$('[data-act="toggle"]', dashboardNode)].forEach(function (button) {
+      if (!button) return;
+      button.disabled = busy;
+      button.classList.toggle('is-busy', busy);
+      if (busy) {
+        button.setAttribute('aria-busy', 'true');
+        button.setAttribute('aria-label', '正在处理…');
+        button.setAttribute('title', '正在处理…');
+      } else {
+        button.removeAttribute('aria-busy');
+      }
+    });
+    const railStatus = document.getElementById('rail-status');
+    if (!busy && railStatus) railStatus.setAttribute('aria-label', '核心状态');
+    if (!busy && state.status) {
+      updateChrome(state.status);
+      if (current === 'dashboard' && dashboardNode) updateDashboard(state.status);
+    }
+  }
+
   function buildNav() {
     const side = document.getElementById('rail-nav');
     const bottom = document.getElementById('bottom-nav');
@@ -191,7 +219,7 @@
     if (version) version.textContent = 'v' + (status.version || '—');
     if (current === 'dashboard') setHeader(META.dashboard, subtitleFor(status));
     const button = document.getElementById('core-status');
-    button.className = 'round-action ' + (status.running ? 'is-ok' : 'is-warn');
+    button.className = 'round-action ' + (status.running ? 'is-ok' : 'is-warn') + (coreBusy ? ' is-busy' : '');
     button.innerHTML = icon(status.running ? 'check' : 'refresh');
     button.setAttribute('aria-label', status.running ? '内核运行中' : '内核已停止');
     button.setAttribute('title', status.running ? '内核运行中' : '内核已停止');
@@ -511,8 +539,8 @@
         ui.$$('[data-switch]', body).forEach(function (sw) {
           sw.addEventListener('click', function () {
             const key = sw.getAttribute('data-switch').replace('dash-', '');
-            const on = sw.classList.contains('is-on');
-            sw.classList.toggle('is-on', !on);
+            const on = ui.isSwitchOn(sw);
+            ui.setSwitch(sw, !on);
             const next = dashLayout();
             next[key] = !on;
             try { window.localStorage.setItem('flclash.dashcards', JSON.stringify(next)); } catch (error) { /* ignore */ }
@@ -593,21 +621,36 @@
 
     ui.$$('[data-mode]', node).forEach(function (button) {
       button.addEventListener('click', function () {
+        if (button.disabled) return;
         const mode = button.getAttribute('data-mode');
         if (state.status && state.status.mode === mode) return;
-        ui.$$('[data-mode]', node).forEach(function (item) { item.classList.toggle('is-active', item === button); });
+        const previous = state.status && state.status.mode;
+        const segments = ui.$$('[data-mode]', node);
+        segments.forEach(function (item) { item.disabled = true; });
+        segments.forEach(function (item) { item.classList.toggle('is-active', item === button); });
         api.saveConfig({ mode: mode })
-          .then(function () { ui.toast('已切换到' + modeLabel(mode) + '模式', 'ok'); return refreshStatus(); })
-          .catch(function (error) { ui.toast('切换失败: ' + error.message, 'error'); });
+          .then(function () {
+            ui.toast('已切换到' + modeLabel(mode) + '模式', 'ok');
+            return refreshStatus().catch(function () {});
+          })
+          .catch(function (error) {
+            segments.forEach(function (item) {
+              item.classList.toggle('is-active', item.getAttribute('data-mode') === previous);
+            });
+            ui.toast('切换失败: ' + error.message, 'error');
+          })
+          .then(function () { segments.forEach(function (item) { item.disabled = false; }); });
       });
     });
 
     ui.$$('[data-switch]', node).forEach(function (button) {
       button.addEventListener('click', function () {
+        if (button.dataset.busy === '1') return;
+        button.dataset.busy = '1';
+        button.disabled = true;
         const key = button.getAttribute('data-switch');
-        const on = !button.classList.contains('is-on');
-        button.classList.toggle('is-on', on);
-        button.setAttribute('aria-checked', String(on));
+        const on = !ui.isSwitchOn(button);
+        ui.setSwitch(button, on);
         const patch = {};
         patch[key] = on;
         api.saveConfig(patch)
@@ -616,24 +659,26 @@
               const sub = ui.$('[data-role="takeover-tun"] [data-role="sub"]', node);
               if (sub) sub.textContent = on ? '已接管全局流量' : '未启用';
             }
-            return refreshStatus();
+            return refreshStatus().catch(function () {});
           })
           .catch(function (error) {
-            button.classList.toggle('is-on', !on);
+            ui.setSwitch(button, !on);
             ui.toast('设置失败: ' + error.message, 'error');
-          });
+          })
+          .then(function () { button.dataset.busy = ''; button.disabled = false; });
       });
     });
 
     const toggle = ui.$('[data-act="toggle"]', node);
     if (toggle) {
       toggle.addEventListener('click', function () {
+        if (coreBusy) return;
         const running = !!(state.status && state.status.running);
-        toggle.disabled = true;
+        setCoreBusy(true);
         api.service(running ? 'stop' : 'start')
           .then(function () { ui.toast(running ? '内核已停止' : '内核已启动', 'ok'); return refreshStatus(); })
           .catch(function (error) { ui.toast('操作失败: ' + error.message, 'error'); })
-          .then(function () { toggle.disabled = false; });
+          .then(function () { setCoreBusy(false); });
       });
     }
 
@@ -723,7 +768,7 @@
     if (toggle) {
       toggle.classList.toggle('is-running', running);
       toggle.innerHTML = flower(88, 'flower-bg') + '<span class="start-glyph">' + icon(running ? 'pause' : 'play', 30) + '</span>';
-      toggle.setAttribute('aria-label', running ? '停止内核' : '启动内核');
+      toggle.setAttribute('aria-label', coreBusy ? '正在处理…' : (running ? '停止内核' : '启动内核'));
     }
 
     const traffic = status.traffic || {};
@@ -761,7 +806,7 @@
       if (!tile) return;
       const on = !!status[kind];
       const sw = ui.$('[data-switch]', tile);
-      if (sw) { sw.classList.toggle('is-on', on); sw.setAttribute('aria-checked', String(on)); }
+      if (sw && sw.dataset.busy !== '1') ui.setSwitch(sw, on);
       const iconNode = ui.$('[data-role="icon"]', tile);
       if (iconNode) iconNode.classList.toggle('is-on', on);
       const sub = ui.$('[data-role="sub"]', tile);
@@ -967,10 +1012,28 @@
   window.addEventListener('hashchange', function () {
     navigate((window.location.hash || '#/dashboard').replace('#/', ''));
   });
+  /* Resizing used to rebuild the whole dashboard, restarting every counter
+   * and chart animation. Only a breakpoint change re-renders; otherwise the
+   * width-dependent charts are redrawn in place. */
+  let lastMobile = isMobile();
   window.addEventListener('resize', ui.debounce(function () {
-    if (current === 'dashboard') { renderDashboard(); }
+    const mobile = isMobile();
+    if (mobile !== lastMobile) {
+      lastMobile = mobile;
+      if (current === 'dashboard') renderDashboard();
+    } else if (current === 'dashboard' && dashboardNode) {
+      ui.$$('[data-role="chart"]', dashboardNode).forEach(function (chart) {
+        const card = chart.closest('[data-role^="speed-"]');
+        const up = card && card.getAttribute('data-role') === 'speed-up';
+        ui.renderChart(chart, up ? state.history.up : state.history.down, { minScale: 8192 });
+      });
+      ui.$$('[data-role^="m-chart-"]', dashboardNode).forEach(function (chart) {
+        const up = chart.getAttribute('data-role') === 'm-chart-up';
+        ui.renderChart(chart, up ? state.history.up : state.history.down, { height: 46, minScale: 8192 });
+      });
+    }
     positionSlider(current);
-  }, 250));
+  }, 400));
 
   /* ------------------------------------------------------ rail utility bar */
 
@@ -994,15 +1057,14 @@
     if (themeCycle) themeCycle.addEventListener('click', cycleTheme);
     /* 核心状态 = 手动启停内核,与仪表盘圆形按钮同一行为。内核由此由用户
      * 手动控制(LuCI 的开关只管 WebUI 后端,不碰内核)。 */
-    let coreBusy = false;
     const toggleCore = function () {
       if (coreBusy) return;
-      coreBusy = true;
       const running = !!(state.status && state.status.running);
+      setCoreBusy(true);
       api.service(running ? 'stop' : 'start')
         .then(function () { return refreshStatus(); })
         .catch(function () { /* offline: refreshStatus already marked it */ })
-        .then(function () { coreBusy = false; });
+        .then(function () { setCoreBusy(false); });
     };
     const sideStatus = document.getElementById('rail-status');
     if (sideStatus) sideStatus.addEventListener('click', toggleCore);

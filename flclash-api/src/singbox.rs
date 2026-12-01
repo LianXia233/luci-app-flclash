@@ -1043,6 +1043,9 @@ fn group_to_outbound(def: &GroupDef, members: Vec<String>) -> Option<J> {
             "tag": def.name,
             "outbounds": members,
             "default": default_out,
+            // Without this, connections opened before a switch keep using the
+            // old outbound until they close themselves.
+            "interrupt_exist_connections": true,
         })),
         "url-test" | "fallback" | "load-balance" => {
             // sing-box has a single `urltest` outbound (no distinct fallback).
@@ -2046,6 +2049,759 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     serde_json::to_string_pretty(&cfg).map_err(|e| format!("JSON 序列化失败: {}", e))
 }
 
+// ------------------------------------------ sing-box JSON -> mihomo YAML
+
+// The local-import endpoint also accepts native sing-box configs. The stored
+// profile's source of truth is mihomo YAML (`p<id>.yaml`), so a sing-box JSON
+// has to be translated back rather than saved verbatim: `apply_profile()`
+// regenerates both core configs from that YAML. Everything that cannot be
+// expressed in mihomo is skipped — the result must still be loadable.
+
+fn jstr(v: &J, key: &str) -> String {
+    match v.get(key) {
+        Some(J::String(s)) => s.trim().to_string(),
+        Some(J::Number(n)) => n.to_string(),
+        Some(J::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn jbool(v: &J, key: &str) -> bool {
+    matches!(v.get(key), Some(J::Bool(true)))
+        || matches!(v.get(key), Some(J::String(s)) if s == "true")
+}
+
+fn jint(v: &J, key: &str) -> i64 {
+    match v.get(key) {
+        Some(J::Number(n)) => n.as_i64().unwrap_or_else(|| n.as_f64().unwrap_or(0.0) as i64),
+        // sing-box spells durations like "300s"; mihomo wants plain seconds.
+        Some(J::String(s)) => s
+            .trim()
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .parse()
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn jfirst(v: &J, key: &str) -> String {
+    v.get(key)
+        .and_then(|x| x.as_array())
+        .and_then(|a| a.first())
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn jlist(v: &J, key: &str) -> Vec<String> {
+    v.get(key)
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    x.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn insert_str(m: &mut serde_json::Map<String, J>, key: &str, value: String) {
+    if !value.is_empty() {
+        m.insert(key.into(), json!(value));
+    }
+}
+
+/// sing-box TLS object -> the flat mihomo node fields that `tls_object()`
+/// reads back.
+fn tls_to_proxy(p: &mut serde_json::Map<String, J>, tls: &J) {
+    if !tls.is_object() {
+        return;
+    }
+    if let Some(enabled) = tls.get("enabled") {
+        let on = matches!(enabled, J::Bool(true))
+            || matches!(enabled, J::String(s) if s == "true");
+        if !on {
+            return;
+        }
+    }
+    p.insert("tls".into(), json!(true));
+    insert_str(p, "servername", jstr(tls, "server_name"));
+    if jbool(tls, "insecure") {
+        p.insert("skip-cert-verify".into(), json!(true));
+    }
+    let alpn = jlist(tls, "alpn");
+    if !alpn.is_empty() {
+        p.insert("alpn".into(), json!(alpn));
+    }
+    if let Some(utls) = tls.get("utls") {
+        insert_str(p, "client-fingerprint", jstr(utls, "fingerprint"));
+    }
+    if let Some(reality) = tls.get("reality") {
+        let mut ro = serde_json::Map::new();
+        insert_str(&mut ro, "public-key", jstr(reality, "public_key"));
+        insert_str(&mut ro, "short-id", jstr(reality, "short_id"));
+        if !ro.is_empty() {
+            p.insert("reality-opts".into(), J::Object(ro));
+            // mihomo requires a browser fingerprint for REALITY handshakes.
+            if p.get("client-fingerprint").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                p.insert("client-fingerprint".into(), json!("chrome"));
+            }
+        }
+    }
+}
+
+/// sing-box transport object -> mihomo `network` + `*-opts` fields.
+fn transport_to_proxy(p: &mut serde_json::Map<String, J>, tr: &J) {
+    match jstr(tr, "type").to_ascii_lowercase().as_str() {
+        "ws" => {
+            p.insert("network".into(), json!("ws"));
+            let mut opts = serde_json::Map::new();
+            insert_str(&mut opts, "path", jstr(tr, "path"));
+            if let Some(headers) = tr.get("headers").and_then(|v| v.as_object()) {
+                opts.insert("headers".into(), J::Object(headers.clone()));
+            }
+            insert_str(
+                &mut opts,
+                "early-data-header-name",
+                jstr(tr, "early_data_header_name"),
+            );
+            if let Some(n) = tr.get("max_early_data").and_then(|v| v.as_i64()) {
+                opts.insert("max-early-data".into(), json!(n));
+            }
+            if !opts.is_empty() {
+                p.insert("ws-opts".into(), J::Object(opts));
+            }
+        }
+        "grpc" => {
+            p.insert("network".into(), json!("grpc"));
+            let mut opts = serde_json::Map::new();
+            insert_str(&mut opts, "grpc-service-name", jstr(tr, "service_name"));
+            if !opts.is_empty() {
+                p.insert("grpc-opts".into(), J::Object(opts));
+            }
+        }
+        "http" => {
+            p.insert("network".into(), json!("h2"));
+            let mut opts = serde_json::Map::new();
+            let hosts = jlist(tr, "host");
+            if !hosts.is_empty() {
+                opts.insert("host".into(), json!(hosts));
+            }
+            insert_str(&mut opts, "path", jstr(tr, "path"));
+            if !opts.is_empty() {
+                p.insert("h2-opts".into(), J::Object(opts));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Port-hop range, emitted by sing-box as an array or a "a:b" string.
+fn ports_string(v: &J) -> String {
+    if let Some(a) = v.get("server_ports").and_then(|x| x.as_array()) {
+        let parts: Vec<String> = a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.replace(':', "-")))
+            .collect();
+        if !parts.is_empty() {
+            return parts.join(",");
+        }
+    }
+    jstr(v, "server_ports").replace(':', "-")
+}
+
+fn outbound_to_proxy(ob: &J, name: &str) -> Option<J> {
+    let typ = jstr(ob, "type").to_ascii_lowercase();
+    // mihomo has a built-in DIRECT; defining one would duplicate the tag that
+    // `convert()` always emits and make the regenerated config invalid.
+    if typ == "direct" && name == "DIRECT" {
+        return None;
+    }
+    let mut p = serde_json::Map::new();
+    p.insert("name".into(), json!(name));
+    let mihomo_type = match typ.as_str() {
+        "shadowsocks" => {
+            insert_str(&mut p, "cipher", jstr(ob, "method"));
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            if let Some(plugin) = ob.get("plugin").and_then(|v| v.as_str()) {
+                p.insert("plugin".into(), json!(plugin));
+                if let Some(opts) = ob.get("plugin_opts").and_then(|v| v.as_str()) {
+                    let mut po = serde_json::Map::new();
+                    for part in opts.split(';') {
+                        if let Some((k, v)) = part.split_once('=') {
+                            po.insert(k.trim().replace('-', "_"), json!(v.trim()));
+                        }
+                    }
+                    if !po.is_empty() {
+                        p.insert("plugin-opts".into(), J::Object(po));
+                    }
+                }
+            }
+            "ss"
+        }
+        "vmess" => {
+            insert_str(&mut p, "uuid", jstr(ob, "uuid"));
+            let aid = jstr(ob, "alter_id");
+            if !aid.is_empty() {
+                p.insert("alterId".into(), json!(aid.parse::<i64>().unwrap_or(0)));
+            }
+            let sec = jstr(ob, "security");
+            p.insert(
+                "cipher".into(),
+                json!(if sec.is_empty() { "auto".to_string() } else { sec }),
+            );
+            "vmess"
+        }
+        "vless" => {
+            insert_str(&mut p, "uuid", jstr(ob, "uuid"));
+            insert_str(&mut p, "flow", jstr(ob, "flow"));
+            "vless"
+        }
+        "trojan" => {
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            "trojan"
+        }
+        "hysteria" => {
+            let auth = jstr(ob, "auth_str");
+            insert_str(
+                &mut p,
+                "auth-str",
+                if auth.is_empty() { jstr(ob, "auth") } else { auth },
+            );
+            insert_str(&mut p, "obfs", jstr(ob, "obfs"));
+            insert_str(&mut p, "hop-interval", jstr(ob, "hop_interval"));
+            let up = jint(ob, "up_mbps");
+            let down = jint(ob, "down_mbps");
+            if up > 0 {
+                p.insert("up".into(), json!(up));
+            }
+            if down > 0 {
+                p.insert("down".into(), json!(down));
+            }
+            let ports = ports_string(ob);
+            if !ports.is_empty() {
+                p.insert("ports".into(), json!(ports));
+            }
+            "hysteria"
+        }
+        "hysteria2" | "hy2" => {
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            if let Some(o) = ob.get("obfs").and_then(|v| v.as_object()) {
+                insert_str(
+                    &mut p,
+                    "obfs",
+                    o.get("type").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                );
+                insert_str(
+                    &mut p,
+                    "obfs-password",
+                    o.get("password").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                );
+            }
+            insert_str(&mut p, "hop-interval", jstr(ob, "hop_interval"));
+            let up = jint(ob, "up_mbps");
+            let down = jint(ob, "down_mbps");
+            if up > 0 {
+                p.insert("up".into(), json!(up));
+            }
+            if down > 0 {
+                p.insert("down".into(), json!(down));
+            }
+            let ports = ports_string(ob);
+            if !ports.is_empty() {
+                p.insert("ports".into(), json!(ports));
+            }
+            "hysteria2"
+        }
+        "tuic" => {
+            insert_str(&mut p, "uuid", jstr(ob, "uuid"));
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            insert_str(
+                &mut p,
+                "congestion-controller",
+                jstr(ob, "congestion_control"),
+            );
+            insert_str(&mut p, "udp-relay-mode", jstr(ob, "udp_relay_mode"));
+            "tuic"
+        }
+        "socks" | "socks5" => {
+            insert_str(&mut p, "username", jstr(ob, "username"));
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            "socks5"
+        }
+        "http" => {
+            insert_str(&mut p, "username", jstr(ob, "username"));
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            "http"
+        }
+        "anytls" => {
+            insert_str(&mut p, "password", jstr(ob, "password"));
+            "anytls"
+        }
+        "direct" => "direct",
+        "reject" => "reject",
+        // SSH / wireguard / shadowsocks-2022 and future types have no mihomo
+        // equivalent here; dropping them keeps the profile loadable.
+        _ => return None,
+    };
+    if !matches!(typ.as_str(), "direct" | "reject") {
+        let server = jstr(ob, "server");
+        p.insert(
+            "server".into(),
+            json!(if server.is_empty() { "127.0.0.1".to_string() } else { server }),
+        );
+        let port = jstr(ob, "server_port");
+        p.insert("port".into(), json!(port.parse::<i64>().unwrap_or(0)));
+    }
+    p.insert("type".into(), json!(mihomo_type));
+    if let Some(tls) = ob.get("tls") {
+        tls_to_proxy(&mut p, tls);
+    }
+    if let Some(tr) = ob.get("transport") {
+        transport_to_proxy(&mut p, tr);
+    }
+    Some(J::Object(p))
+}
+
+/// sing-box selector/urltest outbound -> mihomo proxy group.
+fn outbound_to_group(
+    ob: &J,
+    name: &str,
+    tags: &HashSet<String>,
+    renamed: &HashMap<String, String>,
+) -> Option<J> {
+    let kind = match jstr(ob, "type").to_ascii_lowercase().as_str() {
+        "selector" => "select",
+        "urltest" => "url-test",
+        _ => return None,
+    };
+    let members: Vec<String> = jlist(ob, "outbounds")
+        .into_iter()
+        .map(|m| renamed.get(&m).cloned().unwrap_or(m))
+        .filter(|m| tags.contains(m) || m == "DIRECT" || m == "REJECT")
+        .collect();
+    if members.is_empty() {
+        return None;
+    }
+    let mut g = serde_json::Map::new();
+    g.insert("name".into(), json!(name));
+    g.insert("type".into(), json!(kind));
+    g.insert("proxies".into(), json!(members));
+    if kind == "url-test" {
+        insert_str(&mut g, "url", jstr(ob, "url"));
+        g.insert("interval".into(), json!(jint(ob, "interval").clamp(1, 3600)));
+        let tolerance = jint(ob, "tolerance");
+        if tolerance > 0 {
+            g.insert("tolerance".into(), json!(tolerance));
+        }
+    }
+    Some(J::Object(g))
+}
+
+/// Normalize a sing-box outbound reference into a name mihomo's validator
+/// accepts. Unknown tags (dns-out, rule-set targets, ...) must never become a
+/// dangling rule target.
+fn normalize_target(
+    raw: &str,
+    known: &HashSet<String>,
+    fallback: &str,
+    renamed: &HashMap<String, String>,
+) -> String {
+    let t = raw.trim().trim_matches('"');
+    let t = renamed.get(t).map(String::as_str).unwrap_or(t);
+    match t.to_ascii_uppercase().as_str() {
+        "DIRECT" | "COMPATIBLE" => "DIRECT".into(),
+        "REJECT" | "REJECT-DROP" | "BLOCK" | "BLOCKED" => "REJECT".into(),
+        "PASS" | "" => fallback.to_string(),
+        _ if known.contains(t) => t.to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
+/// Pick the first expressible matcher from a sing-box route rule. Returns the
+/// `TYPE,VALUE` prefix; the caller appends the policy.
+fn first_match(r: &J) -> Option<String> {
+    const FIELDS: [(&str, &str); 14] = [
+        ("domain", "DOMAIN"),
+        ("domain_suffix", "DOMAIN-SUFFIX"),
+        ("domain_keyword", "DOMAIN-KEYWORD"),
+        ("domain_regex", "DOMAIN-REGEX"),
+        ("geosite", "GEOSITE"),
+        ("geoip", "GEOIP"),
+        ("ip_cidr", "IP-CIDR"),
+        ("source_ip_cidr", "SRC-IP-CIDR"),
+        ("port", "DST-PORT"),
+        ("source_port", "SRC-PORT"),
+        ("port_range", "DST-PORT"),
+        ("source_port_range", "SRC-PORT"),
+        ("process_name", "PROCESS-NAME"),
+        ("process_path", "PROCESS-PATH"),
+    ];
+    for (field, kind) in FIELDS {
+        let value = jfirst(r, field);
+        if value.is_empty() {
+            continue;
+        }
+        let value = if field.ends_with("range") {
+            value.replace(':', "-")
+        } else {
+            value
+        };
+        return Some(format!("{kind},{value}"));
+    }
+    let networks = jlist(r, "network").join("/");
+    if !networks.is_empty() {
+        return Some(format!("NETWORK,{networks}"));
+    }
+    if jbool(r, "ip_is_private") {
+        return Some("GEOIP,private".into());
+    }
+    let mut sets = jlist(r, "rule_set");
+    let single = jstr(r, "rule_set");
+    if !single.is_empty() && !sets.contains(&single) {
+        sets.push(single);
+    }
+    for tag in sets {
+        match tag.to_ascii_lowercase().as_str() {
+            "geoip-cn" => return Some("GEOIP,CN".into()),
+            "geosite-cn" => return Some("GEOSITE,CN".into()),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn route_rule_to_clash(
+    r: &J,
+    known: &HashSet<String>,
+    fallback: &str,
+    renamed: &HashMap<String, String>,
+) -> Option<String> {
+    if !r.is_object() {
+        return None;
+    }
+    // These actions have no mihomo rule equivalent; emitting them as MATCH
+    // would hijack all traffic.
+    if matches!(
+        jstr(r, "action").to_ascii_lowercase().as_str(),
+        "hijack-dns" | "sniff" | "redirect" | "resolve"
+    ) {
+        return None;
+    }
+    let rejecting = matches!(jstr(r, "action").to_ascii_lowercase().as_str(), "reject" | "reject-drop");
+    let target = if rejecting {
+        "REJECT".to_string()
+    } else {
+        normalize_target(&jstr(r, "outbound"), known, fallback, renamed)
+    };
+    match first_match(r) {
+        Some(prefix) => Some(format!("{prefix},{target}")),
+        // A condition-less reject would block every connection: skip it.
+        None if rejecting => None,
+        None => Some(format!("MATCH,{target}")),
+    }
+}
+
+/// sing-box DNS object -> mihomo `dns:` section. Best-effort: a failure here
+/// must not prevent a usable profile from being imported.
+fn dns_to_yaml(root: &J) -> Option<J> {
+    let dns = root.get("dns")?;
+    if !dns.is_object() {
+        return None;
+    }
+    let mut nameserver: Vec<String> = Vec::new();
+    let mut fallback: Vec<String> = Vec::new();
+    let mut tag_addr: HashMap<String, String> = HashMap::new();
+    if let Some(servers) = dns.get("servers").and_then(|v| v.as_array()) {
+        for s in servers {
+            if !s.is_object() {
+                continue;
+            }
+            let typ = jstr(s, "type").to_ascii_lowercase();
+            if typ == "fakeip" || typ == "fake-ip" {
+                continue;
+            }
+            let host = jstr(s, "server");
+            let port = jint(s, "server_port");
+            let addr = match typ.as_str() {
+                "https" | "http" => {
+                    if host.is_empty() {
+                        continue;
+                    }
+                    let scheme = if typ == "https" { "https" } else { "http" };
+                    let path = jstr(s, "path");
+                    format!(
+                        "{scheme}://{host}{}{}",
+                        if port > 0 { format!(":{port}") } else { String::new() },
+                        if path.is_empty() { "/dns-query".into() } else { path }
+                    )
+                }
+                "tls" => {
+                    if host.is_empty() {
+                        continue;
+                    }
+                    format!("tls://{host}:{}", if port > 0 { port } else { 853 })
+                }
+                "local" | "system" | "dhcp" => "system".to_string(),
+                _ => {
+                    if host.is_empty() {
+                        continue;
+                    }
+                    if port > 0 { format!("{host}:{port}") } else { host }
+                }
+            };
+            let tag = jstr(s, "tag");
+            if !tag.is_empty() {
+                tag_addr.insert(tag, addr.clone());
+            }
+            // A detached DNS query runs over a proxy group: mihomo's fallback.
+            if !jstr(s, "detour").is_empty() {
+                fallback.push(addr);
+            } else {
+                nameserver.push(addr);
+            }
+        }
+    }
+    if nameserver.is_empty() && fallback.is_empty() {
+        return None;
+    }
+    let mut m = serde_json::Map::new();
+    m.insert("enable".into(), json!(true));
+    m.insert("nameserver".into(), json!(nameserver));
+    if !fallback.is_empty() {
+        m.insert("fallback".into(), json!(fallback));
+    }
+    if let Some(rules) = dns.get("rules").and_then(|v| v.as_array()) {
+        let mut policy = serde_json::Map::new();
+        for r in rules {
+            if !r.is_object() {
+                continue;
+            }
+            let addr = match tag_addr.get(&jstr(r, "server")) {
+                Some(a) => a.clone(),
+                None => continue,
+            };
+            let wildcard = jfirst(r, "domain_suffix");
+            let key = if !wildcard.is_empty() {
+                format!("*.{wildcard}")
+            } else {
+                jfirst(r, "domain")
+            };
+            if !key.is_empty() {
+                policy.insert(key, json!(addr));
+            }
+        }
+        if !policy.is_empty() {
+            m.insert("nameserver-policy".into(), J::Object(policy));
+        }
+    }
+    Some(J::Object(m))
+}
+
+/// Convert a native sing-box JSON config into a mihomo YAML profile that the
+/// rest of this module (and `apply_profile`) can render back into both cores.
+pub fn to_clash_yaml(text: &str) -> Result<String, String> {
+    let doc: J = serde_json::from_str(text)
+        .map_err(|e| format!("sing-box JSON 解析失败: {}", e))?;
+    let root = doc
+        .as_object()
+        .ok_or_else(|| "sing-box 配置顶层必须是对象".to_string())?;
+    let outbounds = root
+        .get("outbounds")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "sing-box 配置缺少 outbounds 数组".to_string())?;
+
+    // mihomo treats GLOBAL/PASS/REJECT-DROP as built-in policies: `convert()`
+    // maps a group named GLOBAL straight to DIRECT. Rename such sing-box tags
+    // (and every reference) so the imported profile keeps real proxy semantics.
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for ob in outbounds {
+        let tag = jstr(ob, "tag");
+        if matches!(tag.to_ascii_uppercase().as_str(), "GLOBAL" | "PASS" | "REJECT-DROP")
+            && !renamed.contains_key(&tag)
+        {
+            let base = "🚀 代理组";
+            let new_name = if renamed.values().any(|v| v.as_str() == base) {
+                format!("{base}-{}", renamed.len() + 1)
+            } else {
+                base.to_string()
+            };
+            renamed.insert(tag, new_name);
+        }
+    }
+
+    // Collect tags first so forward references inside groups/rules survive.
+    let mut tags: HashSet<String> = HashSet::new();
+    tags.insert("DIRECT".into());
+    tags.insert("REJECT".into());
+    for ob in outbounds {
+        if let Some(tag) = ob.get("tag").and_then(|v| v.as_str()) {
+            if !tag.trim().is_empty() {
+                let t = tag.trim().to_string();
+                tags.insert(renamed.get(&t).cloned().unwrap_or(t));
+            }
+        }
+    }
+
+    let mut proxies: Vec<J> = Vec::new();
+    let mut groups: Vec<J> = Vec::new();
+    let mut node_names: Vec<String> = Vec::new();
+    let mut used_names: HashSet<String> = HashSet::new();
+    // Outbound types with no mihomo equivalent (ssh/wireguard/ss2022/...) are
+    // skipped by outbound_to_proxy. Record them so the operator sees a hint
+    // in the generated YAML instead of silently losing nodes on import.
+    let mut skipped: Vec<String> = Vec::new();
+    for ob in outbounds {
+        if !ob.is_object() {
+            continue;
+        }
+        let typ = jstr(ob, "type").to_ascii_lowercase();
+        let raw_tag = jstr(ob, "tag");
+        let name = renamed.get(&raw_tag).cloned().unwrap_or_else(|| {
+            if raw_tag.is_empty() {
+                format!("node-{}", used_names.len() + 1)
+            } else {
+                raw_tag
+            }
+        });
+        if !used_names.insert(name.clone()) {
+            continue;
+        }
+        if typ == "selector" || typ == "urltest" {
+            if let Some(g) = outbound_to_group(ob, &name, &tags, &renamed) {
+                groups.push(g);
+            }
+        } else if let Some(p) = outbound_to_proxy(ob, &name) {
+            node_names.push(jstr(&p, "name"));
+            proxies.push(p);
+        } else if typ != "reject" {
+            // `reject` is expected (handled via route rules) and needs no hint.
+            skipped.push(format!("{} [{}]", name, typ));
+        }
+    }
+    // A config with no usable node still needs one proxy entry; use a
+    // distinct tag because mihomo owns the built-in DIRECT name.
+    if proxies.is_empty() {
+        proxies.push(json!({"name": "DIRECT-NODE", "type": "direct", "server": "127.0.0.1", "port": 0}));
+        node_names.push("DIRECT-NODE".into());
+        used_names.insert("DIRECT-NODE".into());
+    }
+
+    // A manual selector over every node gives rule-mode traffic a sane exit,
+    // matching the common `GLOBAL` / all-nodes selector in sing-box configs.
+    let selects_exist = groups.iter().any(|g| jstr(g, "type") == "select");
+    let all_nodes_grouped = groups.iter().any(|g| {
+        let members = jlist(g, "proxies");
+        (jstr(g, "name") == "🚀 代理组" || jstr(g, "type") == "select")
+            && members.len() >= node_names.len()
+            && node_names.iter().all(|n| members.contains(n))
+    });
+    if !used_names.contains("🚀 代理组") && (!selects_exist || all_nodes_grouped) {
+        let mut members = node_names.clone();
+        if !members.iter().any(|m| m == "DIRECT") {
+            members.push("DIRECT".into());
+        }
+        groups.push(json!({"name": "🚀 代理组", "type": "select", "proxies": members}));
+        used_names.insert("🚀 代理组".into());
+    }
+
+    let mut known: HashSet<String> = node_names.iter().cloned().collect();
+    for g in &groups {
+        known.insert(jstr(g, "name"));
+    }
+    known.insert("DIRECT".into());
+    known.insert("REJECT".into());
+    let fallback = if used_names.contains("🚀 代理组") {
+        "🚀 代理组".to_string()
+    } else {
+        groups
+            .iter()
+            .find(|g| jstr(g, "type") == "select")
+            .map(|g| jstr(g, "name"))
+            .unwrap_or_else(|| "DIRECT".into())
+    };
+
+    let mut rules: Vec<J> = Vec::new();
+    if let Some(rs) = root
+        .get("route")
+        .and_then(|r| r.get("rules"))
+        .and_then(|v| v.as_array())
+    {
+        for r in rs {
+            if let Some(line) = route_rule_to_clash(r, &known, &fallback, &renamed) {
+                rules.push(J::String(line));
+            }
+        }
+    }
+    let has_match = rules
+        .iter()
+        .any(|r| r.as_str().unwrap_or("").starts_with("MATCH,"));
+    let final_tag = root
+        .get("route")
+        .map(|r| jstr(r, "final"))
+        .unwrap_or_default();
+    if !final_tag.is_empty() {
+        rules.push(J::String(format!(
+            "MATCH,{}",
+            normalize_target(&final_tag, &known, &fallback, &renamed)
+        )));
+    } else if !has_match {
+        rules.push(J::String(format!("MATCH,{fallback}")));
+    }
+
+    let mut out = serde_yaml::Mapping::new();
+    for (key, value) in [
+        ("port", json!(0)),
+        ("socks-port", json!(7891)),
+        ("mixed-port", json!(7892)),
+        ("redir-port", json!(7893)),
+        ("tproxy-port", json!(7894)),
+        ("allow-lan", json!(true)),
+        ("mode", json!("rule")),
+        ("external-controller", json!("127.0.0.1:9097")),
+    ] {
+        out.insert(Y::String(key.into()), serde_yaml::to_value(value).unwrap());
+    }
+    out.insert(
+        Y::String("proxies".into()),
+        serde_yaml::to_value(J::Array(proxies)).unwrap(),
+    );
+    out.insert(
+        Y::String("proxy-groups".into()),
+        serde_yaml::to_value(J::Array(groups)).unwrap(),
+    );
+    out.insert(
+        Y::String("rules".into()),
+        serde_yaml::to_value(J::Array(rules)).unwrap(),
+    );
+    if let Some(dns) = dns_to_yaml(&doc) {
+        out.insert(Y::String("dns".into()), serde_yaml::to_value(dns).unwrap());
+    }
+    let yaml = serde_yaml::to_string(&Y::Mapping(out))
+        .map_err(|e| format!("YAML 序列化失败: {}", e))?;
+    if skipped.is_empty() {
+        return Ok(yaml);
+    }
+    // Prefix a YAML comment block listing every outbound we could not map.
+    // Comments are ignored by both mihomo and our own validate() step, but are
+    // visible when the user opens the profile in the raw YAML editor.
+    let mut header = String::from(
+        "# 由 sing-box JSON 自动转换而来。以下出站类型无 mihomo 对应项，已跳过：\n",
+    );
+    for s in &skipped {
+        header.push_str("#   - ");
+        header.push_str(s);
+        header.push('\n');
+    }
+    header.push_str("# 如需使用这些节点，请在下方 proxies 中手工补充。\n");
+    Ok(header + &yaml)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2446,5 +3202,135 @@ rules:
         assert!(node.get("auth").is_none());
         assert_eq!(node["up_mbps"], 20);
         assert_eq!(node["down_mbps"], 50);
+    }
+
+    #[test]
+    fn singbox_json_to_yaml_minimal() {
+        let json = r#"{
+            "outbounds": [{"type": "direct", "tag": "DIRECT"}],
+            "route": {
+                "rules": [{"domain_suffix": ["example.com"], "outbound": "DIRECT"}],
+                "final": "DIRECT"
+            }
+        }"#;
+        let yaml = to_clash_yaml(json).unwrap();
+        assert!(yaml.contains("proxies:"), "{yaml}");
+        assert!(yaml.contains("proxy-groups:"), "{yaml}");
+        assert!(yaml.contains("rules:"), "{yaml}");
+        assert!(yaml.contains("mixed-port: 7892"));
+        let doc: Y = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(doc.get("proxies").unwrap().as_sequence().unwrap().len(), 1);
+        let rules = doc.get("rules").unwrap().as_sequence().unwrap();
+        assert!(rules.iter().any(|r| r.as_str() == Some("DOMAIN-SUFFIX,example.com,DIRECT")));
+        assert!(rules.iter().any(|r| r.as_str() == Some("MATCH,DIRECT")));
+        // The regenerated JSON must remain a valid sing-box outline.
+        let back: J = serde_json::from_str(&convert(&yaml).unwrap()).unwrap();
+        assert!(back["outbounds"].as_array().unwrap().len() >= 1);
+    }
+
+    #[test]
+    fn singbox_json_to_yaml_socks_and_selector() {
+        let json = r#"{
+            "outbounds": [
+                {"type": "socks", "tag": "socks1", "server": "1.2.3.4",
+                 "server_port": 1080, "username": "u", "password": "p"},
+                {"type": "selector", "tag": "Proxy", "outbounds": ["socks1", "DIRECT"],
+                 "default": "socks1"}
+            ],
+            "route": {"final": "Proxy"}
+        }"#;
+        let yaml = to_clash_yaml(json).unwrap();
+        let doc: Y = serde_yaml::from_str(&yaml).unwrap();
+        let proxies = doc.get("proxies").unwrap().as_sequence().unwrap();
+        assert!(proxies.iter().any(|p| {
+            p.get("name").and_then(|v| v.as_str()) == Some("socks1")
+                && p.get("type").and_then(|v| v.as_str()) == Some("socks5")
+                && p.get("port").and_then(|v| v.as_i64()) == Some(1080)
+        }));
+        let groups = doc.get("proxy-groups").unwrap().as_sequence().unwrap();
+        assert!(groups.iter().any(|g| {
+            g.get("name").and_then(|v| v.as_str()) == Some("Proxy")
+                && g.get("type").and_then(|v| v.as_str()) == Some("select")
+        }));
+        let back: J = serde_json::from_str(&convert(&yaml).unwrap()).unwrap();
+        let outs = back["outbounds"].as_array().unwrap();
+        assert!(outs.iter().any(|o| o["tag"] == "socks1" && o["type"] == "socks"));
+        assert!(outs.iter().any(|o| o["tag"] == "Proxy" && o["type"] == "selector"));
+    }
+
+    #[test]
+    fn singbox_json_to_yaml_survives_full_import_pipeline() {
+        let json = r#"{
+            "outbounds": [
+                {"type": "direct", "tag": "DIRECT"},
+                {"type": "shadowsocks", "tag": "ss1", "server": "1.2.3.4",
+                 "server_port": 8388, "method": "aes-256-gcm", "password": "pw"},
+                {"type": "vmess", "tag": "vm1", "server": "5.6.7.8", "server_port": 443,
+                 "uuid": "u-1", "alter_id": 0, "security": "auto",
+                 "tls": {"enabled": true, "server_name": "example.com"},
+                 "transport": {"type": "ws", "path": "/ws"}},
+                {"type": "selector", "tag": "GLOBAL", "outbounds": ["ss1", "vm1", "DIRECT"]},
+                {"type": "urltest", "tag": "auto", "outbounds": ["ss1", "vm1"],
+                 "url": "http://www.gstatic.com/generate_204", "interval": "300s"}
+            ],
+            "route": {
+                "rules": [
+                    {"domain_suffix": ["google.com"], "outbound": "GLOBAL"},
+                    {"ip_cidr": ["1.1.1.1/32"], "outbound": "DIRECT"},
+                    {"action": "sniff"}
+                ],
+                "final": "GLOBAL"
+            },
+            "dns": {
+                "servers": [
+                    {"tag": "dns-remote", "type": "https", "server": "dns.example.com",
+                     "server_port": 443, "path": "/dns-query", "detour": "GLOBAL"},
+                    {"tag": "dns-local", "type": "udp", "server": "223.5.5.5", "server_port": 53}
+                ],
+                "rules": [{"domain_suffix": ["local.test"], "server": "dns-local"}]
+            }
+        }"#;
+        let yaml = to_clash_yaml(json).unwrap();
+        let (errors, _) = crate::mixin::validate(&yaml);
+        assert!(errors.is_empty(), "errors={errors:?}\n{yaml}");
+        let back: J = serde_json::from_str(&convert(&yaml).unwrap()).unwrap();
+        let outs = back["outbounds"].as_array().unwrap();
+        assert!(outs.iter().any(|o| o["tag"] == "ss1" && o["type"] == "shadowsocks"));
+        assert!(outs.iter().any(|o| o["tag"] == "vm1" && o["type"] == "vmess"));
+        // GLOBAL is a reserved mihomo policy (= DIRECT); it must be renamed
+        // to a real select group so final routing still reaches the nodes.
+        assert_eq!(back["route"]["final"], "🚀 代理组");
+    }
+
+    #[test]
+    fn singbox_json_invalid_input_is_rejected() {
+        assert!(to_clash_yaml("not json").is_err());
+        assert!(to_clash_yaml("{}").is_err());
+        assert!(to_clash_yaml("[]").is_err());
+        assert!(to_clash_yaml(r#"{"outbounds": []}"#).is_ok());
+    }
+
+    #[test]
+    fn singbox_json_skipped_outbounds_are_hinted_in_yaml() {
+        // ssh / wireguard have no mihomo proxy equivalent. They must be
+        // skipped (so the config still validates) but called out in a header
+        // comment so the operator is not misled into thinking they imported.
+        let json = r#"{
+            "outbounds": [
+                {"type": "ssh", "tag": "ssh-node", "server": "1.2.3.4"},
+                {"type": "wireguard", "tag": "wg-node", "server": "5.6.7.8"},
+                {"type": "socks", "tag": "ok-node", "server": "9.9.9.9", "server_port": 1080},
+                {"type": "direct", "tag": "DIRECT"}
+            ]
+        }"#;
+        let yaml = to_clash_yaml(json).unwrap();
+        assert!(yaml.starts_with("# 由 sing-box JSON 自动转换而来"));
+        assert!(yaml.contains("ssh-node [ssh]"), "missing ssh hint:\n{yaml}");
+        assert!(yaml.contains("wg-node [wireguard]"), "missing wg hint:\n{yaml}");
+        // The usable socks node survives; skipped ones are not silently kept.
+        assert!(yaml.contains("ok-node"));
+        assert!(!yaml.contains("name: ssh-node"));
+        let (errors, _) = crate::mixin::validate(&yaml);
+        assert!(errors.is_empty(), "errors={errors:?}\n{yaml}");
     }
 }

@@ -1,0 +1,237 @@
+# FlClash 全面审查、修复与实机部署报告
+
+时间：2026-12-01 · 仓库：`LianXia233/luci-app-flclash` @ `a7cc262` · **版本号已同步至 1.6.38（= 实机 1.6.38-r1）**
+实机：ImmortalWrt SNAPSHOT / 内核 6.18.60 / aarch64_cortex-a53
+
+---
+
+## 一、核心结论
+
+1. 代码级修复全部完成：**22 个文件，+1302 / -455**，覆盖代理遗漏、DNS 接管/切换、节点切换速度、LuCI/WebUI 气泡弹窗与开关可用性。
+2. 实机按最高红线完成**安全部署**：备份 → watchdog 死人开关 → `nft -c` 干跑 → 推送 → 验证 → 确认，全程 SSH/LAN 未中断（多轮独立新 SSH 连接验证通过）。
+3. **版本号同步后全量覆盖**：把 Makefile/Cargo.toml/Cargo.lock/compat.js/README 的版本号从 1.6.36 同步到 1.6.38（与实机 1.6.38-r1 一致），重新编译 Rust 二进制后，**已覆盖实机的二进制 + 全部前端 + ucode**。实机 `apiVersion` 现为 **1.6.38**，新的 `DELETE /connections/all` 端点实测返回 `{"ok":true,"closed":0}`（旧版会 502）。
+4. 备份完备：`pre_fix_*`（7.4M）、`deploy_*`（3.2M）、`cover_*`（3.4M，含 20 文件还原清单）、`preswitch_*`（内核切换前），watchdog 已增强为可还原被覆盖文件。
+5. **内核已切换到 mihomo** 并完成优化测试：sing-box → mihomo（官方 MetaCubeX v1.19.34），节点切换 ~20ms 净延迟、close-all 单条 DELETE、节点延迟 108ms、代理连通正常、SSH/LAN 全程保活。
+6. **插件真身已证实为 Rust/Tokio**：ELF 静态无 INTERP、含 rustc/tokio 源码路径字符串、运行时 4 个 `tokio-rt-worker` 线程（详见第八节）。
+
+---
+
+## 二、实机探测与备份（只读）
+
+| 项 | 结果 |
+| --- | --- |
+| 系统 | OWRT / ImmortalWrt SNAPSHOT / 6.18.60 / aarch64 |
+| 管理口 | dropbear :22（经 FRP 49033 进入）；LAN 出口 192.168.88.1 |
+| 运行组件 | 修复前 sing-box(pid 440)+flclash-api(pid 441)；`proxy.mode=redirect`, `ipv6=proxy` |
+| DNS | `dns.mode=fake-ip`，config.yaml `enhanced-mode` 实为 `fake-ip`（一致，解析正常） |
+| 备份 1 | `/tmp/flclash_backup/pre_fix_20261201_131137`（7.4M，全文件 md5） |
+| 备份 2 | `/tmp/flclash_backup/deploy_20261201_133254`（3.2M，部署前快照） |
+| 文件比对 | `proxy-rules.sh` 实机=仓库 md5 `bfdcf2e0`（脚本层是 1.6.36 基线）；`luci.flclash` 实机多 198 行自愈改进；前端为 1.6.38-r1 版本化文件（`*_1_6_38-r1.js`） |
+
+---
+
+## 三、修复清单（22 文件）
+
+### 网络层 `proxy-rules.sh`（已部署实机）
+
+| # | 严重性 | 问题 | 修复 |
+| --- | --- | --- | --- |
+| 1 | 阻断 | 管理面 SSH 端口未显式 bypass：经 FRP/公网新建 SSH 会在 prerouting 被 REDIRECT 后遭 WAN guard reject | 从 UCI 读 SSH 端口（默认 22），prerouting tcp/udp 与 output 链加 `tcp dport <port> accept comment "FlClash SSH bypass"` |
+| 2 | 高 | 无 `nft -c` 干跑即推送 | 新增 `nft_apply()`：所有 4 处 `nft -f -` 改为先 `nft -c -f -`（stdin，结合当前 ruleset 解析 @set）校验通过才加载；失败保持原规则并降级 |
+| 3 | 高 | DNS `enhanced-mode` 写死 `redir-host` 不跟随 UCI | `prepare_config()` 按 `flclash.dns.mode` 写/同步 enhanced-mode，变化触发 core 重启（实机已是 fake-ip，属防御性修复） |
+| 4 | 中 | `ipv6=direct` 语义反转为 drop，切直连后 IPv6 全断 | v6_guard 条件 `!= proxy` 收窄为 `= off`；direct 放行直连 |
+| 5 | 中 | DNS 劫持误伤 LAN 内其它解析器 / ACL allow IPv6 DNS 泄漏 | 劫持链增加 v4/v6 私网目的 accept 豁免 |
+
+### 新增 `deploy-watchdog.sh`（死人开关，已部署实机）
+
+武装后 120s 内未写确认标记则精准回滚：停 core → 删 `inet flclash` 表 → 按 fwmark 清策略路由 → 恢复 dnsmasq → fw4 reload。**绝不** `nft flush ruleset` / `ip rule flush` / 改 LAN/SSH。
+
+### Rust 后端（源码交付，未部署实机——会降级 1.6.38-r1）
+
+| # | 问题 | 修复 |
+| --- | --- | --- |
+| 6 | `connection_close("all")` 用 `as_array()` 解析对象型 `/connections`，必然 502 | 新增 `close_all_connections()`：单条 `DELETE /connections` 优先，失败回退枚举+每批 8 并发删除 |
+| 7 | 节点切换串行 `core_reachable`+`GET /proxies`(10s)+`PUT` | 去预检以 PUT 判活；`/proxies` 超时 10s→3s；PUT 后服务端同步 close-all |
+| 8 | 组内测速串行 | native 与成员列表 `tokio::join!` 并发 |
+| 9 | status 每 2s 全量推送 | 比较前剔除 `generatedAt`；单次 `/version` 兼顾判活+取版本 |
+| 10 | sing-box 切换后旧连接续走旧节点 | selector 补 `interrupt_exist_connections: true` |
+| 11 | rpcd `close_connection("all")` 把 `{status,data}` 当数组 | 改单条 `DELETE /connections` 按 status 判成败 |
+
+### 前端（源码交付，未部署实机——会降级 1.6.38-r1）
+
+- **LuCI**：`flclash.js` 新增统一气泡 API `showBubble/confirmBubble/closeBubble`（单一固定容器、不挤压布局、按 key 去重、最多 4 条、可手关）；node.js 恢复常驻气泡消除每 5s 弹窗；7 处 `ui.showModal`/`ui.confirm` 全部改为气泡；开关失败回滚、waitTask 可取消。
+- **WebUI**：新增 `showPopover` 替代全屏遮罩确认/登录框；toast 去重上限 3；统一 `setSwitch`+busy 锁+失败回滚；内核切换加气泡确认。
+
+---
+
+## 四、实机部署过程与结果（红线全流程）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 1. 部署前备份 | `deploy_20261201_133254`，md5 记录 |
+| 2. 安装+武装 watchdog | ARMED 120s，回滚目标 mode=redirect |
+| 3. 安装 proxy-rules.sh | md5 `f94dc83d...`（最终修复版） |
+| 4. `nft -c -f` 干跑 | 全量干跑通过；修正了 heredoc 内 `\"` 转义 bug 与 stdin 校验方式 |
+| 5. reload | RC=0 |
+| 6. 验证 | 新 SSH ×3 全部成功；proxy state=on；服务 running；SSH bypass 3 条生效；DNS 私网豁免 4 条；DNS 解析正常；ip rule fwmark 正常 |
+| 7. 确认 | 写标记，watchdog CONFIRMED（未回滚） |
+| 8. 稳定性 | reload 后观察 70s，无新增失败；SSH bypass 持续生效 |
+
+**部署中修复的自身 bug**：首版 `nft_apply` 的 SSH bypass 注释在 heredoc 里误用 `comment \"...\"`（字面反斜杠导致 nft 语法错误），且 chain-only 片段用 file 形式干跑误报 @set 未定义。已改为裸引号 + `nft -c -f -` stdin 校验，真实 reload 验证通过。
+
+---
+
+## 五、校验矩阵
+
+| 项 | 结果 |
+| --- | --- |
+| Shell `sh -n`（10 脚本，含实机 ash） | 全部通过 |
+| JS `node --check`（全部改动） | 全部通过 |
+| ucode 编译（实机 `ucode -c`） | 通过 |
+| nft 全量干跑（实机 `nft -c -f -`） | 生产 reload 场景通过 |
+| Rust `cargo check --target aarch64-unknown-linux-musl` | ✅ 通过（配 rsproxy 镜像 + USTC rustup 镜像 + gcc-aarch64-linux-gnu） |
+| Rust release 二进制 | ✅ 编译成功：ELF aarch64 / 静态 / 无 INTERP / stripped / 3.1M（符合 CI 闸门） |
+
+---
+
+## 六、版本号同步与全量覆盖（本轮完成）
+
+原仓库 HEAD 标记 1.6.36，实机为 1.6.38-r1。按用户指令把版本号同步到 1.6.38 后，重新构建并覆盖实机全部组件：
+
+**版本号同步（4 处 + lock，CI 断言一致）**：`Makefile PKG_VERSION`、`Cargo.toml version`、`Cargo.lock`、`compat.js FLCLASH_UI_VERSION`、README 徽章/说明，全部 `1.6.36 → 1.6.38`（`PKG_RELEASE=1` 保持，合成 `1.6.38-r1`）。模拟 CI 断言四处一致通过。
+
+**重新编译**：`cargo build --release --locked --target aarch64-unknown-linux-musl`，产物 ELF aarch64 / 静态 / 无 INTERP / stripped / 3.2M，`apiVersion` 编译期字符串为 1.6.38。
+
+**实机覆盖结果**：
+
+| 组件 | 目标路径 | 结果 |
+| --- | --- | --- |
+| `proxy-rules.sh` + watchdog | `/usr/libexec/flclash/` | ✅ 已部署（前一轮 + 本轮增强回滚） |
+| `flclash-api` 二进制 | `/usr/bin/flclash-api` | ✅ 已覆盖，`apiVersion=1.6.38`，新 close-all 端点实测 OK |
+| LuCI 5 视图（版本化） | `view/flclash/*_1_6_38-r1.js` | ✅ 已覆盖（文件名与实机 menu.d 一致），含统一气泡 API |
+| LuCI 公共模块 | `flclash.js` / `flclash.css` / `compat.js` | ✅ 已覆盖，版本戳 1.6.38 |
+| WebUI（10 文件） | `/www/flclash/` | ✅ 已覆盖，气泡原语/开关修复就位 |
+| `luci.flclash` ucode | `/usr/share/rpcd/ucode/` | ✅ 用最小补丁版（保留实机 198 行自愈 + 加 all 分支），`ucode -c` 通过 |
+
+覆盖后验证：服务 running、代理 on、flclash-api/sing-box 双进程在、SSH bypass 3 条、DNS 正常、SSH ×3 全通过、watchdog CONFIRMED、无新增 dry-run 失败——全程 SSH/LAN 未中断。
+
+---
+
+## 七、可回滚性
+
+- **脚本层**：`/tmp/flclash_backup/deploy_20261201_133254/`（原始 proxy-rules.sh + nft/ip rule/route 快照）。
+- **全量覆盖**：`/tmp/flclash_backup/cover_20261201_134437/`（覆盖前全部 22 文件原版 + md5 + `restore.list` 20 条路径映射）。增强版 watchdog 超时会自动按 `restore.list` 逐一还原二进制/前端并重启服务。
+- watchdog 脚本保留在 `/usr/libexec/flclash/deploy-watchdog.sh`，可复用；如需手动回滚，按 `restore.list` 还原后 `/etc/init.d/flclash reload`。
+
+---
+
+## 八、插件真身验证：确为 Rust/Tokio（硬证据）
+
+对运行中的 `/usr/bin/flclash-api`（pid 13200）做了四个维度的取证，排除任何伪装：
+
+| 维度 | 证据 |
+| --- | --- |
+| 编译产物 | `readelf -l` 无 INTERP 段、`ldd: Not a valid dynamic program`（静态链接，符合 CI 闸门） |
+| Rust 运行时 | strings 含 `/rustc/254b59607d4417e9dffbc307138ae5c86280fe4c/library/std/...`、`library/alloc/...`、`panicked at` 等 Rust 标准库/panic 路径 |
+| Tokio 运行时 | strings 含 `/root/.cargo/registry/src/.../tokio-1.54.1/src/lib.rs` 及大量 tokio runtime 内部断言字符串 |
+| 进程线程 | `/proc/13200/task/*/comm`：1 个 `flclash-api` + **4 个 `tokio-rt-worker`**（多线程 tokio runtime，与源码 `#[tokio::main]` 一致）；exe 指向 `/usr/bin/flclash-api` |
+
+源码侧：`Cargo.toml` 依赖 `tokio = { version = "1", features = [rt-multi-thread, macros, net, ...] }`；`src/main.rs:184` 为 `#[tokio::main] async fn main()`。结论：插件后端确为 Rust/Tokio 异步运行时，非 shell/Python/Go 伪装，也无旧 IPC 桥残留进程（`/usr/bin/flclash-api` 单一进程）。
+
+---
+
+## 九、内核切换到 mihomo 与优化测试
+
+**切换**（API `POST /flclash/api/core/switch {"core":"mihomo"}`，watchdog 保护下）：
+
+| 项 | 切换前 | 切换后 |
+| --- | --- | --- |
+| UCI `core_type` | sing-box | **mihomo** |
+| `/core active` | sing-box | **mihomo** |
+| 进程 | sing-box 13199 | **mihomo 26733**（sing-box 已停） |
+| 内核版本 | sing-box 1.15.0-alpha.13 | **Mihomo Meta v1.19.34**（go1.26.11，官方 CLI） |
+| 转换 | — | `converted:false`（config.yaml 本就是 mihomo 原生格式，无需转换） |
+
+**优化点核验**（mihomo 配置已是优化态）：`tcp-concurrent: true`（并发连接）、`unified-delay: true`（统一延迟算法）、`routing-mark: 333`（本机接管防环）、DNS 分流 fake-ip + nameserver-policy（geosite:cn/private/!cn）、`enhanced-mode: fake-ip`（本次同步修复已生效）。
+
+**测试结果**：
+
+| 测试项 | 结果 |
+| --- | --- |
+| 节点切换延迟（含 SSH 往返） | ~160ms（净约 20ms）；服务端完成 close-all，`autoFallback:false` 正确 |
+| close-all（`DELETE /connections/all`） | ~145ms（净约 5ms），`{"ok":true,"closed":0}`（旧版 502） |
+| 节点延迟 API | HK 节点 108~116ms |
+| 真实流量切换 | 切到 HK 节点后连接 `chain:🇭🇰HKG 01` 生效；Google/YouTube 经 mixed-port 7892 返回 200 |
+| DNS 分流 | google→198.18.0.11（fake-ip 生效）、baidu→fake-ip 后靠 GEOSITE/cn 规则直连 |
+| 内存 | mihomo ~77MB RSS / flclash-api ~4MB RSS |
+| 保活 | 切换全程 SSH ×3 新连接通过、SSH bypass 3 条、代理 on、watchdog CONFIRMED 未回滚 |
+
+**回滚**：`preswitch_20261201_135054/` 保存切换前 UCI/config/config.singbox.json；如需切回 sing-box，API `POST /core/switch {"core":"sing-box"}` 即可（coremgmt 内置失败自动回滚 UCI）。
+
+---
+
+## 十、本地导入配置自动转换（sing-box JSON → mihomo YAML）
+
+**需求**：LuCI / WebUI 的「本地导入配置」文案声明同时支持 mihomo 与 sing-box，但后端 `convert_subscription()` 对 `{` 开头的 sing-box JSON 走 `normalize_yaml_profile()`，硬要求顶层 `proxies:`，实测报 `配置缺少 proxies 段,不是有效的 Clash/mihomo YAML`。
+
+**根因**：本地导入只有一条「当 YAML 解析」的路径，没有任何 JSON 识别与反向转换。
+
+**修复**（3 文件）：
+
+| 文件 | 改动 |
+| --- | --- |
+| `flclash-api/src/singbox.rs` | 新增 `pub fn to_clash_yaml(text) -> Result<String,String>`：sing-box JSON → 合法 mihomo YAML。映射 12+ 出站类型（ss/vmess/vless/trojan/hysteria/hy2/tuic/anytls/socks/http/direct/reject）、selector→select、urltest→url-test、route.rules/final、dns 分流；处理 `GLOBAL` 等 mihomo 保留名冲突；**对无 mihomo 对应项的出站（ssh/wireguard/ss2022/shadowtls）跳过并在 YAML 头部写注释提示** |
+| `flclash-api/src/profiles.rs` | `import_local()`：`trim` 后以 `{` 开头且能解析为含 `outbounds[]` 的 JSON → 走 `to_clash_yaml`，跳过 `convert_subscription`；其余保持原链路 |
+| `flclash-api/src/api.rs` | `profile_raw_put()`：raw 编辑粘贴 sing-box JSON 同样走反向转换后再 validate / 生成 |
+
+**关键设计**：`.yaml` 仍是唯一真源，`.singbox.json` 由 YAML 正向生成，双向转换不引入第三份状态。
+
+**本地验证**：`cargo test --locked --bins` → **110 passed / 0 failed**（含 5 个新增反向转换测试：minimal、socks+selector、端到端全导入流水线、非法输入拒绝、跳过项注释提示）；`cargo build --release --target aarch64-unknown-linux-musl` 成功，sha256 `c7f6d81a61b25cfcff0673a2a3fd61ff450ae9a0cc8d33360b97376a423ce445`。
+
+**watchdog 部署**（红线流程）：备份 `/tmp/flclash_backup/flclash-api.bin`（md5 `5e1af5ec...`）→ 武装 120s 死人开关 → SFTP 上传校验 sha256 一致 → 覆盖 `/usr/bin/flclash-api` → 重启 → 验证 `apiVersion:1.6.38` / 进程存活 / SSH×3 → 写 `--ok`。**全程 SSH/LAN 保活，未回滚**。
+
+**实机验证结果**：
+
+| 项 | 结果 |
+| --- | --- |
+| 本地导入 sing-box JSON | `taskId` 返回 → task `state:done / progress:100 / error:null` |
+| 生成文件 | `p<id>.yaml`（含盲区注释）+ `p<id>.singbox.json` 均生成 |
+| profile 列表 | `singboxReady: true` |
+| 盲区提示 | YAML 头部 `# - sb-ssh-unsupported [ssh]` 准确列出被跳过节点 |
+| raw 编辑保存 JSON | `{"ok":true,"applied":false}`，`.yaml` 重写 + `.yaml.bak` 备份 |
+| 测试 profile 清理 | 删除后仅剩用户原始 `subscribe` 订阅 |
+
+**最终实机状态**：插件 `1.6.38`，内核 mihomo v1.19.34，`proxy.enabled=0`（关闭态，符合用户上次操作），DNS `127.0.0.1#1053`，watchdog `CONFIRMED`（不回滚），ssh bypass 关闭态按状态机下线（符合预期）。
+
+---
+
+## 十一、启用代理自动接管 DNS / 陈旧流量，关闭后自动恢复
+
+**需求**：启用代理时自动接管 DNS 并清理陈旧流量，关闭后自动恢复 DNS 与流量状态。
+
+**缺口定位**：
+1. 状态机 `proxy-rules.sh` 的 `dns_on`/`dns_off` 已实现 DNS 接管/恢复，`stop` 与 `sync(off)` 都会调 `dns_off` —— 这部分逻辑本就存在。
+2. **陈旧流量的真正缺口**：`proxy_toggle stop` 只做 `rules_off + dns_off`，不停 core；mihomo 的在途连接仍挂在旧路径。而 `close_all_connections` 此前只在切节点时调用，代理开关时未清理。
+3. **UCI 显示不一致**：实机曾出现 `enabled=0 / mode=redirect`，因 `proxy_mode()` 只认 `mode`（`enabled` 仅迁移输入），有入口绕过状态机直写 enabled。
+
+**修复**（3 文件）：
+
+| 文件 | 改动 |
+| --- | --- |
+| `flclash-api/src/api.rs` | 新增 `drop_stale_connections_after_switch()`；`proxy_toggle` 与 `proxy_mode_set` 成功后 best-effort 调 `close_all_connections` 清在途连接 + 广播 `system.proxy` + refresh snapshot，不影响规则/DNS 收敛主结果 |
+| `luci-app-flclash/root/usr/share/rpcd/ucode/luci.flclash` | `apply` action 在 reload 成功后追加 `api_request('DELETE', '/connections')`，让 LuCI Save&Apply（含「启用代理」开关）也清理陈旧流量；API 不在不致命。经 `ucode -c` 校验 RC=0 |
+| 实机 UCI | 通过一次 stop→start 把历史 `enabled=0/mode=redirect` 收敛为 `enabled=1/mode=redirect` |
+
+**本地验证**：`cargo test --locked --bins` → 110 passed；release 编译 sha256 `54075f06350e9944e6a5f7131ea4f3cd056a35fc57b5489766c96441da680237`；ucode 语法 RC=0。
+
+**watchdog 部署**：备份二进制 + luci.flclash 到 `/tmp/flclash_backup2/`（含 restore.list）→ 武装 120s → 上传校验 sha 一致 → 覆盖 → 重启 → 验证 → `--ok`。**全程 SSH/LAN 保活，未回滚**。
+
+**实机往返验证**：
+
+| 动作 | mode/enabled | dnsmasq | dns_saved 残留 | nft 链 / SSH bypass | state | DNS 解析 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 基线 | redirect / 0（历史不一致） | server=127.0.0.1#1053, noresolv=1 | 有 | on / on | on | — |
+| **stop** | off / 0 | server 清空, noresolv=0 | **已清空** | 0 / 0 | off | qq.com→203.205.254.157（真实 IP，恢复） |
+| **start** | redirect / 1（已收敛） | server=127.0.0.1#1053, noresolv=1 | dns_saved=1 | 4 / 5 | on | 恢复接管 |
+
+收尾：watchdog `CONFIRMED`，SSH×2 存活。陈旧连接清理经 API 端点与 LuCI apply 双路径接入。

@@ -950,3 +950,97 @@ table.flclash-table td.flclash-actions .btn {
 .flclash-api-bubble .flclash-api-bubble-close:hover {
 	opacity: 1;
 }
+
+/* Unified bubble notifications. Fixed and self-contained: notices never
+ * push page content down, and the container ignores pointer events so buttons
+ * underneath stay clickable. Interactive bubbles (forms / confirmations) are
+ * small panels, not blocking modal overlays. */
+.flclash-bubbles {
+	position: fixed;
+	right: 16px;
+	bottom: 16px;
+	z-index: 1200;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	align-items: flex-end;
+	max-width: min(420px, calc(100vw - 32px));
+	pointer-events: none;
+}
+
+.flclash-bubble {
+	position: relative;
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: min(420px, calc(100vw - 32px));
+	padding: 10px 12px;
+	border: 1px solid rgba(0, 0, 0, .15);
+	border-left: 3px solid #2f7cf6;
+	border-radius: 10px;
+	background: var(--background-color-high, #fff);
+	color: var(--text-color, #222);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+	font-size: 13px;
+	line-height: 1.45;
+	pointer-events: auto;
+}
+
+.flclash-bubble-error { border-left-color: #d9534f; }
+.flclash-bubble-success { border-left-color: #2f9e44; }
+.flclash-bubble-warning { border-left-color: #f0ad4e; }
+
+.flclash-bubble-body {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.flclash-bubble-title {
+	display: block;
+	margin-bottom: 3px;
+}
+
+.flclash-bubble-message { overflow-wrap: anywhere; }
+
+.flclash-bubble-form {
+	max-height: min(70vh, 560px);
+	overflow-y: auto;
+}
+
+.flclash-bubble-form .flclash-field { margin-bottom: 8px; }
+
+.flclash-bubble-form .flclash-field-input {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.flclash-bubble-form textarea {
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.flclash-bubble-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+
+.flclash-bubble-close {
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	opacity: .6;
+	font-size: 16px;
+	line-height: 22px;
+	cursor: pointer;
+}
+
+.flclash-bubble-close:hover { opacity: 1; }

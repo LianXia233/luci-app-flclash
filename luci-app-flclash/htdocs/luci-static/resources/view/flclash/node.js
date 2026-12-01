@@ -89,6 +89,37 @@ return view.extend({
 		};
 
 		const controller = this;
+
+		/* A stopped backend must not raise a toast every 5 s (the poll period)
+		 * nor push the table down with an inline banner. Keep one shared
+		 * bubble, updated in place, until the API recovers or the user
+		 * dismisses it. */
+		let apiDismissed = false;
+		function paintApiNotice(res) {
+			if (!res || !res.error) {
+				fc.closeBubble('flclash-api');
+				apiDismissed = false;
+				return;
+			}
+			if (apiDismissed)
+				return;
+			const down = res.api_down || /is not running/i.test(res.error || '');
+			fc.showBubble(down
+				? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+				: _('The backend is busy or restarting. The list refreshes automatically.'), 'error', {
+				key: 'flclash-api',
+				title: _('Cannot reach flclash-api.'),
+				timeout: 0,
+				actions: [ {
+					label: _('Retry'),
+					cls: '',
+					click: (handle) => { handle.close(); apiDismissed = false; return refresh(); }
+				} ],
+				onClose: () => { apiDismissed = true; }
+			});
+		}
+
+		let lastGroupSig = null, lastNodeSig = null, testGroupBtn = null;
 		const groupBar = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px' });
 		const nodeBody = E('tbody');
 		const summary = E('small');
@@ -146,6 +177,13 @@ return view.extend({
 		}
 
 		function paintGroups() {
+			/* Group chips are buttons too: only recreate them when the data
+			 * they show actually changes, so a poll cannot steal a click. */
+			const sig = JSON.stringify([ state.active, state.groups.map((g) =>
+				[ g.name, g.now, g.type, g.selectable, g.nodes ]) ]);
+			if (sig === lastGroupSig)
+				return;
+			lastGroupSig = sig;
 			const chips = [];
 			chips.push(E('button', {
 				'class': 'btn cbi-button ' + (state.active == null ? 'cbi-button-action' : ''),
@@ -172,6 +210,14 @@ return view.extend({
 				paintProfileNodes();
 				return;
 			}
+			/* The poll runs every 5 s. Rebuilding identical rows replaced the
+			 * button the user was about to click; only repaint on real data
+			 * (or busy) changes. */
+			const sig = JSON.stringify([ state.active, state.keyword, state.sortByDelay,
+				state.running, state.busy, state.groups, state.nodes ]);
+			if (sig === lastNodeSig)
+				return;
+			lastNodeSig = sig;
 			const nodes = visibleNodes();
 			dom.content(summary, _('Showing %d of %d nodes').format(nodes.length, state.nodes.length));
 			if (!state.running) {
@@ -180,6 +226,12 @@ return view.extend({
 				]));
 				return;
 			}
+			const disabled = state.busy ? 'disabled' : null;
+			const actionButton = (label, style, fn) => E('button', {
+				'class': 'btn cbi-button ' + (style || ''),
+				'disabled': disabled,
+				'click': ui.createHandlerFn(controller, () => runAction(fn))
+			}, [ state.busy ? _('Working…') : label ]);
 			dom.content(nodeBody, nodes.map((node) => {
 				const group = targetGroup(node);
 				const canSwitch = group && selectable(group) && group.now !== node.name;
@@ -198,17 +250,11 @@ return view.extend({
 						: '—'),
 					E('td', { 'class': 'td flclash-actions' }, [
 						E('div', { 'class': 'flclash-actions-inner' }, [
-							canSwitch ? E('button', {
-								'class': 'btn cbi-button cbi-button-positive',
-								'click': ui.createHandlerFn(controller, () => runAction(
-									() => fc.run(fc.selectProxy, { group: group.name, name: node.name })
-										.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))))
-							}, [ _('Use node') ]) : '',
-							E('button', {
-								'class': 'btn cbi-button',
-								'click': ui.createHandlerFn(controller, () => runAction(
-									() => fc.run(fc.testProxy, { name: node.name, group: group ? group.name : undefined })))
-							}, [ _('Test') ])
+							canSwitch ? actionButton(_('Use node'), 'cbi-button-positive', () =>
+								fc.run(fc.selectProxy, { group: group.name, name: node.name })
+									.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))) : '',
+							actionButton(_('Test'), '', () =>
+								fc.run(fc.testProxy, { name: node.name, group: group ? group.name : undefined }))
 						])
 					])
 				]);
@@ -248,9 +294,10 @@ return view.extend({
 					E('div', { 'class': 'flclash-actions-inner' }, [
 						E('button', {
 							'class': 'btn cbi-button cbi-button-positive',
+							'disabled': state.busy ? 'disabled' : null,
 							'click': ui.createHandlerFn(controller, () => runAction(
 								() => fc.run(fc.applyProfile, { id: state.view }, 180000)))
-						}, [ _('Use this profile') ])
+						}, [ state.busy ? _('Working…') : _('Use this profile') ])
 					])
 				])
 			])));
@@ -289,25 +336,39 @@ return view.extend({
 			if (state.view)
 				return Promise.resolve();
 			return Promise.resolve(fc.proxies()).then((res) => {
-				if (res && res.error)
-					throw new Error(res.error);
+				if (res && res.error) {
+					paintApiNotice(res);
+					return;
+				}
+				paintApiNotice(null);
 				state.groups = (res && res.groups) || [];
 				state.nodes = (res && res.nodes) || [];
 				state.running = !!(res && res.running);
 				paint();
 			}).catch((error) => {
-				fc.notifyError(error);
+				paintApiNotice({ error: (error && error.message) || String(error) });
 			});
+		}
+
+		function setToolbarBusy(busy) {
+			if (!testGroupBtn)
+				return;
+			testGroupBtn.disabled = busy;
+			dom.content(testGroupBtn, busy ? _('Working…') : _('Test group'));
 		}
 
 		function runAction(fn) {
 			if (state.busy)
 				return Promise.resolve();
 			state.busy = true;
+			paintNodes();
+			setToolbarBusy(true);
 			return Promise.resolve(fn()).then(() => refresh()).catch((error) => {
 				fc.notifyError(error);
 			}).finally(() => {
 				state.busy = false;
+				paintNodes();
+				setToolbarBusy(false);
 			});
 		}
 
@@ -333,9 +394,11 @@ return view.extend({
 					paintNodes();
 				})
 			}, [ _('Sort by delay') ]),
-			E('button', {
+			testGroupBtn = E('button', {
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(this, () => {
+					if (state.busy)
+						return;
 					const group = state.active ? groupByName(state.active)
 						: (state.groups.find((g) => g.name !== 'GLOBAL') || state.groups[0]);
 					if (!group) {

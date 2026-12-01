@@ -62,6 +62,25 @@ BYPASS_CIDR_RAW=$(uci -q get flclash.proxy.bypass_cidr 2>/dev/null)
 BYPASS_CIDR6_RAW=$(uci -q get flclash.proxy.bypass_cidr6 2>/dev/null)
 BYPASS_PORT_RAW=$(uci -q get flclash.proxy.bypass_port 2>/dev/null)
 
+# Management-plane survival: the SSH (dropbear/openssh) listener must never be
+# redirected, otherwise a newly opened WAN-side management session would be
+# sent to the transparent proxy and rejected by the WAN guard. Read the port
+# once here (cheap on the 5s sync path) and always emit an explicit accept.
+SSH_PORT=$(uci -q get dropbear.@dropbear[0].Port 2>/dev/null)
+[ -n "$SSH_PORT" ] || SSH_PORT=$(uci -q get system.@system[0].ssh_port 2>/dev/null)
+case "$SSH_PORT" in ''|*[!0-9]*) SSH_PORT=22 ;; esac
+[ "$SSH_PORT" -ge 1 ] 2>/dev/null && [ "$SSH_PORT" -le 65535 ] 2>/dev/null || SSH_PORT=22
+
+# DNS enhanced-mode must follow the single UCI switch, not a hardcoded value.
+# mihomo only understands fake-ip / redir-host; "mixed" is a UI concept in
+# this project and maps to fake-ip (fake-ip-filter provides the mixed behaviour).
+DNS_MODE=$(uci -q get flclash.dns.mode 2>/dev/null)
+case "$DNS_MODE" in
+	fake-ip|redir-host) ;;
+	mixed) DNS_MODE=fake-ip ;;
+	*) DNS_MODE=fake-ip ;;
+esac
+
 gen_bump() {
 	local n
 	mkdir -p /var/run/flclash 2>/dev/null
@@ -209,6 +228,34 @@ bypass_ports() {
 
 set_state() {
 	echo "$1" > "$STATE_FILE" 2>/dev/null
+}
+
+# Validate a ruleset with `nft -c -f` before loading it (red line: never push
+# an unvalidated ruleset to a live router). Reads the ruleset from stdin so
+# callers keep their existing heredoc form. On a validation failure nothing is
+# applied and the caller sees a non-zero status, so the state machine degrades
+# safely instead of installing a half-broken table.
+NFT_VALIDATE=${NFT_VALIDATE:-1}
+nft_apply() {
+	local tmp="${TMPDIR:-/tmp}/flclash.nft.$$"
+	cat > "$tmp" || { rm -f "$tmp"; return 1; }
+	if [ "$NFT_VALIDATE" = "1" ] && [ -x "$NFT" ]; then
+		# Validate via STDIN (-f -) so nft resolves @set references against
+		# the live ruleset. A chain-only fragment references @private_v4/v6
+		# defined in the same table but another file; `nft -c -f <file>`
+		# would falsely reject it with "No such file or directory".
+		if ! "$NFT" -c -f - < "$tmp" >/dev/null 2>&1; then
+			logger -t flclash-proxy "nft dry-run FAILED; refusing to apply ruleset"
+			rm -f "$tmp"
+			return 1
+		fi
+	fi
+	# Pure validation mode: never touch the live ruleset.
+	[ "${FLCLASH_DRYRUN:-0}" = "1" ] && { rm -f "$tmp"; return 0; }
+	"$NFT" -f "$tmp"
+	local rc=$?
+	rm -f "$tmp"
+	return $rc
 }
 
 # Restart the core through the real service (the old core-restart helper was
@@ -538,7 +585,7 @@ prepare_config() {
 	# Per-invocation scratch name: the 5s sync loop, core restarts and the API
 	# can each run prepare_config; a shared fixed temp file let two writers
 	# interleave and publish half of each other's rewrite.
-	local tmp dns_listen dns_yaml
+	local tmp dns_listen dns_yaml cur_mode
 	tmp="${CFG}.flclash.tmp.$$"
 	# In ipv6=proxy, IPv6 :53 is redirected to this same listener. Binding
 	# only 0.0.0.0 made every IPv6 DNS query hang; [::] covers both stacks on
@@ -557,7 +604,7 @@ prepare_config() {
 dns:
   enable: true
   listen: $dns_yaml
-  enhanced-mode: redir-host
+  enhanced-mode: $DNS_MODE
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
@@ -590,6 +637,41 @@ EOF
 			' "$CFG" > "$tmp"
 		fi
 		commit_config "$tmp" && PREPARE_CHANGED=1
+	fi
+
+	# Keep enhanced-mode in sync with flclash.dns.mode. Subscriptions and
+	# saved configs may carry a different mode; without this the DNS mode
+	# switch in LuCI/WebUI never reaches the core (it stayed redir-host).
+	if grep -q '^dns:' "$CFG"; then
+		cur_mode=$(awk '
+			/^dns:/ {d=1; next}
+			d && /^[^ \t#]/ {d=0}
+			d && /^[ \t]*enhanced-mode:/ {
+				sub(/^[^:]*:[[:space:]]*/, ""); print; exit
+			}' "$CFG")
+		if [ "$cur_mode" != "$DNS_MODE" ]; then
+			if grep -qE '^[[:space:]]*enhanced-mode:' "$CFG"; then
+				awk -v m="$DNS_MODE" '
+					/^dns:/ {d=1; print; next}
+					d && /^[^ \t#]/ {d=0}
+					d && /^[ \t]*enhanced-mode:/ {
+						if (!seen) { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "enhanced-mode: " m; seen=1 }
+						next
+					}
+					{print}
+				' "$CFG" > "$tmp"
+			else
+				awk -v m="$DNS_MODE" '
+					/^dns:/ {d=1; print; next}
+					d && /^[^ \t#]/ {d=0}
+					d && !ins && /^[ \t]+[^ \t]/ { match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "enhanced-mode: " m; ins=1 }
+					{print}
+					END { if (d && !ins) print "  enhanced-mode: " m }
+				' "$CFG" > "$tmp"
+			fi
+			commit_config "$tmp" && PREPARE_CHANGED=1
+			logger -t flclash-proxy "DNS enhanced-mode synced to $DNS_MODE"
+		fi
 	fi
 
 	if grep -qE '^routing-mark:' "$CFG"; then
@@ -1077,7 +1159,7 @@ nft_output_local() {
 			return 0
 		fi
 	fi
-	nft list table inet "$TABLE" >/dev/null 2>&1 || "$NFT" -f - <<EOF
+	nft list table inet "$TABLE" >/dev/null 2>&1 || nft_apply <<EOF
 table inet $TABLE {
 	set private_v4 { type ipv4_addr; flags interval; elements = { $PRIVATE } }
 	set private_v6 { type ipv6_addr; flags interval; auto-merge; elements = { $PRIVATE_V6 } }
@@ -1090,7 +1172,7 @@ EOF
 	# cannot gain a hook after creation, so recreate it when the hook is gone.
 	if ! printf '%s\n' "$out_body" | grep -q 'hook output'; then
 		"$NFT" delete chain inet "$TABLE" output_tcp 2>/dev/null
-		"$NFT" -f - <<EOF
+		nft_apply <<EOF
 table inet $TABLE {
 	chain output_tcp { type nat hook output priority dstnat - 10; policy accept; }
 }
@@ -1106,7 +1188,7 @@ EOF
 		ip6 daddr != @private_v6 meta l4proto tcp redirect to :$REDIR_PORT"
 	fi
 	"$NFT" flush chain inet "$TABLE" output_tcp 2>/dev/null
-	"$NFT" -f - <<EOF
+	nft_apply <<EOF
 table inet $TABLE {
 	chain output_tcp {
 		meta mark $CORE_MARK accept
@@ -1116,6 +1198,8 @@ table inet $TABLE {
 		ip daddr @private_v4 accept
 		ct original ip daddr @private_v4 accept
 		$v6_rules
+		# Bare quotes: this line is inside a heredoc, so \" would be literal.
+		tcp dport $SSH_PORT accept comment "FlClash SSH bypass"
 		tcp dport 53 accept
 		tcp dport $REDIR_PORT accept
 		tcp dport $TPROXY_PORT accept
@@ -1132,6 +1216,10 @@ EOF
 # `nft_acl_rules <tcp|udp>` prints the bypass lines for that chain.
 nft_acl_rules() {
 	local proto="$1" mode ip ip6 mac cidr cidr6 port
+	# Management-plane survival (highest priority bypass): the SSH listener
+	# must never be redirected, including for sessions arriving on a public
+	# WAN address via reverse tunnels. Emit before every other bypass line.
+	echo "$proto dport $SSH_PORT accept comment \"FlClash SSH bypass\""
 	mode=$(acl_mode)
 	if [ "$mode" = "block" ]; then
 		for ip in $(acl_ips); do echo "ip saddr $ip accept"; done
@@ -1169,9 +1257,14 @@ nft_dns_hijack_rules() {
 	mode=$(acl_mode)
 	emit() {
 		local prefix="$1"
+		# Never hijack DNS queries aimed at private/local destinations (LAN
+		# neighbours, another resolver such as AdGuard Home, the router IP).
+		echo "iifname { $LAN_IFS_NFT } $prefix ip daddr @private_v4 accept"
+		echo "iifname { $LAN_IFS_NFT } $prefix ct original ip daddr @private_v4 accept"
 		echo "iifname { $LAN_IFS_NFT } $prefix udp dport 53 redirect to :$dns_port"
 		echo "iifname { $LAN_IFS_NFT } $prefix tcp dport 53 redirect to :$dns_port"
 		if [ "$IPV6_MODE" = "proxy" ]; then
+			echo "iifname { $LAN_IFS_NFT } $prefix ip6 daddr @private_v6 accept"
 			echo "iifname { $LAN_IFS_NFT } $prefix meta nfproto ipv6 udp dport 53 redirect to :$dns_port"
 			echo "iifname { $LAN_IFS_NFT } $prefix meta nfproto ipv6 tcp dport 53 redirect to :$dns_port"
 		fi
@@ -1295,13 +1388,14 @@ nft_on() {
 		$(nft_intercept_rules6 tcp)
 	}"
 		fi
-		if [ "$IPV6_MODE" != "proxy" ]; then
-			# v6 is not taken over in off/direct mode: guard BOTH hooks so a
-			# router-originated or forwarded non-private v6 packet cannot leak
-			# around the v4-only interception. Established replies, loopback,
-			# the core's marked sockets and all private/LAN v6 destinations
-			# (:1, ULA, link-local, multicast) stay untouched — SSH/LuCI and
-			# the router itself are never blocked.
+		if [ "$IPV6_MODE" = "off" ]; then
+			# IPv6 OFF filters AAAA (drop non-private v6) so a v6-only leak
+			# cannot bypass the v4-only interception. Established replies,
+			# loopback, the core's marked sockets and all private/LAN v6
+			# destinations stay untouched — SSH/LuCI and the router survive.
+			# IPv6 DIRECT deliberately emits NO guard: direct mode means IPv6
+			# is passed through untouched, not silently black-holed (the old
+			# `!= proxy` check made direct behave like off and cut IPv6).
 			v6_guard="
 	chain v6_block {
 		type filter hook forward priority filter; policy accept;
@@ -1321,7 +1415,7 @@ nft_on() {
 		ip6 daddr != @private_v6 drop comment \"FlClash IPv6 local leak guard\"
 	}"
 		fi
-		"$NFT" -f - <<EOF
+		nft_apply <<EOF
 table inet $TABLE {
 	set private_v4 { type ipv4_addr; flags interval; elements = { $PRIVATE } }
 	set private_v6 { type ipv6_addr; flags interval; auto-merge; elements = { $PRIVATE_V6 } }

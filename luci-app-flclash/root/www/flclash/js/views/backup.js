@@ -91,7 +91,7 @@
           const name = button.getAttribute('data-restore');
           ui.confirmSheet('恢复备份', '用「' + name + '」覆盖当前配置与订阅？当前数据会先自动备份为 pre-restore 快照。', function () {
             run(function () { return api.backupRestore(name); }, '备份已恢复，内核已重载');
-          }, true);
+          }, true, button);
         });
       });
       ui.$$('[data-del]', list).forEach(function (button) {
@@ -101,7 +101,7 @@
             api.backupDelete(name)
               .then(function () { ui.toast('快照已删除'); return load(); })
               .catch(function (error) { ui.toast('删除失败: ' + error.message, 'error'); });
-          }, true);
+          }, true, button);
         });
       });
     }
@@ -147,7 +147,7 @@
         file.arrayBuffer().then(function (buffer) {
           run(function () { return api.backupUpload(buffer); }, '上传的备份已恢复');
         });
-      }, true);
+      }, true, ui.$('[data-act="upload"]', root));
     });
 
     load();

@@ -1033,7 +1033,16 @@ const methods = {
 	apply: {
 		call: function () {
 			const rc = system('/etc/init.d/flclash reload >/dev/null 2>&1');
-			return (rc == 0) ? { ok: true } : { error: 'service reload failed with exit code ' + rc };
+			if (rc != 0)
+				return { error: 'service reload failed with exit code ' + rc };
+			/* Save&Apply (e.g. the "启用代理" switch) converges the nft rules
+			 * and DNS hand-off, but mihomo keeps already-open connections on
+			 * the old path. Drop stale flows best-effort so the new proxy
+			 * state applies to open browser tabs too. API-down is non-fatal.
+			 * DELETE /connections never touches LAN/SSH (they are bypassed).
+			 */
+			api_request('DELETE', '/connections', null, null);
+			return { ok: true };
 		}
 	},
 
@@ -1334,17 +1343,14 @@ const methods = {
 				return { error: 'invalid connection id' };
 			if (id === 'all') {
 				/* 切换节点后旧长连接还挂在旧节点上：mihomo 的选择只对新连接
-				 * 生效，这里把在途连接全部关掉，流量才会立即改走新节点。 */
-				const list = api_request('GET', '/connections', null, null);
-				const arr = (list && type(list) === 'array') ? list : [];
-				let n = 0;
-				for (const conn of arr) {
-					const cid = conn && conn.id;
-					if (cid && length('' + cid) <= 128)
-						api_request('DELETE', '/connections/' + cid, null, null);
-					n++;
-				}
-				return { ok: true, closed: n };
+				 * 生效，这里一条 DELETE 关掉全部在途连接。api_request 恒返回
+				 * {status,data}，所以成败只按 status 判断。 */
+				const res = api_request('DELETE', '/connections', null, null);
+				if (res.status < 200 || res.status >= 300)
+					return { error: res.error || ('HTTP ' + res.status), status: res.status };
+				const closed = (type(res.data) === 'object' && res.data != null && res.data.closed != null)
+					? res.data.closed : 0;
+				return { ok: true, closed: closed };
 			}
 			return task_result(api_request('DELETE', '/connections/' + id, null, null));
 		}

@@ -81,6 +81,7 @@
     });
 
     ui.$('[data-act="close-all"]', root).addEventListener('click', function () {
+      const trigger = this;
       const list = (ctx.state.connections || []).slice();
       if (!list.length) { ui.toast('当前没有连接'); return; }
       ui.confirmSheet('关闭所有连接', '确定关闭当前 ' + list.length + ' 条连接吗?', function () {
@@ -95,7 +96,7 @@
         }).catch(function (error) {
           ui.toast('关闭失败: ' + error.message, 'error');
         }).then(function () { button.disabled = false; });
-      });
+      }, false, trigger);
     });
 
     render();

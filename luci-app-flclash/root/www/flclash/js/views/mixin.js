@@ -100,7 +100,7 @@
           area.value = area.value.replace(/\s*$/, '') + '\n\n' + SAMPLE;
           dirty = true;
           paintState();
-        });
+        }, false, this);
         return;
       }
       area.value = SAMPLE;

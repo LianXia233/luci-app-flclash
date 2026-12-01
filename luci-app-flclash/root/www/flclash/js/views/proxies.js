@@ -219,7 +219,7 @@
             return;
           }
           if (info.now === name) { ui.toast('已在「' + group + '」选择 ' + name, 'ok'); return; }
-          if (busy) return;
+          if (busy) { ui.toast('节点切换中，请稍候'); return; }
           busy = true;
           node.classList.add('is-pending');
           api.selectProxy(group, name, { requestId: 'ui-' + Date.now() })

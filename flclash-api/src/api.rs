@@ -538,7 +538,6 @@ fn proxy_enabled() -> bool {
 /// The single status model used by `GET /status`, the WebSocket `status`
 /// event and the `snapshot` payload. Everything else is derived from it.
 pub async fn status_payload(st: &AppState) -> Value {
-    let reachable = core_reachable(st).await;
     let mut running = false;
     let mut version = String::new();
     // config.yaml can be megabytes (a big subscription). Keep the flash read
@@ -550,16 +549,27 @@ pub async fn status_payload(st: &AppState) -> Value {
     let mut groups_summary = json!({"count": 0, "timeout": 0, "groups": []});
     let mut stats_conns = 0usize;
 
-    if reachable {
+    // A single /version read does double duty: liveness and the version
+    // string. The old core_reachable() preflight hit this exact endpoint a
+    // second time on every two-second status sample.
+    let ver = ctrl_req(
+        &st.controller,
+        st.secret.as_deref(),
+        "GET",
+        "/version",
+        None,
+        Duration::from_secs(5),
+    )
+    .await;
+    if matches!(&ver, Ok(reply) if reply.status < 500) {
         running = true;
-        // Three independent controller reads: run them concurrently. Sequentially
-        // the worst case was 5+5+10+10s per status sample, and this runs every
-        // two seconds; a slow /proxies stalled the whole dashboard behind it.
+        // Two independent controller reads: run them concurrently. Sequentially
+        // the worst case was 5+10s per status sample, and this runs every two
+        // seconds; a slow /proxies stalled the whole dashboard behind it.
         // The connection count is not fetched here: the connections sampler is
         // its single producer, which removes one /connections request per tick.
-        let (configs, ver, proxies) = tokio::join!(
+        let (configs, proxies) = tokio::join!(
             ctrl_json(st, "GET", "/configs", None, Duration::from_secs(5)),
-            ctrl_json(st, "GET", "/version", None, Duration::from_secs(5)),
             ctrl_json(st, "GET", "/proxies", None, Duration::from_secs(10)),
         );
         if let Ok(data) = configs {
@@ -593,12 +603,15 @@ pub async fn status_payload(st: &AppState) -> Value {
                 cfg.log_level = get_s("log-level").to_string();
             }
         }
-        if let Ok(data) = ver {
-            version = data
-                .get("version")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
+        if let Ok(reply) = &ver {
+            version = serde_json::from_slice::<Value>(&reply.body)
+                .ok()
+                .and_then(|data| {
+                    data.get("version")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
         }
         if let Ok(data) = proxies {
             groups_summary = groups_summary_from(&data);
@@ -939,14 +952,13 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     if group.len() > 256 || name.len() > 256 {
         return fail_json(StatusCode::BAD_REQUEST, "group or name too long");
     }
-    if !core_reachable(&st).await {
-        return core_down();
-    }
     let request_id = data
         .get("requestId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let proxy_map = match ctrl_json(&st, "GET", "/proxies", None, Duration::from_secs(10)).await {
+    // No core_reachable preflight: liveness is decided by the PUT below (one
+    // less 2s round-trip per switch). Keep the selector lookup short as well.
+    let proxy_map = match ctrl_json(&st, "GET", "/proxies", None, Duration::from_secs(3)).await {
         Ok(value) => value
             .get("proxies")
             .and_then(|v| v.as_object())
@@ -963,6 +975,11 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     let path = format!("/proxies/{}", urlencode(&target));
     match req_body(&st, "PUT", &path, &json!({"name": name}).to_string()).await {
         Ok(reply) if reply.status < 400 => {
+            // The core's selector only affects new connections. Close the
+            // in-flight ones synchronously so the new node takes effect for
+            // existing sessions without a second client-initiated request.
+            // Best effort: a failed close must not undo a successful switch.
+            let _ = close_all_connections(&st).await;
             // Push the change to every connected client immediately; the
             // proxy sampler confirms it with a full payload afterwards.
             st.bus.publish_with(
@@ -1049,7 +1066,9 @@ pub async fn proxies_group_delay(State(st): State<Arc<AppState>>, body: Bytes) -
     // group, so the LuCI/WebUI "整组测速" filled just one row (and looked
     // broken). Fall back to the group's member list and probe the missing
     // nodes individually, then merge into the same {name: delay} shape.
-    let native = req(&st, "GET", &path).await;
+    // These two probes are independent: run them concurrently instead of
+    // paying native timeout + member-list timeout back to back.
+    let (native, members) = tokio::join!(req(&st, "GET", &path), group_member_names(&st, group));
     let mut delays = match &native {
         Ok(reply) => serde_json::from_slice::<Value>(&reply.body)
             .ok()
@@ -1058,7 +1077,6 @@ pub async fn proxies_group_delay(State(st): State<Arc<AppState>>, body: Bytes) -
     }
     .unwrap_or_default();
 
-    let members = group_member_names(&st, group).await;
     let mut pending: Vec<String> = members
         .into_iter()
         .filter(|name| !delays.contains_key(name))
@@ -1129,6 +1147,51 @@ pub async fn connections(State(st): State<Arc<AppState>>) -> Response {
     ok_json(connections_payload(&st).await)
 }
 
+/// Close every in-flight connection so a freshly selected node takes effect
+/// for existing long-lived connections too (mihomo's selector is new-conn only).
+/// mihomo exposes a single `DELETE /connections` for this; sing-box's Clash
+/// API may only support per-id deletes, hence the bounded list fallback.
+async fn close_all_connections(st: &AppState) -> Result<usize, String> {
+    // Official mihomo endpoint: one request, no GET round-trip first.
+    if let Ok(reply) = req(st, "DELETE", "/connections").await {
+        if reply.status < 400 {
+            let closed = serde_json::from_slice::<Value>(&reply.body)
+                .ok()
+                .and_then(|v| v.get("closed").and_then(|c| c.as_u64()))
+                .unwrap_or(0) as usize;
+            return Ok(closed);
+        }
+    }
+    // Fallback: enumerate then delete in bounded batches (8 at a time).
+    // mihomo returns {"connections":[...]}, some cores return a bare array.
+    let list = ctrl_json(st, "GET", "/connections", None, Duration::from_secs(10)).await?;
+    let ids: Vec<String> = list
+        .get("connections")
+        .and_then(|v| v.as_array())
+        .or_else(|| list.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|conn| conn.get("id").and_then(|v| v.as_str()))
+                .filter(|cid| !cid.is_empty() && cid.len() <= 128)
+                .map(|cid| cid.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut closed = 0usize;
+    for batch in ids.chunks(8) {
+        let deletes = batch.iter().map(|cid| {
+            let path = format!("/connections/{}", urlencode(cid));
+            async move { matches!(req(st, "DELETE", &path).await, Ok(reply) if reply.status < 400) }
+        });
+        closed += futures_util::future::join_all(deletes)
+            .await
+            .into_iter()
+            .filter(|ok| *ok)
+            .count();
+    }
+    Ok(closed)
+}
+
 pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     if id.is_empty() {
         return fail_json(StatusCode::BAD_REQUEST, "missing id");
@@ -1139,27 +1202,10 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
     if id == "all" {
         /* 切换节点只对新连接生效：在途的长连接仍走旧节点，调用方要求全部
          * 关闭后，流量才会立即改走新选的节点。 */
-        let list = match ctrl_json(&st, "GET", "/connections", None, Duration::from_secs(10)).await {
-            Ok(v) => v,
-            Err(err) => return bad_gateway(&err),
+        return match close_all_connections(&st).await {
+            Ok(closed) => ok_json(json!({ "ok": true, "closed": closed })),
+            Err(err) => bad_gateway(&err),
         };
-        let Some(arr) = list.as_array() else {
-            return bad_gateway("controller returned an unexpected /connections payload");
-        };
-        let mut closed = 0usize;
-        for conn in arr {
-            let Some(cid) = conn.get("id").and_then(|v| v.as_str()) else { continue };
-            if cid.is_empty() || cid.len() > 128 {
-                continue;
-            }
-            let path = format!("/connections/{}", urlencode(cid));
-            if let Ok(reply) = req(&st, "DELETE", &path).await {
-                if reply.status < 400 {
-                    closed += 1;
-                }
-            }
-        }
-        return ok_json(json!({ "ok": true, "closed": closed }));
     }
     let path = format!("/connections/{}", urlencode(&id));
     match req(&st, "DELETE", &path).await {
@@ -1512,8 +1558,23 @@ pub async fn proxy_status(State(st): State<Arc<AppState>>) -> Response {
     }))
 }
 
+/// After a proxy state change the nft rules and DNS hand-off only affect NEW
+/// flows. mihomo keeps established connections alive, so a browser tab opened
+/// before takeover keeps using the old (direct / stale-node) path. Drop every
+/// in-flight connection best-effort so the new state takes effect immediately.
+/// This never fails the parent operation: the rules/DNS convergence already
+/// succeeded, and a core that is stopping simply has nothing to close.
+async fn drop_stale_connections_after_switch(st: &AppState) {
+    let closed = close_all_connections(st).await.unwrap_or(0);
+    st.bus.publish(
+        "system",
+        "system.proxy",
+        json!({"staleConnectionsClosed": closed}),
+    );
+}
+
 pub async fn proxy_toggle(
-    State(_st): State<Arc<AppState>>,
+    State(st): State<Arc<AppState>>,
     Path(action): Path<String>,
 ) -> Response {
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
@@ -1529,6 +1590,11 @@ pub async fn proxy_toggle(
         .await;
     match output {
         Ok(out) if out.status.success() => {
+            // Takeover on/off has converged (dns_on/dns_off included). Now make
+            // it visible to already-open browser connections as well.
+            drop_stale_connections_after_switch(&st).await;
+            st.bus.publish("system", "system.proxy", json!({"action": action}));
+            crate::loops::refresh_snapshot(&st).await;
             // The helper owns the live state ("on"/"tun"/"off"). Do not
             // overwrite a successful TUN convergence with a generic "on".
             ok_json(json!({"ok": true, "action": action}))
@@ -1579,6 +1645,9 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
         .await;
     match output {
         Ok(out) if out.status.success() => {
+            // Mode change (including off) converged DNS + nft rules. Clear
+            // in-flight connections so the new mode applies to open tabs too.
+            drop_stale_connections_after_switch(&st).await;
             st.bus.publish(
                 "system",
                 "system.proxy",
@@ -2104,6 +2173,29 @@ pub async fn profile_raw_put(
     if !path.is_file() {
         return fail_json(StatusCode::NOT_FOUND, "配置不存在");
     }
+    // The raw editor may receive a native sing-box config. The stored profile
+    // is mihomo YAML (the source of truth for both cores), so translate it
+    // back first and let the existing validate / preflight / derive / write
+    // chain operate on that YAML. Non-JSON input is untouched.
+    let trimmed = text.trim();
+    let converted = if trimmed.starts_with('{')
+        && serde_json::from_str::<Value>(trimmed)
+            .map(|v| v.get("outbounds").and_then(|o| o.as_array()).is_some())
+            .unwrap_or(false)
+    {
+        match crate::singbox::to_clash_yaml(trimmed) {
+            Ok(yaml) => Some(yaml),
+            Err(err) => {
+                return fail_json(
+                    StatusCode::BAD_REQUEST,
+                    &format!("sing-box JSON 转换失败: {err}"),
+                )
+            }
+        }
+    } else {
+        None
+    };
+    let text = converted.as_deref().unwrap_or(text);
     let check = crate::mixin::validate_payload(text);
     if !check["ok"].as_bool().unwrap_or(false) {
         return (

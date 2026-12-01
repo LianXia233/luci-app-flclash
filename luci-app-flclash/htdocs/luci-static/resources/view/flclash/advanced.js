@@ -131,7 +131,8 @@ function renderDnsPanel() {
 			fc.notifyOk(_('DNS advanced settings saved.'));
 			dom.content(result, '');
 		}).catch((error) => {
-			dom.content(result, E('p', {}, error.message));
+			dom.content(result, '');
+			fc.notifyError(error);
 		});
 	}
 
@@ -329,19 +330,28 @@ function renderBackupPanel() {
 					E('button', {
 						'class': 'btn cbi-button cbi-button-positive',
 						'click': ui.createHandlerFn(controller, () =>
-							ui.confirm(_('Restore snapshot'), _('The current config is snapshotted before restoring “%s”. Continue?').format(snap.name), () => {
-								fc.run(fc.restoreSnapshot, { name: snap.name }, 240000)
-									.then(() => { fc.notifyOk(_('Snapshot restored.')); return refresh(); })
-									.catch(fc.notifyError);
-							}))
+							fc.confirmBubble(_('Restore snapshot'),
+								_('The current config is snapshotted before restoring “%s”. Continue?').format(snap.name),
+								{ key: 'snapshot-restore:' + snap.name, confirmLabel: _('Restore') })
+								.then((ok) => {
+									if (!ok)
+										return;
+									return fc.run(fc.restoreSnapshot, { name: snap.name }, 240000)
+										.then(() => { fc.notifyOk(_('Snapshot restored.')); return refresh(); })
+										.catch(fc.notifyError);
+								}))
 					}, [ _('Restore') ]),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-negative',
 						'click': ui.createHandlerFn(controller, () =>
-							ui.confirm(_('Delete snapshot'), _('Delete “%s”?').format(snap.name), () => {
-								fc.run(fc.deleteSnapshot, { name: snap.name })
-									.then(refresh).catch(fc.notifyError);
-							}))
+							fc.confirmBubble(_('Delete snapshot'), _('Delete “%s”?').format(snap.name),
+								{ key: 'snapshot-delete:' + snap.name, danger: true, confirmLabel: _('Delete') })
+								.then((ok) => {
+									if (!ok)
+										return;
+									return fc.run(fc.deleteSnapshot, { name: snap.name })
+										.then(refresh).catch(fc.notifyError);
+								}))
 					}, [ _('Delete') ])
 				])
 			])

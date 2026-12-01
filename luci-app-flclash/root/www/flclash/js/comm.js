@@ -467,6 +467,10 @@ window.FlClashComm = (function () {
     }
   }
 
+  /* A gap snapshot can arrive on every quick reconnect; keep the "resynced"
+   * toast occasional instead of repeating it on each short drop. */
+  let lastGapToast = 0;
+
   function applySnapshot(data) {
     if (data.status) applyStatus(data.status);
     if (data.proxies) state.proxies = data.proxies;
@@ -481,7 +485,10 @@ window.FlClashComm = (function () {
     emit('profiles');
     emit('tasks');
     emit('meta');
-    if (data.reason === 'gap' && window.FlClashUI) window.FlClashUI.toast('实时数据已重新同步', 'ok');
+    if (data.reason === 'gap' && window.FlClashUI && Date.now() - lastGapToast > 60000) {
+      lastGapToast = Date.now();
+      window.FlClashUI.toast('实时数据已重新同步', 'ok');
+    }
   }
 
   function applyTraffic(traffic) {

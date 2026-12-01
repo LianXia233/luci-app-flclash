@@ -9,6 +9,7 @@
 'require baseclass';
 'require rpc';
 'require ui';
+'require dom';
 
 function decl(method, params, opts) {
 	const spec = {
@@ -187,29 +188,65 @@ function taskError(res) {
 	return msg ? _(msg) : null;
 }
 
+/* In-flight waiters are tracked so navigation can stop them. LuCI keeps view
+ * instances alive after a page change; without this a 3–5 minute task kept
+ * polling (and could notify) long after the user left the page. */
+const activeWaiters = new Set();
+
 function waitTask(id, timeout) {
-	const deadline = Date.now() + (timeout || 180000);
-	return new Promise((resolve, reject) => {
+	/* Never poll for longer than five minutes, whatever a caller asks for. */
+	const deadline = Date.now() + Math.min(Number(timeout) || 180000, 300000);
+	let timer = null, settled = false, rejectFn = null;
+	const waiter = {
+		cancel: function () {
+			const error = new Error(_('Navigation cancelled the task.'));
+			error.flclashCancelled = true;
+			finish(rejectFn, error);
+		}
+	};
+
+	function finish(fn, value) {
+		if (settled)
+			return;
+		settled = true;
+		if (timer) {
+			window.clearTimeout(timer);
+			timer = null;
+		}
+		activeWaiters.delete(waiter);
+		if (fn)
+			fn(value);
+	}
+
+	activeWaiters.add(waiter);
+	const promise = new Promise((resolve, reject) => {
+		rejectFn = reject;
 		const tick = () => {
 			callers.getTask({ id: id }).then((task) => {
+				if (settled)
+					return;
 				if (task == null)
-					return reject(new Error(_('The task does not exist.')));
+					return finish(reject, new Error(_('The task does not exist.')));
 				if (task.error && !task.state)
-					return reject(new Error(task.error));
+					return finish(reject, new Error(task.error));
 				const state = task.state || task.status;
-				if (state === 'done' || state === 'success') {
-					return resolve(task.result !== undefined ? task.result : task);
-				}
-				if (state === 'failed' || task.error) {
-					return reject(new Error(task.error || _('The task failed.')));
-				}
+				if (state === 'done' || state === 'success')
+					return finish(resolve, task.result !== undefined ? task.result : task);
+				if (state === 'failed' || task.error)
+					return finish(reject, new Error(task.error || _('The task failed.')));
 				if (Date.now() > deadline)
-					return reject(new Error(_('Timed out waiting for the task.')));
-				window.setTimeout(tick, 1200);
-			}).catch(reject);
+					return finish(reject, new Error(_('Timed out waiting for the task.')));
+				timer = window.setTimeout(tick, 1200);
+			}).catch((error) => finish(reject, error));
 		};
 		tick();
 	});
+	promise.cancel = waiter.cancel;
+	return promise;
+}
+
+function cancelAllTasks() {
+	activeWaiters.forEach((waiter) => waiter.cancel());
 }
 
 /* Run a caller that may answer synchronously or with { taskId }. */
@@ -224,10 +261,170 @@ function run(caller, params, timeout) {
 	});
 }
 
+/* ---------------------------------------------------------------- bubbles
+ * One fixed container shared by every view. A bubble never reflows the page
+ * (the old inline banners did) and never stacks up from a 5 s poll: a bubble
+ * with the same `key` is updated in place, the list is capped, and every
+ * bubble can be dismissed by hand. */
+const BUBBLE_LIMIT = 4;
+const bubbleItems = [];
+const bubbleByKey = Object.create(null);
+let bubbleContainer = null;
+
+function bubbleRoot() {
+	if (bubbleContainer && bubbleContainer.parentNode)
+		return bubbleContainer;
+	bubbleContainer = E('div', { 'class': 'flclash-bubbles', 'role': 'region', 'aria-label': _('Notifications') });
+	document.body.appendChild(bubbleContainer);
+	return bubbleContainer;
+}
+
+function closeBubble(key) {
+	if (key) {
+		if (bubbleByKey[key])
+			bubbleByKey[key].close();
+		return;
+	}
+	bubbleItems.slice().forEach((item) => item.close());
+}
+
+function showBubble(message, type, opts) {
+	opts = opts || {};
+	const key = opts.key || null;
+	if (key && bubbleByKey[key]) {
+		bubbleByKey[key].update(message, type, opts);
+		return bubbleByKey[key];
+	}
+
+	const el = E('div', { 'class': 'flclash-bubble' });
+	const handle = {
+		element: el,
+		key: key,
+		result: null,
+		closed: false,
+		timer: null,
+		onClose: null,
+		close: function () {
+			if (handle.closed)
+				return;
+			handle.closed = true;
+			if (handle.timer) {
+				window.clearTimeout(handle.timer);
+				handle.timer = null;
+			}
+			if (el.parentNode)
+				el.parentNode.removeChild(el);
+			const i = bubbleItems.indexOf(handle);
+			if (i >= 0)
+				bubbleItems.splice(i, 1);
+			if (key && bubbleByKey[key] === handle)
+				delete bubbleByKey[key];
+			const cb = handle.onClose;
+			handle.onClose = null;
+			if (cb)
+				cb();
+		},
+		update: function (msg, kind, o) {
+			o = o || {};
+			kind = kind || type || 'info';
+			el.className = 'flclash-bubble flclash-bubble-' + kind +
+				(o.actions && o.actions.length ? ' flclash-bubble-form' : '');
+			const body = E('div', { 'class': 'flclash-bubble-body' });
+			if (o.title)
+				body.appendChild(E('strong', { 'class': 'flclash-bubble-title' }, o.title));
+			if (msg != null && msg !== '') {
+				body.appendChild(E('div', { 'class': 'flclash-bubble-message' },
+					(typeof msg === 'string' || typeof msg === 'number') ? String(msg) : msg));
+			}
+			(o.content || []).forEach((node) => { if (node) body.appendChild(node); });
+			if (o.actions && o.actions.length) {
+				const bar = E('div', { 'class': 'flclash-bubble-actions' });
+				o.actions.forEach((action) => {
+					bar.appendChild(E('button', {
+						'class': 'btn cbi-button ' + (action.cls || ''),
+						'click': (ev) => {
+							ev.preventDefault();
+							if (action.click)
+								action.click(handle);
+						}
+					}, [ action.label ]));
+				});
+				body.appendChild(bar);
+			}
+			dom.content(el, [
+				body,
+				E('button', {
+					'class': 'flclash-bubble-close',
+					'title': _('Close'),
+					'aria-label': _('Close'),
+					'click': (ev) => { ev.preventDefault(); handle.close(); }
+				}, [ '×' ])
+			]);
+			handle.onClose = o.onClose || null;
+			if (handle.timer) {
+				window.clearTimeout(handle.timer);
+				handle.timer = null;
+			}
+			/* Interactive bubbles stay until answered; plain notices expire. */
+			const ms = o.timeout != null ? o.timeout
+				: ((o.actions && o.actions.length) ? 0 : (kind === 'error' ? 9000 : 6000));
+			if (ms > 0)
+				handle.timer = window.setTimeout(handle.close, ms);
+		}
+	};
+
+	bubbleRoot().appendChild(el);
+	bubbleItems.push(handle);
+	if (key)
+		bubbleByKey[key] = handle;
+	handle.update(message, type, opts);
+	/* Drop transient notices first; keyed/status bubbles are kept longer. */
+	while (bubbleItems.length > BUBBLE_LIMIT) {
+		const oldest = bubbleItems.find((item) => item !== handle && !item.key) || bubbleItems[0];
+		oldest.close();
+	}
+	return handle;
+}
+
+/* Promise-returning confirmation bubble. Used wherever ui.confirm() used to
+ * block the page; cancelling or dismissing resolves false. */
+function confirmBubble(title, message, opts) {
+	opts = opts || {};
+	const key = opts.key || ('confirm:' + title + ':' + String(message));
+	const existing = bubbleByKey[key];
+	if (existing && existing.result)
+		return existing.result;
+
+	let settle;
+	const result = new Promise((resolve) => { settle = resolve; });
+	let handle;
+	handle = showBubble(message, opts.danger ? 'error' : 'info', {
+		key: key,
+		title: title,
+		timeout: 0,
+		actions: [
+			{ label: opts.cancelLabel || _('Cancel'), cls: '', click: () => { settle(false); handle.close(); } },
+			{ label: opts.confirmLabel || _('OK'),
+				cls: opts.danger ? 'cbi-button-negative' : 'cbi-button-positive',
+				click: () => { settle(true); handle.close(); } }
+		],
+		onClose: () => settle(false)
+	});
+	handle.result = result;
+	return result;
+}
+
+/* LuCI keeps view instances alive after navigation. Stop in-flight tasks and
+ * drop pending bubbles so neither leaks into the next page. */
+window.addEventListener('hashchange', () => {
+	cancelAllTasks();
+	closeBubble();
+});
+
 function openWebui() {
 	return Promise.resolve(callers.webuiToken()).then((res) => {
 		if (!res || res.code !== 0) {
-			ui.addNotification(null, E('p', {}, (res && res.error) || _('Failed to mint a jump token.')), 'error');
+			notifyError((res && res.error) || _('Failed to mint a jump token.'));
 			return;
 		}
 		const host = window.location.hostname;
@@ -238,11 +435,13 @@ function openWebui() {
 }
 
 function notifyError(error) {
-	ui.addNotification(null, E('p', {}, error && error.message ? error.message : String(error)), 'error');
+	if (error && error.flclashCancelled)
+		return;
+	showBubble(error && error.message ? error.message : String(error), 'error');
 }
 
 function notifyOk(message) {
-	ui.addNotification(null, E('p', {}, message), 'info');
+	showBubble(message, 'success');
 }
 
 function stateChip(text, level) {
@@ -316,5 +515,10 @@ return baseclass.extend({
 	textToList: textToList,
 	notifyError: notifyError,
 	notifyOk: notifyOk,
+	showBubble: showBubble,
+	notifyBubble: showBubble,
+	closeBubble: closeBubble,
+	confirmBubble: confirmBubble,
+	cancelAllTasks: cancelAllTasks,
 	stateChip: stateChip
 });

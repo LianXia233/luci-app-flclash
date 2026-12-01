@@ -96,80 +96,49 @@ return view.extend({
 		]);
 
 		const controller = this;
+		const busyButtons = [];
 
-		/* Backend failures surface as a floating bubble, not an inline block:
-		 * the inline banner pushed the toolbar and table down on every failed
-		 * poll. It is also not a toast per poll — this page refreshes every
-		 * 10 s — so one bubble stays visible until the API recovers or the
-		 * user dismisses it. Explicit actions still raise a toast. */
+		/* Backend failures use the shared fixed-position bubble: no inline
+		 * banner reflow and no toast per 10 s poll. One bubble is updated in
+		 * place until the API recovers or the user dismisses it. */
 		let apiDismissed = false;
-		const apiNotice = E('div', {
-			'class': 'flclash-api-bubble',
-			'role': 'status',
-			'style': 'display:none'
-		});
-
-		function hideApiNotice() {
-			apiNotice.style.display = 'none';
-		}
-
 		function paintApiNotice(res) {
 			state.error = (res && res.error) ? res : null;
 			if (!state.error) {
+				fc.closeBubble('flclash-api');
 				apiDismissed = false;
-				hideApiNotice();
 				return;
 			}
-			if (apiDismissed) {
-				hideApiNotice();
+			if (apiDismissed)
 				return;
-			}
 			const down = state.error.api_down || /is not running/i.test(state.error.error || '');
-			dom.content(apiNotice, [
-				E('div', { 'class': 'flclash-api-bubble-body' }, [
-					E('strong', {}, _('Cannot reach flclash-api.')),
-					E('div', {}, down
-						? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
-						: _('The backend is busy or restarting. The list refreshes automatically.')),
-					E('div', { 'class': 'flclash-api-bubble-actions' }, [
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': ui.createHandlerFn(controller, () => {
-								apiDismissed = false;
-								return refresh(true);
-							})
-						}, [ _('Retry') ])
-					])
-				]),
-				E('button', {
-					'class': 'flclash-api-bubble-close',
-					'title': _('Close'),
-					'aria-label': _('Close'),
-					'click': (ev) => {
-						ev.preventDefault();
-						apiDismissed = true;
-						hideApiNotice();
-					}
-				}, [ '×' ])
-			]);
-			apiNotice.style.display = '';
+			fc.showBubble(down
+				? _('The control service is stopped. It is started automatically; if this persists, open the Status page and press "Restart service".')
+				: _('The backend is busy or restarting. The list refreshes automatically.'), 'error', {
+				key: 'flclash-api',
+				title: _('Cannot reach flclash-api.'),
+				timeout: 0,
+				actions: [ {
+					label: _('Retry'),
+					cls: '',
+					click: (handle) => { handle.close(); apiDismissed = false; return refresh(); }
+				} ],
+				onClose: () => { apiDismissed = true; }
+			});
 		}
 
 		/* 顶部切换配置：下拉只负责选择，点“应用”才真正切换，符合 LuCI
 		 * “改动靠保存/应用提交”的约定（这里是一个显式的动作按钮）。 */
 		const activeSelect = E('select', { 'class': 'cbi-input-select' });
-		const activeApplyBtn = E('button', {
-			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(controller, () => {
-				const id = activeSelect.value;
-				if (!id)
-					return Promise.resolve(fc.notifyError(_('请先选择一个配置。')));
-				const profile = state.profiles.find((p) => p.id === id);
-				if (profile && profile.active)
-					return Promise.resolve(fc.notifyOk(_('该配置已在运行。')));
-				return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'));
-			})
-		}, [ _('应用') ]);
+		const activeApplyBtn = actionButton(_('应用'), 'cbi-button-action', () => {
+			const id = activeSelect.value;
+			if (!id)
+				return Promise.resolve(fc.notifyError(_('请先选择一个配置。')));
+			const profile = state.profiles.find((p) => p.id === id);
+			if (profile && profile.active)
+				return Promise.resolve(fc.notifyOk(_('该配置已在运行。')));
+			return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'));
+		});
 
 		function paintActive() {
 			const options = [ E('option', { 'value': '', 'selected': state.profiles.some((p) => p.active) ? null : 'selected' }, _('— none —')) ];
@@ -182,10 +151,21 @@ return view.extend({
 			dom.content(activeSelect, options);
 		}
 
+		function setBusyButtons(busy) {
+			for (const btn of busyButtons) {
+				if (!btn.isConnected)
+					continue;
+				btn.disabled = busy;
+				dom.content(btn, busy ? _('Working…') : btn._label);
+			}
+		}
+
 		function runAction(fn, okMessage, recheck) {
 			if (state.busy)
 				return Promise.resolve();
 			state.busy = true;
+			paint();
+			setBusyButtons(true);
 
 			/* Re-read the list after the action settles. Imports also get a
 			 * second pass after a short pause: the task is reported done as
@@ -203,30 +183,48 @@ return view.extend({
 					fc.notifyOk(okMessage);
 				return settled();
 			}).catch((error) => {
-				fc.notifyError(error);
+				/* A stopped backend already has the persistent API bubble. */
+				if (!/is not running|api_down/i.test((error && error.message) || String(error)))
+					fc.notifyError(error);
 				return refresh();
 			}).finally(() => {
 				state.busy = false;
+				paint();
+				setBusyButtons(false);
 			});
 		}
 
 		function button(label, style) {
-			return E('button', {
+			const btn = E('button', {
 				'class': 'btn cbi-button ' + (style || ''),
+				'disabled': state.busy ? 'disabled' : null,
 				'click': ui.createHandlerFn(controller, (ev) => {
 					ev.preventDefault();
 					return ev.currentTarget._handler();
 				})
-			}, [ label ]);
+			}, [ state.busy ? _('Working…') : label ]);
+			btn._label = label;
+			return btn;
 		}
 
 		function actionButton(label, style, handler) {
 			const btn = button(label, style);
 			btn._handler = handler;
+			busyButtons.push(btn);
 			return btn;
 		}
 
+		let lastPaintSig = null;
 		function paint() {
+			/* The 10 s poll must not replace a button the user is clicking. */
+			const sig = JSON.stringify([ state.busy, state.profiles.map((p) => [
+				p.id, p.name, p.active, p.type, p.url, p.updatedAt, p.expireDays,
+				p.proxies, p.groups, p.rules, p.interval, p.singboxReady,
+				p.used, p.total, p.usedShare
+			]) ]);
+			if (sig === lastPaintSig)
+				return;
+			lastPaintSig = sig;
 			const rows = [];
 			for (const profile of state.profiles) {
 				const active = !!profile.active;
@@ -265,12 +263,10 @@ return view.extend({
 			paintActive();
 		}
 
-		function refresh(toast) {
+		function refresh() {
 			return Promise.resolve(fc.profiles()).then((res) => {
 				if (res && res.error) {
 					paintApiNotice(res);
-					if (toast)
-						fc.notifyError(res.error);
 					return;
 				}
 				paintApiNotice(null);
@@ -278,19 +274,40 @@ return view.extend({
 				paint();
 			}).catch((error) => {
 				paintApiNotice({ error: (error && error.message) || String(error) });
-				if (toast)
-					fc.notifyError(error);
 			});
 		}
 
 		function formField(label, control) {
 			/* LuCI's default .cbi-value-title is floated; without a field
 			 * wrapper the next label is pulled onto the same row as the
-			 * previous input. Keep every modal field in its own block. */
+			 * previous input. Keep every bubble field in its own block. */
 			return E('div', { 'class': 'flclash-field' }, [
 				E('label', { 'class': 'flclash-field-label' }, label),
 				control
 			]);
+		}
+
+		/* Lightweight form inside a bubble instead of ui.showModal(): the rest
+		 * of the page stays visible and clickable while the form is open. */
+		function bubbleForm(title, content, actions, key) {
+			let handle;
+			handle = fc.showBubble(null, 'info', {
+				key: key,
+				title: title,
+				timeout: 0,
+				content: content,
+				actions: actions.map((action) => ({
+					label: action.label,
+					cls: action.cls || '',
+					click: () => {
+						if (!action.keepOpen && handle)
+							handle.close();
+						if (action.click)
+							action.click(handle);
+					}
+				}))
+			});
+			return handle;
 		}
 
 		/* Clash clients register clash://install-config?url=... as a one-click
@@ -329,28 +346,22 @@ return view.extend({
 		function openImport() {
 			const urlInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'placeholder': 'https://… or ss:// vmess:// trojan:// hysteria2:// …' });
 			const uaInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'placeholder': 'clash.meta/v1.19.0' });
-			ui.showModal(_('Import profile'), [
-				E('div', { 'class': 'cbi-section flclash-import-form' }, [
+			bubbleForm(_('Import profile'), [
+				E('div', { 'class': 'flclash-import-form' }, [
 					formField(_('Subscription URL or share link'), urlInput),
-					formField(_('User-Agent (optional)'), uaInput),
-					E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+					formField(_('User-Agent (optional)'), uaInput)
 				]),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': ui.createHandlerFn(controller, () => {
-							const url = unwrapInstallLink(urlInput.value);
-							if (!url)
-								return;
-							ui.hideModal();
-							runAction(() => importRequest(url, uaInput.value.trim()),
-								_('Profile imported.'), true);
-						})
-					}, _('Import'))
-				])
-			]);
+				E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+			], [
+				{ label: _('Cancel') },
+				{ label: _('Import'), cls: 'cbi-button-positive', click: () => {
+					const url = unwrapInstallLink(urlInput.value);
+					if (!url)
+						return fc.notifyError(_('Enter a subscription URL or share link first.'));
+					return runAction(() => importRequest(url, uaInput.value.trim()),
+						_('Profile imported.'), true);
+				} }
+			], 'profile-import');
 		}
 
 		function openImportLocal() {
@@ -394,30 +405,24 @@ return view.extend({
 				loadFile(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]);
 			});
 
-			ui.showModal(_('Import local profile'), [
+			bubbleForm(_('Import local profile'), [
 				E('div', { 'class': 'flclash-import-form' }, [
 					formField(_('Name'), nameInput),
 					formField(_('Choose a local file'), fileInput),
 					fileNote,
-					formField(_('Content'), textArea),
-					E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+					formField(_('Content'), textArea)
 				]),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': ui.createHandlerFn(controller, () => {
-							const text = textArea.value;
-							if (!text.trim())
-								return;
-							ui.hideModal();
-							runAction(() => fc.run(fc.importLocalProfile, { name: nameInput.value.trim() || 'local', text: text }, 240000),
-								_('Local profile saved.'));
-						})
-					}, _('Save'))
-				])
-			]);
+				E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+			], [
+				{ label: _('Cancel') },
+				{ label: _('Save'), cls: 'cbi-button-positive', click: () => {
+					const text = textArea.value;
+					if (!text.trim())
+						return fc.notifyError(_('Pick a file or paste the profile content first.'));
+					return runAction(() => fc.run(fc.importLocalProfile, { name: nameInput.value.trim() || 'local', text: text }, 240000),
+						_('Local profile saved.'));
+				} }
+			], 'profile-import-local');
 		}
 
 		function openEdit(profile) {
@@ -427,37 +432,30 @@ return view.extend({
 			const timeoutInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 5, 'max': 300, 'value': profile.timeout || 45 });
 			const retryInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'max': 5, 'value': profile.retry || 0 });
 			const intervalInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'value': Math.round((profile.interval || 0) / 60) });
-			ui.showModal(_('Edit profile'), [
-				E('div', { 'class': 'cbi-section flclash-import-form' }, [
+			bubbleForm(_('Edit profile'), [
+				E('div', { 'class': 'flclash-import-form' }, [
 					formField(_('Name'), nameInput),
 					formField(_('Subscription URL'), urlInput),
 					formField(_('User-Agent'), uaInput),
 					formField(_('Download timeout (s)'), timeoutInput),
 					formField(_('Retries'), retryInput),
 					formField(_('Auto update (minutes, 0 = off)'), intervalInput)
-				]),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': ui.createHandlerFn(controller, () => {
-							ui.hideModal();
-							runAction(() => fc.run(fc.patchProfile, {
-								id: profile.id,
-								patch: {
-									name: nameInput.value.trim(),
-									url: urlInput.value.trim(),
-									userAgent: uaInput.value.trim(),
-									timeout: Number(timeoutInput.value) || 45,
-									retry: Number(retryInput.value) || 0,
-									interval: Math.max(0, Number(intervalInput.value) || 0) * 60
-								}
-							}), _('Profile updated.'));
-						})
-					}, _('Save'))
 				])
-			]);
+			], [
+				{ label: _('Cancel') },
+				{ label: _('Save'), cls: 'cbi-button-positive', click: () =>
+					runAction(() => fc.run(fc.patchProfile, {
+						id: profile.id,
+						patch: {
+							name: nameInput.value.trim(),
+							url: urlInput.value.trim(),
+							userAgent: uaInput.value.trim(),
+							timeout: Number(timeoutInput.value) || 45,
+							retry: Number(retryInput.value) || 0,
+							interval: Math.max(0, Number(intervalInput.value) || 0) * 60
+						}
+					}), _('Profile updated.')) }
+			], 'profile-edit:' + profile.id);
 		}
 
 		function openRaw(profile) {
@@ -466,54 +464,38 @@ return view.extend({
 			L.resolveDefault(fc.profileRaw({ id: profile.id }), { text: '' }).then((res) => {
 				area.value = (res && res.text) || '';
 			});
-			ui.showModal(_('Edit YAML — %s').format(profile.name || profile.id), [
+			bubbleForm(_('Edit YAML — %s').format(profile.name || profile.id), [
 				area,
-				result,
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Close')),
-					' ',
-					E('button', {
-						'class': 'btn',
-						'click': ui.createHandlerFn(controller, () => {
-							const text = area.value;
-							L.resolveDefault(fc.validateConfig({ text: text }), {}).then((res) => {
-								const base = (res && res.base) || {};
-								dom.content(result, E('div', {}, [
-									E('strong', {}, base.ok ? _('Validation passed.') : _('Validation failed.')),
-									(base.errors && base.errors.length) ? E('ul', {}, base.errors.map((e) => E('li', {}, e))) : ''
-								]));
-							});
-						})
-					}, _('Validate')),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': ui.createHandlerFn(controller, () => {
-							const text = area.value;
-							ui.hideModal();
-							runAction(() => fc.run(fc.saveProfileRaw, { id: profile.id, text: text }, 240000),
-								_('Profile saved.'));
-						})
-					}, _('Save & Apply'))
-				])
-			]);
+				result
+			], [
+				{ label: _('Close') },
+				{ label: _('Validate'), keepOpen: true, click: () => {
+					const text = area.value;
+					L.resolveDefault(fc.validateConfig({ text: text }), {}).then((res) => {
+						const base = (res && res.base) || {};
+						dom.content(result, E('div', {}, [
+							E('strong', {}, base.ok ? _('Validation passed.') : _('Validation failed.')),
+							(base.errors && base.errors.length) ? E('ul', {}, base.errors.map((e) => E('li', {}, e))) : ''
+						]));
+					});
+				} },
+				{ label: _('Save & Apply'), cls: 'cbi-button-positive', click: () =>
+					runAction(() => fc.run(fc.saveProfileRaw, { id: profile.id, text: area.value }, 240000),
+						_('Profile saved.')) }
+			], 'profile-raw:' + profile.id);
 		}
 
 		function confirmDelete(profile) {
-			ui.showModal(_('Delete profile'), [
-				E('p', {}, _('Delete “%s”? The file is removed from the device.').format(profile.name || profile.id)),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
-					' ',
-					E('button', {
-						'class': 'btn cbi-button cbi-button-negative',
-						'click': ui.createHandlerFn(controller, () => {
-							ui.hideModal();
-							runAction(() => fc.run(fc.deleteProfile, { id: profile.id }), _('Profile deleted.'));
-						})
-					}, _('Delete'))
-				])
-			]);
+			return fc.confirmBubble(_('Delete profile'),
+				_('Delete “%s”? The file is removed from the device.').format(profile.name || profile.id), {
+					key: 'profile-delete:' + profile.id,
+					danger: true,
+					cancelLabel: _('Cancel'),
+					confirmLabel: _('Delete')
+				}).then((ok) => {
+				if (ok)
+					return runAction(() => fc.run(fc.deleteProfile, { id: profile.id }), _('Profile deleted.'));
+			});
 		}
 
 		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
@@ -524,7 +506,7 @@ return view.extend({
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
 			}, _('Update all')),
-			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh(true)) }, _('Refresh'))
+			E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh()) }, _('Refresh'))
 			]),
 			E('span', { 'class': 'flclash-fill' }),
 			countLabel
@@ -539,7 +521,6 @@ return view.extend({
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
 				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
-			apiNotice,
 			E('div', { 'class': 'flclash-toolbar' }, [
 				E('strong', { 'style': 'margin-right:8px' }, _('当前配置')),
 				activeSelect,

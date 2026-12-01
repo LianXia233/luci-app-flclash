@@ -214,8 +214,58 @@ return view.extend({
 		/* ------------------------------------------------------- service card */
 		const svcBadges = E('div', { 'class': 'flclash-badges' }, _('Collecting data...'));
 		const svcButtons = E('div', { 'class': 'flclash-actions-inner' });
+		let currentStatus = null, serviceBusy = false, serviceSig = null;
+
+		function runServiceAction(action) {
+			if (serviceBusy)
+				return Promise.resolve();
+			serviceBusy = true;
+			paintServiceButtons();
+			return fc.run(fc.setService, { action: action })
+				.then(() => refreshAll())
+				.catch((error) => fc.notifyError(error))
+				.finally(() => {
+					serviceBusy = false;
+					paintServiceButtons();
+				});
+		}
+
+		function paintServiceButtons() {
+			const running = !!(currentStatus && currentStatus.running);
+			/* These buttons only depend on `running` (and the busy flag).
+			 * The 5 s poll also refreshes the uptime badge; rebuilding the
+			 * buttons on every poll replaced the one being clicked. */
+			const sig = running + '|' + serviceBusy;
+			if (sig === serviceSig)
+				return;
+			serviceSig = sig;
+			const disabled = serviceBusy ? 'disabled' : null;
+			dom.content(svcButtons, [
+				E('button', {
+					'class': 'btn cbi-button ' + (running ? '' : 'cbi-button-positive'),
+					'disabled': disabled,
+					'click': ui.createHandlerFn(controller, () => runServiceAction(running ? 'stop' : 'start'))
+				}, [ serviceBusy ? _('Working…') : (running ? _('Stop core') : _('Start core')) ]),
+				E('button', {
+					'class': 'btn cbi-button',
+					'disabled': disabled,
+					'click': ui.createHandlerFn(controller, () => runServiceAction('restart'))
+				}, [ _('Restart service') ]),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(controller, () => fc.openWebui())
+				}, [ _('Open WebUI') ]),
+				E('button', {
+					'class': 'btn cbi-button',
+					'disabled': disabled,
+					'click': ui.createHandlerFn(controller, () =>
+						fc.run(fc.flushDns).then(() => fc.notifyOk(_('DNS cache flushed.'))).catch(fc.notifyError))
+				}, [ _('Flush DNS') ])
+			]);
+		}
 
 		function paintService(status) {
+			currentStatus = status;
 			const running = !!(status && status.running);
 			const enabled = !!(status && status.enabled);
 			const api = !!(status && status.api_running);
@@ -227,27 +277,7 @@ return view.extend({
 				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover))),
 				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
 			]);
-			dom.content(svcButtons, [
-				E('button', {
-					'class': 'btn cbi-button ' + (running ? '' : 'cbi-button-positive'),
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.setService, { action: running ? 'stop' : 'start' }).then(refreshAll).catch(fc.notifyError))
-				}, [ running ? _('Stop core') : _('Start core') ]),
-				E('button', {
-					'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.setService, { action: 'restart' }).then(refreshAll).catch(fc.notifyError))
-				}, [ _('Restart service') ]),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(controller, () => fc.openWebui())
-				}, [ _('Open WebUI') ]),
-				E('button', {
-					'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.flushDns).then(() => fc.notifyOk(_('DNS cache flushed.'))).catch(fc.notifyError))
-				}, [ _('Flush DNS') ])
-			]);
+			paintServiceButtons();
 		}
 
 		/* ---------------------------------------------------- connectivity */
@@ -854,6 +884,8 @@ return view.extend({
 			keywordTimer = null;
 			poll.remove(refreshAll);
 			poll.remove(pollUpdateStatus);
+			/* Stop any task polling started from this page. */
+			fc.cancelAllTasks();
 		};
 		window.addEventListener('hashchange', onLeave);
 

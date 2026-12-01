@@ -90,8 +90,22 @@ pub async fn refresh_snapshot(st: &AppState) {
 pub async fn sample_status(st: std::sync::Arc<AppState>) {
     loop {
         let value = crate::api::status_payload(&st).await;
-        if *st.snapshot() == value {
-            // Same bytes: keep the REST cache fresh without emitting a redundant
+        // generatedAt changes on every sample even when nothing else did;
+        // comparing it makes the equality check always false and pushes a
+        // full snapshot to every client every two seconds.
+        let unstable = {
+            let mut prev = (*st.snapshot()).clone();
+            let mut next = value.clone();
+            if let Some(obj) = prev.as_object_mut() {
+                obj.remove("generatedAt");
+            }
+            if let Some(obj) = next.as_object_mut() {
+                obj.remove("generatedAt");
+            }
+            prev != next
+        };
+        if !unstable {
+            // Same state: keep the REST cache fresh without emitting a redundant
             // event (clients already hold this state).
             st.touch_snapshot();
         } else {

@@ -182,20 +182,33 @@ function manualNodePicker(state, controller) {
 			profSel.value = active.id;
 	}
 
+	/* Long actions disable their button while in flight: no double submit and
+	 * immediate feedback instead of a click that appears to do nothing. */
+	function withBusy(btn, label, fn) {
+		if (btn.disabled)
+			return Promise.resolve();
+		btn.disabled = true;
+		dom.content(btn, _('Working…'));
+		return Promise.resolve().then(fn).catch((error) => fc.notifyError(error)).finally(() => {
+			btn.disabled = false;
+			dom.content(btn, label);
+		});
+	}
+
 	/* 下拉只改变选择，不落盘：切换配置是一个显式动作，交给旁边的按钮，
 	 * 其余表单项仍旧只在“保存并应用”时提交。 */
 	const profBtn = E('button', {
 		'class': 'btn',
-		'click': ui.createHandlerFn(controller, () => {
+		'click': ui.createHandlerFn(controller, () => withBusy(profBtn, _('切换'), () => {
 			const id = profSel.value;
 			const profile = profiles.find((p) => p.id === id);
 			if (!profile) {
 				fc.notifyError(_('请先选择一个配置。'));
-				return Promise.resolve();
+				return;
 			}
 			if (profile.active) {
 				fc.notifyOk(_('该配置已在运行。'));
-				return Promise.resolve();
+				return;
 			}
 			fc.notifyOk(_('正在切换到配置 %s…').format(profile.name || profile.id));
 			return Promise.resolve(fc.run(fc.applyProfile, { id: id }, 180000))
@@ -207,9 +220,8 @@ function manualNodePicker(state, controller) {
 				.then((res) => {
 					profiles = (res && res.profiles) || [];
 					paintProfiles();
-				})
-				.catch((error) => fc.notifyError(error));
-		})
+				});
+		}))
 	}, [ _('切换') ]);
 
 	function groupByName(name) {
@@ -271,12 +283,12 @@ function manualNodePicker(state, controller) {
 
 	const applyBtn = E('button', {
 		'class': 'btn cbi-button cbi-button-action',
-		'click': ui.createHandlerFn(controller, () => {
+		'click': ui.createHandlerFn(controller, () => withBusy(applyBtn, _('Apply'), () => {
 			const group = groupByName(groupName);
 			const name = nodeSel.value;
 			if (!group || !name) {
 				fc.notifyError(_('Pick a proxy group and a node first.'));
-				return Promise.resolve();
+				return;
 			}
 			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
 				.then(() => fc.run(fc.closeConnection, { id: 'all' }, 30000))
@@ -284,9 +296,8 @@ function manualNodePicker(state, controller) {
 				.then((res) => {
 					update(res);
 					fc.notifyOk(_('Node switched: %s').format(group.name + ' → ' + name));
-				})
-				.catch((error) => fc.notifyError(error));
-		})
+				});
+		}))
 	}, [ _('Apply') ]);
 
 	update(state);
@@ -548,8 +559,19 @@ return view.extend({
 			return (this._current || 'fake-ip');
 		};
 		so.write = function (section_id, value) {
-			this._current = value;
-			return fc.saveDns({ dns: { 'enhanced-mode': value } }).catch(() => {});
+			const option = this;
+			const previous = option._current || 'fake-ip';
+			/* Only trust the new value once the API accepted it. On failure,
+			 * restore both the stored value and the visible control instead of
+			 * swallowing the error and showing a state that was never saved. */
+			return fc.run(fc.saveDns, { dns: { 'enhanced-mode': value } }).then(() => {
+				option._current = value;
+			}).catch((error) => {
+				option._current = previous;
+				if (option.control && 'value' in option.control)
+					option.control.value = previous;
+				fc.notifyError(error);
+			});
 		};
 		so.depends('split', '1');
 
