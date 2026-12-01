@@ -26,6 +26,11 @@ const VERSION_TICK = 30;   /* versions probe forks both core binaries; rare */
  * copying keep useful history), but only the newest 300 are mounted. The
  * status page used to rebuild 4000 rows every 4 s, which blocked clicks. */
 const LOG_RENDER_MAX = 300;
+/* First paint only needs the rows that are actually mounted. Pulling the full
+ * 1500-line history before showing anything makes the panel sit on "Loading…";
+ * fetch this small tail immediately, then upgrade to the full history in the
+ * background. */
+const LOG_FAST_LINES = 300;
 const LOG_TICK = 8000;
 /* syslog lines look like:
  *   Sun Nov 29 12:58:11 2026 daemon.err sing-box[22478]: \x1b[31mERROR\x1b[0m...
@@ -710,7 +715,9 @@ return view.extend({
 			 * "clear view" cutoff into it. */
 			clearCutoff = null;
 			viewCleared = false;
-			lastRaw = '';
+			lastRaw = null;
+			lastBytes = -1;
+			lastRenderSig = null;
 			refreshLogs(true);
 		} }, [
 			E('option', { 'value': 'all' }, _('All')),
@@ -755,8 +762,9 @@ return view.extend({
 						return;
 					}
 					rawEntries = [];
-					lastRaw = '';
-					lastBytes = 0;
+					lastRaw = null;
+					lastBytes = -1;
+					lastRenderSig = null;
 					clearCutoff = null;
 					viewCleared = false;
 					renderLogs();
@@ -783,8 +791,10 @@ return view.extend({
 		]);
 
 		let rawEntries = [];
-		let lastRaw = '';
-		let lastBytes = 0;
+		/* Sentinel values, not empty strings: a genuinely empty ring must still
+		 * replace the initial "Loading…" placeholder on the first load. */
+		let lastRaw = null;
+		let lastBytes = -1;
 		let logPaused = false;
 		let autoScroll = true;
 		let clearCutoff = null;
@@ -792,6 +802,10 @@ return view.extend({
 		let keywordTimer = null;
 		let logTimer = null;
 		let scrollGuard = false;
+		/* The background history upgrade usually leaves the newest 300 rows
+		 * exactly as the fast fetch drew them. Rebuilding identical DOM nodes
+		 * costs more than the fetch; remember the rendered slice and skip it. */
+		let lastRenderSig = null;
 
 		function baseEntries() {
 			return clearCutoff == null
@@ -916,31 +930,45 @@ return view.extend({
 					text = _('No matching log lines.');
 				else
 					text = _('No log lines.');
+				const emptySig = 'empty:' + text;
+				if (emptySig === lastRenderSig)
+					return;
+				lastRenderSig = emptySig;
 				dom.content(logView, E('div', { 'class': 'flclash-log-empty' }, text));
 				return;
 			}
 
+			const renderSig = rendered.map((entry) =>
+				entry.key + '\u0000' + (entry.count || 1) + '\u0000' +
+				entry.lastStamp + '\u0000' + entry.level + '\u0000' + entry.message
+			).join('\u0001');
+			if (renderSig === lastRenderSig)
+				return;
+			lastRenderSig = renderSig;
 			dom.content(logView, rendered.map(logRow));
 			if (autoScroll)
 				scrollToBottom();
 		}
 
 		let logInFlight = false;
-		function refreshLogs(force) {
+		function refreshLogs(force, limit) {
 			if ((logPaused && !force) || logInFlight)
 				return Promise.resolve();
 			logInFlight = true;
+			const want = limit || LOG_LINES;
 			return L.resolveDefault(fc.logs({
 				/* strings on purpose: the rpcd method declares string args (no
 				 * numeric type could satisfy both the view and `ubus call`) */
-				lines: String(LOG_LINES),
+				lines: String(want),
 				/* Filtering happens in the view: no RPC on every keystroke, and
 				 * the line/filter counts stay consistent. */
 				keyword: '',
 				source: logSource.value || 'all'
 			}), { lines: [] }).then((res) => {
 				if (res && res.error) {
-					lastRaw = '';
+					lastRaw = null;
+					lastBytes = -1;
+					lastRenderSig = null;
 					dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 						_('Log read failed: %s').format(res.error)));
 					logInFlight = false;
@@ -960,8 +988,9 @@ return view.extend({
 					clearCutoff = rawEntries[rawEntries.length - 1].key;
 				renderLogs();
 			}).catch((error) => {
-				lastRaw = '';
-				lastBytes = 0;
+				lastRaw = null;
+				lastBytes = -1;
+				lastRenderSig = null;
 				dom.content(logView, E('div', { 'class': 'flclash-log-empty is-error' },
 					_('Log read failed: %s').format(error)));
 			}).finally(() => { logInFlight = false; });
@@ -1070,12 +1099,24 @@ return view.extend({
 			if (!document.hidden)
 				refreshLogs();
 		}, LOG_TICK);
-		/* First paint should not parse 1500 syslog lines and mount 300 rows;
-		 * defer it until the buttons and status badges are interactive. */
-		if (typeof requestIdleCallback === 'function')
-			requestIdleCallback(() => { if (!document.hidden) refreshLogs(); }, { timeout: 4000 });
-		else
-			setTimeout(() => { if (!document.hidden) refreshLogs(); }, 1200);
+		/* Paint the visible 300-row tail as soon as the status view exists,
+		 * then upgrade to the 1500-line history in the background. The old
+		 * code waited 4 s before the first request and only then fetched the
+		 * full tail, so the panel sat on "Loading…" for the whole wait. */
+		setTimeout(() => {
+			if (document.hidden)
+				return;
+			refreshLogs(false, LOG_FAST_LINES).then(() => {
+				const loadHistory = () => {
+					if (!document.hidden)
+						refreshLogs(false, LOG_LINES);
+				};
+				if (typeof requestIdleCallback === 'function')
+					requestIdleCallback(loadHistory, { timeout: 1200 });
+				else
+					setTimeout(loadHistory, 400);
+			});
+		}, 0);
 		/* Connectivity probes each run a curl through the proxy and occupy
 		 * rpcd for ~1 s each. Do not fire all five on page open — that is the
 		 * main reason the page froze on entry. Defer to idle so buttons and

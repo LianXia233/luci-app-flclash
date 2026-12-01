@@ -134,6 +134,11 @@ impl LogRing {
 }
 
 fn source_matches(line: &str, source: &str) -> bool {
+    // `all` is the default and the common case. Do not allocate a lowercased
+    // copy of every line in a 2 MiB ring just to answer "yes".
+    if source == "all" {
+        return true;
+    }
     let lower = line.to_ascii_lowercase();
     match source {
         "api" => lower.contains("flclash-api"),

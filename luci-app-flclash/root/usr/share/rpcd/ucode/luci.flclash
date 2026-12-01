@@ -736,14 +736,23 @@ const methods = {
 					source = req.args.source;
 			}
 			let raw = '';
+			let cached_lines = null;
 			let cache_ok = false;
 			/* Prefer the API's 2 MiB file-backed ring; it survives an API
 			 * restart and holds a full crash dump with its panic header. */
-			const cached = api_get('/logs/raw?lines=' + (lines * 3) + '&source=' + source);
+			/* Only over-fetch when the keyword filter can discard rows. With
+			 * the normal empty keyword (the view filters locally), asking for
+			 * 3x lines moved ~3x the bytes from the API to rpcd for nothing;
+			 * the extra JSON/string copies were a large part of the "log
+			 * loading" latency on a router. */
+			const fetch_lines = length(keyword) > 0 ? (lines * 3) : lines;
+			const cached = api_get('/logs/raw?lines=' + fetch_lines + '&source=' + source);
 			if (!cached.error && type(cached.data) === 'object' && cached.data != null
 				&& type(cached.data.lines) === 'array') {
 				cache_ok = true;
-				raw = join('\n', cached.data.lines);
+				/* Keep the array as-is: joining it into one string and splitting
+				 * it again doubled the allocation and copy cost of every poll. */
+				cached_lines = cached.data.lines;
 			}
 			if (!cache_ok) {
 				let pattern = 'flclash|mihomo|sing-box';
@@ -751,10 +760,11 @@ const methods = {
 					pattern = 'flclash-api';
 				else if (source == 'core')
 					pattern = 'mihomo|sing-box|flclash-core';
-				raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + (lines * 3));
+				raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + fetch_lines);
 			}
 			let out = [];
-			for (let line in split(raw, '\n')) {
+			const source_lines = cached_lines != null ? cached_lines : split(raw, '\n');
+			for (let line in source_lines) {
 				line = rtrim(line);
 				if (length(line) == 0)
 					continue;

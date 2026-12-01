@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.44-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.6.45-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -57,7 +57,11 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
 
-## 版本说明（1.6.44）
+## 版本说明（1.6.45）
+
+`1.6.45` 优化 LuCI 状态页日志加载：首屏先取最新 300 行立即上屏，再在后台补齐 1500 行历史；rpcd 不再按 3 倍行数过取（仅在关键字过滤时才放大），并去掉日志数组的二次拼接/拆分；日志源为“全部”时后端不再对 2 MiB 环内每一行做小写复制。重复内容不再重建 DOM，滚动与筛选保持流畅。
+
+### 1.6.44
 
 `1.6.44` 修复手动节点切换“返回成功但流量没变”的问题，并重做 IP 归属刷新：规则/直连模式不再允许切到只读的 `GLOBAL`，切换请求写完会回读策略组确认；出口 IP 取样从 10 分钟缩短到 3 分钟，切换节点后自动重查，LuCI 状态页新增「刷新 IP 信息」按钮，WebUI 点击国家/地区徽章即可立即刷新。内核未启动时，LuCI 与 WebUI 会直接读取当前配置的策略组和节点，允许先预选节点并写入 UCI；下次启动内核（含重启、切换配置或开机自启）后自动应用，不再显示“没有可切换的组 / 该组下没有节点”。
 
@@ -288,7 +292,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.44`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.6.45`）。
 
 ### 密钥扫描（gitleaks）
 
