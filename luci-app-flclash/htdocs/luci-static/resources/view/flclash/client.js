@@ -648,8 +648,8 @@ return view.extend({
 			/* LuCI keeps view instances alive after navigation: an
 			 * unregistered poller keeps hitting rpcd forever, so every
 			 * visit to this page added another 5 s timer. */
-			const onLeave = () => controller.cleanup();
-			controller.cleanup = function () {
+			const onLeave = () => stripController.cleanup();
+			stripController.cleanup = function () {
 				window.removeEventListener('hashchange', onLeave);
 				if (typeof poll.remove === 'function')
 					poll.remove(refresh);
