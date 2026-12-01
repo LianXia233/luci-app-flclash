@@ -849,6 +849,15 @@ const methods = {
 		}
 	},
 
+	refresh_ipinfo: {
+		call: function () {
+			const res = api_body('/ipinfo/refresh', {});
+			if (res.error)
+				return { error: res.error };
+			return res.data || { ok: true };
+		}
+	},
+
 	get_outbound: {
 		call: function () {
 			const status = api_status();
@@ -860,7 +869,9 @@ const methods = {
 				country: status.countryCode || '',
 				org: status.organization || '',
 				quality: status.quality || null,
-				ipinfo: status.ipInfo || null
+				ipinfo: status.ipInfo || null,
+				refreshing: status.ipRefreshing === true,
+				sampledAt: status.ipSampledAt || 0
 			};
 		}
 	},

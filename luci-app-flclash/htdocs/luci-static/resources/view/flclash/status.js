@@ -494,7 +494,27 @@ return view.extend({
 			else
 				traceDetails.removeAttribute('open');
 
+			const refreshBtn = E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'type': 'button',
+				'disabled': outbound.refreshing ? 'disabled' : null
+			}, outbound.refreshing ? _('刷新中…') : _('刷新 IP 信息'));
+			refreshBtn.addEventListener('click', ui.createHandlerFn(controller, () => {
+				refreshBtn.disabled = true;
+				dom.content(refreshBtn, _('刷新中…'));
+				return fc.run(fc.refreshIpinfo, {}, 30000)
+					.then(() => refreshStatus())
+					.catch((error) => {
+						fc.notifyError(error);
+						return refreshStatus();
+					});
+			}));
+			const sampled = outbound.sampledAt
+				? E('small', { 'style': 'opacity:.7;margin-left:8px' },
+					_('更新于 %s').format(new Date(outbound.sampledAt * 1000).toLocaleTimeString()))
+				: '';
 			dom.content(outboundNode, E('div', {}, [
+				E('div', { 'class': 'flclash-toolbar', 'style': 'margin:0 0 8px' }, [ refreshBtn, sampled ]),
 				E('div', { 'class': 'flclash-kv' }, [
 					kv(_('IPv4'), outbound.ip || '—',
 						caption ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.7' }, caption) : ''),

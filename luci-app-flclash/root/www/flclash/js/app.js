@@ -310,10 +310,10 @@
               (running ? '<i class="chip-dot"></i>运行中' : '<i class="chip-dot"></i>已停止') + '</span>' +
           '</div>' +
           '<div class="status-ip-row">' +
-            '<div class="country-badge">' +
+            '<button class="country-badge" data-act="refresh-ip" type="button" aria-label="刷新 IP 归属地" title="点击刷新 IP 归属地">' +
               flower(52, 'flower-mask') +
               '<span class="country-code" data-role="country">' + ui.esc((status.countryCode || '--').toUpperCase()) + '</span>' +
-            '</div>' +
+            '</button>' +
             '<div class="ip-stack">' +
               '<button class="ip-text" data-role="ip" type="button" title="复制出口 IP">' +
                 (knownIp ? ui.esc(status.outboundIp) : '<span class="sk-line" style="width:220px"></span>') + '</button>' +
@@ -687,6 +687,49 @@
 
     const ipButton = ui.$('[data-role="ip"]', node);
     if (ipButton) ipButton.addEventListener('click', function () { copy(ipButton.textContent.trim()); });
+    const ipRefresh = ui.$('[data-act="refresh-ip"]', node);
+    if (ipRefresh) {
+      ipRefresh.addEventListener('click', function () {
+        if (ipRefresh.dataset.busy === '1') return;
+        ipRefresh.dataset.busy = '1';
+        ipRefresh.disabled = true;
+        ipRefresh.classList.add('is-refreshing');
+        const sampledBefore = Number((state.status && state.status.ipSampledAt) || 0);
+        const settle = function () {
+          let tries = 0;
+          const poll = function () {
+            return refreshStatus().then(function () {
+              const s = state.status || {};
+              if (!s.ipRefreshing && Number(s.ipSampledAt || 0) > sampledBefore) {
+                ui.toast('IP 归属地已更新', 'ok');
+                return;
+              }
+              if (!s.ipRefreshing) {
+                ui.toast('IP 刷新失败，沿用上次数据', 'error');
+                return;
+              }
+              if (++tries > 30) {
+                ui.toast('IP 刷新仍在进行，可稍后查看', 'error');
+                return;
+              }
+              return new Promise(function (resolve) { window.setTimeout(resolve, 1500); }).then(poll);
+            });
+          };
+          return poll();
+        };
+        api.refreshIpInfo()
+          .then(settle)
+          .catch(function (error) {
+            ui.toast('刷新失败: ' + error.message, 'error');
+            return refreshStatus().catch(function () {});
+          })
+          .then(function () {
+            ipRefresh.dataset.busy = '';
+            ipRefresh.disabled = false;
+            ipRefresh.classList.remove('is-refreshing');
+          });
+      });
+    }
     const copyButton = ui.$('[data-act="copy-ip"]', node);
     if (copyButton) copyButton.addEventListener('click', function () { copy((state.status && state.status.localIp) || ''); });
 
@@ -730,6 +773,12 @@
     }
     const country = ui.$('[data-role="country"]', node);
     if (country) country.textContent = (status.countryCode || '--').toUpperCase();
+    const ipRefresh = ui.$('[data-act="refresh-ip"]', node);
+    if (ipRefresh) {
+      const busy = !!status.ipRefreshing || ipRefresh.dataset.busy === '1';
+      ipRefresh.classList.toggle('is-refreshing', busy);
+      ipRefresh.disabled = busy;
+    }
     const ip = ui.$('[data-role="ip"]', node);
     if (ip && status.outboundIp && ip.textContent !== status.outboundIp) {
       ip.textContent = status.outboundIp;

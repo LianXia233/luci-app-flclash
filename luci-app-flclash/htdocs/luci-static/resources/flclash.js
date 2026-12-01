@@ -65,6 +65,7 @@ const callers = {
 	getLogs: decl('get_logs', [ 'lines', 'keyword', 'source' ]),
 	getConnectivity: decl('get_connectivity', [ 'site' ], { nobatch: true }),
 	getOutbound: decl('get_outbound'),
+	refreshIpinfo: decl('refresh_ipinfo'),
 	getVersions: decl('get_versions'),
 	getConfig: decl('get_config'),
 	getSystemProxy: decl('get_system_proxy'),
@@ -462,6 +463,7 @@ return baseclass.extend({
 	logs: callers.getLogs,
 	connectivity: callers.getConnectivity,
 	outbound: callers.getOutbound,
+	refreshIpinfo: callers.refreshIpinfo,
 	versions: callers.getVersions,
 	config: callers.getConfig,
 	getConfig: callers.getConfig, /* alias used by client.js */

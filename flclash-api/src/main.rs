@@ -278,6 +278,7 @@ async fn main() {
 
     let protected = Router::new()
         .route("/status", get(api::status))
+        .route("/ipinfo/refresh", post(api::ipinfo_refresh))
         .route("/memory", get(api::memory))
         .route("/rules", get(api::rules))
         .route("/providers/proxies", get(api::providers))

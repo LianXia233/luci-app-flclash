@@ -79,6 +79,7 @@ return view.extend({
 			groups: live.groups || [],
 			nodes: live.nodes || [],
 			running: !!live.running,
+			mode: live.mode || 'rule',
 			profiles: profs.profiles || [],
 			view: null,
 			profileNodes: null,
@@ -177,9 +178,14 @@ return view.extend({
 		}
 
 		function paintGroups() {
-			/* Group chips are buttons too: only recreate them when the data
-			 * they show actually changes, so a poll cannot steal a click. */
-			const sig = JSON.stringify([ state.active, state.groups.map((g) =>
+			/* GLOBAL is only a routing selector in global mode. Showing it in
+			 * rule/direct mode let a click return success without changing
+			 * traffic; hide it and clear a stale selection instead. */
+			if (state.mode !== 'global' && state.active === 'GLOBAL')
+				state.active = null;
+			const visible = state.groups.filter((g) =>
+				g.name !== 'GLOBAL' || state.mode === 'global');
+			const sig = JSON.stringify([ state.active, state.mode, visible.map((g) =>
 				[ g.name, g.now, g.type, g.selectable, g.nodes ]) ]);
 			if (sig === lastGroupSig)
 				return;
@@ -192,7 +198,7 @@ return view.extend({
 					paint();
 				})
 			}, [ _('All') ]));
-			for (const group of state.groups) {
+			for (const group of visible) {
 				const now = group.now ? ' → ' + group.now : '';
 				chips.push(E('button', {
 					'class': 'btn cbi-button ' + (state.active === group.name ? 'cbi-button-action' : ''),

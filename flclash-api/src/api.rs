@@ -162,7 +162,11 @@ pub async fn proxies_payload(st: &AppState) -> Result<Value, String> {
             domains.clear();
         }
     }
-    Ok(build_proxies(proxies))
+    let mut payload = build_proxies(proxies);
+    // GLOBAL is only a routing selector in global mode; the UI uses this to
+    // decide whether to offer that tab at all.
+    payload["mode"] = json!(uci_value("flclash.main.mode"));
+    Ok(payload)
 }
 
 /// Pure part of the proxy parser (unit-testable without a controller).
@@ -714,6 +718,8 @@ pub async fn status_payload(st: &AppState) -> Value {
         "countryCode": outbound_cc,
         "organization": outbound_org,
         "ipInfo": ipinfo,
+        "ipRefreshing": st.ip_refreshing.load(std::sync::atomic::Ordering::Relaxed),
+        "ipSampledAt": st.ip_sampled_at.load(std::sync::atomic::Ordering::Relaxed),
         "quality": quality,
         "localIp": local_ipv4(),
         "mixedPort": cfg.mixed_port,
@@ -757,6 +763,31 @@ pub async fn status(State(st): State<Arc<AppState>>) -> Response {
     }
     let value = status_payload(&st).await;
     ok_json(value)
+}
+
+/// POST /ipinfo/refresh — kick off an immediate outbound-IP profile lookup.
+///
+/// The chain can take well over a minute (CF trace + geo/ISP enrichment), so
+/// this returns as soon as the lookup is scheduled. The dashboard follows
+/// `ipRefreshing` in /status and repaints when `ipSampledAt` changes.
+pub async fn ipinfo_refresh(State(st): State<Arc<AppState>>) -> Response {
+    if st.ip_refreshing.load(std::sync::atomic::Ordering::Relaxed) {
+        return ok_json(json!({"ok": true, "running": true, "started": false}));
+    }
+    // Reserve the slot before spawning so a double click cannot queue two
+    // chains while the first one is still starting.
+    st.ip_refreshing.store(true, std::sync::atomic::Ordering::Relaxed);
+    let bg = st.clone();
+    tokio::spawn(async move {
+        let ok = crate::ipinfo::refresh_now(&bg).await;
+        // Publish the new sample (or the preserved stale one) immediately
+        // instead of waiting for the next 2.5 s status sampler.
+        crate::loops::refresh_snapshot(&bg).await;
+        if !ok {
+            bg.bus.publish("status", "ipinfo.refresh", json!({"ok": false}));
+        }
+    });
+    ok_json(json!({"ok": true, "running": true, "started": true}))
 }
 
 /// Full state for a new WebSocket client (or an explicit `sync`/gap resync):
@@ -982,6 +1013,15 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     if group.len() > 256 || name.len() > 256 {
         return fail_json(StatusCode::BAD_REQUEST, "group or name too long");
     }
+    // GLOBAL contains every proxy/group but is only the routing selector in
+    // global mode. Accepting a click there in rule/direct mode produced a
+    // successful response with no traffic change — the classic "切不过去".
+    if is_global_group(group) && uci_value("flclash.main.mode") != "global" {
+        return fail_json(
+            StatusCode::CONFLICT,
+            "GLOBAL 仅在全局模式下有效；规则/直连模式请选择「节点选择」等手动策略组",
+        );
+    }
     let request_id = data
         .get("requestId")
         .and_then(|v| v.as_str())
@@ -1005,6 +1045,30 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     let path = format!("/proxies/{}", urlencode(&target));
     match req_body(&st, "PUT", &path, &json!({"name": name}).to_string()).await {
         Ok(reply) if reply.status < 400 => {
+            // A 2xx from the controller is not proof the selector actually
+            // changed (a stale group id or an auto group can answer OK and
+            // keep `now` untouched). Verify before reporting success.
+            if let Ok(confirmed) = ctrl_json(
+                &st,
+                "GET",
+                &format!("/proxies/{}", urlencode(&target)),
+                None,
+                Duration::from_secs(3),
+            )
+            .await
+            {
+                let now = confirmed.get("now").and_then(|v| v.as_str()).unwrap_or("");
+                if now != name {
+                    return fail_json(
+                        StatusCode::CONFLICT,
+                        &format!(
+                            "内核未接受选择：策略组「{}」当前仍为「{}」",
+                            target,
+                            if now.is_empty() { "—" } else { now }
+                        ),
+                    );
+                }
+            }
             // The selector only affects new connections. Close in-flight ones
             // AND drop the fake-ip cache in parallel: without the cache flush
             // a LAN client that reconnects can still be handed the old node's
@@ -1029,6 +1093,14 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
                 request_id.clone(),
                 None,
             );
+            // The egress path changed: refresh the dashboard IP profile in
+            // the background (lock serialises it with the scheduled sampler).
+            let bg = st.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                crate::ipinfo::refresh_now(&bg).await;
+                crate::loops::refresh_snapshot(&bg).await;
+            });
             ok_json(json!({
                 "ok": true,
                 "group": target,

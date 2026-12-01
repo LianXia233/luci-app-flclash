@@ -726,7 +726,15 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   display: grid; place-items: center;
   color: var(--tile-deep);
   flex: 0 0 56px;
+  border: 0; background: transparent; padding: 0;
+  cursor: pointer;
   transition: transform 0.25s var(--ease), color 0.25s var(--ease);
+}
+.country-badge:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 18px; }
+.country-badge.is-refreshing { animation: ip-refresh-pulse 1.1s ease-in-out infinite; pointer-events: none; }
+@keyframes ip-refresh-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .62; transform: scale(.94); }
 }
 .status-ip-row:hover .country-badge { transform: scale(1.06); }
 .flower-mask { position: absolute; inset: 0; width: 100%; height: 100%; }

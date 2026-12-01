@@ -29,7 +29,7 @@
 					"import_profile", "import_local_profile", "update_profile",
 					"update_all_profiles", "apply_profile", "patch_profile",
 					"delete_profile", "save_profile_raw",
-					"select_proxy", "test_proxy", "test_group",
+					"select_proxy", "test_proxy", "test_group", "refresh_ipinfo",
 					"update_rule_provider", "update_proxy_provider",
 					"save_acl", "save_mixin", "validate_config", "flush_dns",
 					"close_connection",

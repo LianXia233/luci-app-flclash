@@ -53,6 +53,7 @@
     const grid = ui.$('[data-role="nodes"]', root);
 
     function groupList() { return (state.proxies && state.proxies.groups) || []; }
+    function globalMode() { return !!(state.status && state.status.mode === 'global') || !!(state.proxies && state.proxies.mode === 'global'); }
 
     function groupInfo(name) {
       return groupList().filter(function (group) { return group.name === name; })[0] || null;
@@ -66,7 +67,8 @@
      * is blocked with an explanation instead (see `activate`). */
     function targetGroup(node) {
       const groups = (node.groups && node.groups.length) ? node.groups : [node.group];
-      if (activeGroup) return groups.indexOf(activeGroup) !== -1 ? activeGroup : '';
+      if (activeGroup && (activeGroup !== 'GLOBAL' || globalMode()))
+        return groups.indexOf(activeGroup) !== -1 ? activeGroup : '';
       const routing = groups.filter(function (name) { return name && name !== 'GLOBAL'; });
       const manual = routing.filter(function (name) { return selectableOf(groupInfo(name)); })[0];
       return manual || routing[0] || groups[0] || node.group || '';
@@ -91,9 +93,13 @@
     }
 
     function renderGroups() {
-      // GLOBAL is a synthetic container, not a routing group: show it last so
-      // the real selectors (节点选择/自动选择) are the first thing users see.
-      const groups = groupList().slice().sort(function (a, b) {
+      // GLOBAL is a synthetic container and only routes in global mode. In
+      // rule/direct mode an apparent selection there succeeds but changes
+      // nothing, so keep it out of the tabs entirely.
+      if (activeGroup === 'GLOBAL' && !globalMode()) activeGroup = '';
+      const groups = groupList().filter(function (group) {
+        return group.name !== 'GLOBAL' || globalMode();
+      }).sort(function (a, b) {
         return (a.name === 'GLOBAL' ? 1 : 0) - (b.name === 'GLOBAL' ? 1 : 0);
       });
       if (!groups.length) {
@@ -223,10 +229,13 @@
           busy = true;
           node.classList.add('is-pending');
           api.selectProxy(group, name, { requestId: 'ui-' + Date.now() })
-            .then(function () {
+            .then(function (result) {
               /* 后端 proxies_select 已在响应前同步关闭在途连接（close_all_connections），
                * 无需前端再发一次 DELETE /connections —— 省一轮完整往返。 */
-              const applied = group;
+              // Auto groups are resolved server-side to a real selector;
+              // merge the group the backend actually applied, not the one
+              // guessed from the node card.
+              const applied = (result && result.group) || group;
               mergeGroupNow(applied, name);
               ui.toast('已在「' + applied + '」切换到 ' + name, 'ok');
               return ctx.reloadProxies();

@@ -18,6 +18,7 @@
 //! the cached profile goes stale. The stopped state therefore keeps live,
 //! correct IP info.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::ctrl::{curl_fetch, curl_json};
@@ -510,6 +511,28 @@ async fn wait_takeover_settled(up: bool) {
     }
 }
 
+/// Serialises full lookup chains. A scheduled sample, a node switch and the
+/// dashboard refresh button can all ask for fresh data at once; four parallel
+/// chains would only hammer the same public APIs and race the history update.
+static LOOKUP_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// Runs one full lookup now and records when it succeeded. Safe to call from
+/// several places: the chain is serialised, and the last successful sample wins.
+pub async fn refresh_now(st: &AppState) -> bool {
+    let lock = LOOKUP_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+    st.ip_refreshing.store(true, std::sync::atomic::Ordering::Relaxed);
+    let ok = lookup_once(st).await;
+    if ok {
+        st.ip_sampled_at.store(
+            crate::events::now_millis() / 1000,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    st.ip_refreshing.store(false, std::sync::atomic::Ordering::Relaxed);
+    ok
+}
+
 /// Caches the outbound IP profile (country/city/ISP/ASN + quality flags).
 pub async fn refresh_outbound(st: std::sync::Arc<AppState>) {
     // None = not sampled yet; first lookup fires immediately.
@@ -542,7 +565,7 @@ pub async fn refresh_outbound(st: std::sync::Arc<AppState>) {
         // the flap: up to 3 full chain attempts, 3s apart.
         let mut succeeded = false;
         for attempt in 0..3 {
-            succeeded = lookup_once(&st).await;
+            succeeded = refresh_now(&st).await;
             if succeeded || attempt == 2 {
                 break;
             }
@@ -552,6 +575,9 @@ pub async fn refresh_outbound(st: std::sync::Arc<AppState>) {
         // Retry quickly after a failure; relax to the normal interval once
         // the lookup succeeds again. Core start/stop cuts the wait short
         // via the transition watch above.
-        target_wait = if succeeded { 600 } else { 60 };
+        // 10 minutes was too coarse for a dashboard that shows the exit IP
+        // right next to the selected node; refresh every three minutes, and
+        // retry a failed chain after one minute.
+        target_wait = if succeeded { 180 } else { 60 };
     }
 }

@@ -1,6 +1,6 @@
 //! Shared application state and small helpers used across modules.
 
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -136,6 +136,12 @@ pub struct AppState {
     /// flips the core to log-level=debug while this is recent (the page is
     /// open) — debug mode logs every connection and would flood syslog.
     pub dns_log_active: AtomicI64,
+    /// True while an IP-profile lookup is in flight. The dashboard refresh
+    /// button polls this instead of holding one HTTP request open for the
+    /// whole multi-source lookup.
+    pub ip_refreshing: AtomicBool,
+    /// Unix seconds of the last IP-profile sample (0 = never sampled).
+    pub ip_sampled_at: AtomicI64,
     /// Server domains of the current subscription's proxies: DNS queries for
     /// these are node-domain resolutions, i.e. they ride the proxy chain.
     pub node_domains: Mutex<std::collections::HashSet<String>>,
@@ -193,6 +199,8 @@ impl AppState {
             )),
             dns_log: Mutex::default(),
             dns_log_active: AtomicI64::new(0),
+            ip_refreshing: AtomicBool::new(false),
+            ip_sampled_at: AtomicI64::new(0),
             node_domains: Mutex::default(),
             bus,
             tasks,

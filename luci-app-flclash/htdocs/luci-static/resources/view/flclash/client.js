@@ -153,7 +153,9 @@ function webuiSecretBox(controller) {
 const NODE_GROUP_KEY = 'flclash.nodegroup';
 
 function pickerGroups(state) {
+	const globalMode = !!(state && state.mode === 'global');
 	return ((state && state.groups) || []).filter((g) =>
+		(g.name !== 'GLOBAL' || globalMode) &&
 		g.selectable !== false && [ 'selector', 'select' ].includes(String(g.type || '').toLowerCase()));
 }
 
@@ -253,6 +255,10 @@ function manualNodePicker(state, controller) {
 			: [ E('option', { 'value': '' }, _('No selectable group.')) ]);
 		if (groupName && !groups.some((g) => g.name === groupName))
 			groupName = null;
+		if (!groupName) {
+			const fallback = preferredGroup();
+			groupName = fallback ? fallback.name : null;
+		}
 		if (groupName)
 			groupSel.value = groupName;
 	}

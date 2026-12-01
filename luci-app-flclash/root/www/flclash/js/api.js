@@ -144,6 +144,9 @@ window.FlClashAPI = (function () {
     url: url,
     request: request,
     status: function () { return live('status', '/status'); },
+    refreshIpInfo: function () {
+      return live('refreshIpInfo', { path: '/ipinfo/refresh', method: 'POST' });
+    },
     memory: function () { return live('memory', '/memory'); },
     profiles: function () { return live('profiles', '/profiles'); },
     proxies: function () { return live('proxies', '/proxies'); },
