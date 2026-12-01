@@ -545,8 +545,8 @@ return view.extend({
 		o = s.taboption('access', form.SectionValue, '_webui', form.NamedSection, 'webui', 'flclash');
 		ss = o.subsection;
 
-		so = ss.option(form.Flag, 'wan_access', _('Allow WebUI access from WAN'),
-			_('Off by default: the dashboard and API are reachable from LAN only. Enable to allow WAN clients.'));
+		so = ss.option(form.Flag, 'wan_access', _('允许从 WAN 访问 WebUI'),
+			_('默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。'));
 		so.default = '0';
 		so.rmempty = false;
 
