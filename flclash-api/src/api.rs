@@ -231,18 +231,6 @@ async fn save_pending_selection(group: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn clear_pending_selection() {
-    for key in ["flclash.main.pending_group", "flclash.main.pending_node"] {
-        let _ = crate::ctrl::run_command_timeout(
-            "uci",
-            &["set", &format!("{key}=")],
-            Duration::from_secs(5),
-        )
-        .await;
-    }
-    let _ = crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5)).await;
-}
-
 /// Groups/nodes parsed from the active `config.yaml` while the core is down.
 /// Shape matches the live `/proxies` payload, with `now` taken from the saved
 /// pending choice so the picker can show what will apply on the next start.
@@ -428,7 +416,10 @@ pub async fn apply_pending_selection(st: &AppState) -> Result<Option<Value>, Str
             return Err(format!("预选节点未生效：策略组「{}」当前为「{}」", target, now));
         }
     }
-    clear_pending_selection().await;
+    // Keep the saved choice: a selector is reset to the subscription's
+    // default (usually the auto group) whenever mihomo reloads its config.
+    // Re-applying it on every start is what makes a manual pick survive
+    // "Save & Apply" and a service restart.
     st.bus.publish(
         "proxies",
         "proxy.select",
@@ -1405,10 +1396,16 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
                 request_id.clone(),
                 None,
             );
-            // A live selection supersedes any node staged while the core was
-            // stopped; otherwise the next start transition would replay the
-            // older pre-selection over the user's fresh choice.
-            clear_pending_selection().await;
+            // Persist this selection so the next config reload/core start
+            // replays it instead of falling back to the group's default
+            // `自动选择`. UCI is the only state that survives a mihomo restart.
+            let persisted = match save_pending_selection(&target, name).await {
+                Ok(()) => true,
+                Err(err) => {
+                    eprintln!("persist proxy selection failed: {err}");
+                    false
+                }
+            };
             // The egress path changed: refresh the dashboard IP profile in
             // the background (lock serialises it with the scheduled sampler).
             let bg = st.clone();
@@ -1422,6 +1419,7 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
                 "group": target,
                 "name": name,
                 "autoFallback": fallback,
+                "persisted": persisted,
                 "closed": closed,
                 "dnsFlushed": dns_flushed,
             }))
