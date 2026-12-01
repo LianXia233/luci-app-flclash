@@ -35,6 +35,7 @@ mod logring;
 mod loops;
 mod mixin;
 mod preflight;
+mod peer;
 mod probe;
 mod profiles;
 mod singbox;
