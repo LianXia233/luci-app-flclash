@@ -93,6 +93,7 @@ pub async fn sample_status(st: std::sync::Arc<AppState>) {
         // generatedAt changes on every sample even when nothing else did;
         // comparing it makes the equality check always false and pushes a
         // full snapshot to every client every two seconds.
+        let running = value.get("running").and_then(|v| v.as_bool()).unwrap_or(false);
         let unstable = {
             let mut prev = (*st.snapshot()).clone();
             let mut next = value.clone();
@@ -110,6 +111,19 @@ pub async fn sample_status(st: std::sync::Arc<AppState>) {
             st.touch_snapshot();
         } else {
             st.publish_snapshot(value);
+        }
+        if running && !st.core_was_running.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            // The core just came up (service action, profile reload, reboot or
+            // an out-of-band init restart): apply any node staged offline.
+            let bg = st.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if let Err(err) = crate::api::apply_pending_selection(&bg).await {
+                    eprintln!("flclash: pending node not applied: {err}");
+                }
+            });
+        } else if !running {
+            st.core_was_running.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -148,7 +162,10 @@ pub async fn sample_proxies(st: std::sync::Arc<AppState>) {
     loop {
         if st.bus.receivers() > 0 {
             if let Ok(mut payload) = crate::api::proxies_payload(&st).await {
-                payload["running"] = serde_json::json!(true);
+                // Offline config data must not be advertised as a live core.
+                if payload.get("offline").and_then(|v| v.as_bool()) != Some(true) {
+                    payload["running"] = serde_json::json!(true);
+                }
                 st.bus.publish("proxies", "proxies", payload);
             }
         }

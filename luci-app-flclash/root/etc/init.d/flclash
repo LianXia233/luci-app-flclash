@@ -404,6 +404,12 @@ service_triggers() {
 }
 
 reload_service() {
+	# Read the boot switch before start: when it is off, `start` must not
+	# resurrect an old core instance. Explicitly delete only the core after
+	# start so the API/WebUI keeps running while the proxy core stops.
+	local core_enabled
+	config_load "$CONF"
+	config_get_bool core_enabled main enabled 0
 	# Parameter comparison is procd's job: `start` replaces the instance table
 	# and only restarts instances whose command/environment actually changed,
 	# keeping the API/WebUI process (and its WebSocket sessions) alive. The
@@ -411,6 +417,12 @@ reload_service() {
 	# never rip TUN/routes out from under a still-running core or race the
 	# generation fence with a background reconcile.
 	FLCLASH_RELOAD=1 start
+	# `procd` keeps unchanged instances alive across a reload. When the boot
+	# switch was just turned off, delete the core instance explicitly; the
+	# service-core helper also deactivates rules and schedules the cleanup.
+	if [ "$core_enabled" != "1" ] && [ -x /usr/libexec/flclash/service-core ]; then
+		/usr/libexec/flclash/service-core stop >/dev/null 2>&1
+	fi
 	# Exactly one synchronous re-converge, no purge, no background job.
 	[ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1
 	# The converge lock can be held by a scheduled sync; render the WebUI WAN

@@ -54,6 +54,7 @@
 
     function groupList() { return (state.proxies && state.proxies.groups) || []; }
     function globalMode() { return !!(state.status && state.status.mode === 'global') || !!(state.proxies && state.proxies.mode === 'global'); }
+    function coreStopped() { return !!(state.proxies && state.proxies.running === false); }
 
     function groupInfo(name) {
       return groupList().filter(function (group) { return group.name === name; })[0] || null;
@@ -76,7 +77,11 @@
 
     function renderNote() {
       const group = groupInfo(activeGroup);
-      if (activeGroup && group && !selectableOf(group)) {
+      if (coreStopped() && activeGroup) {
+        const pending = group && group.now ? '已预选 ' + ui.esc(group.now) + '，' : '';
+        noteBox.innerHTML = '<div class="group-note is-quiet">' + icon('info', 16) +
+          '<span>内核未启动 · ' + pending + '点击节点会先预存，启动内核后自动生效。</span></div>';
+      } else if (activeGroup && group && !selectableOf(group)) {
         noteBox.innerHTML = '<div class="group-note">' + icon('info', 16) +
           '<span>「' + ui.esc(group.name) + '」由内核自动挑选节点（' + ui.esc(group.type || 'url-test') +
           '），不能手动切换。切到「节点选择」等手动策略组后再选择节点。</span></div>';
@@ -103,7 +108,7 @@
         return (a.name === 'GLOBAL' ? 1 : 0) - (b.name === 'GLOBAL' ? 1 : 0);
       });
       if (!groups.length) {
-        groupsBar.innerHTML = ui.empty('内核停止或无策略组', 'layers');
+        groupsBar.innerHTML = ui.empty(coreStopped() ? '当前配置没有可切换的策略组' : '内核停止或无策略组', 'layers');
         renderNote();
         return;
       }
@@ -190,7 +195,7 @@
       const nodes = nodesOf();
       const running = !state.proxies || state.proxies.running !== false;
       if (!nodes.length) {
-        grid.innerHTML = ui.empty(running ? '没有匹配的节点' : '内核已停止，启动后查看节点', 'proxies');
+        grid.innerHTML = ui.empty(running ? '没有匹配的节点' : '当前配置没有可用节点', 'proxies');
         return;
       }
       grid.innerHTML = nodes.map(nodeCard).join('');
@@ -237,7 +242,10 @@
               // guessed from the node card.
               const applied = (result && result.group) || group;
               mergeGroupNow(applied, name);
-              ui.toast('已在「' + applied + '」切换到 ' + name, 'ok');
+              if (result && result.pending)
+                ui.toast('已预选「' + applied + '」→ ' + name + '，内核启动后自动生效', 'ok');
+              else
+                ui.toast('已在「' + applied + '」切换到 ' + name, 'ok');
               return ctx.reloadProxies();
             })
             .catch(function (error) {

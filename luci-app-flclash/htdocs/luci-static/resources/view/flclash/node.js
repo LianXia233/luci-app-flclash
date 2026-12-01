@@ -225,10 +225,13 @@ return view.extend({
 				return;
 			lastNodeSig = sig;
 			const nodes = visibleNodes();
-			dom.content(summary, _('Showing %d of %d nodes').format(nodes.length, state.nodes.length));
-			if (!state.running) {
+			dom.content(summary, (state.running ? '' : _('Core stopped — choices are pre-selected and applied on start. ') +
+				_('Showing %d of %d nodes').format(nodes.length, state.nodes.length)));
+			if (!nodes.length) {
 				dom.content(nodeBody, E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': 5 }, _('The proxy core is not running. Start it on the status page.'))
+					E('td', { 'class': 'td', 'colspan': 5 }, state.groups.length
+						? _('No nodes in this group.')
+						: _('The active profile has no selectable groups or nodes.'))
 				]));
 				return;
 			}
@@ -259,7 +262,11 @@ return view.extend({
 						/* Backend proxies_select closes in-flight connections before replying;
 						 * no extra closeConnection round-trip needed here. */
 						canSwitch ? actionButton(_('Use node'), 'cbi-button-positive', () =>
-							fc.run(fc.selectProxy, { group: group.name, name: node.name })) : '',
+							fc.run(fc.selectProxy, { group: group.name, name: node.name }).then((res) => {
+								if (res && res.pending)
+									fc.notifyOk(_('Pre-selected %s; it applies when the core starts.').format(node.name));
+								return res;
+							})) : '',
 							actionButton(_('Test'), '', () =>
 								fc.run(fc.testProxy, { name: node.name, group: group ? group.name : undefined }))
 						])

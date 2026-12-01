@@ -270,8 +270,14 @@ function manualNodePicker(state, controller) {
 			? members.map((n) => E('option', { 'value': n.name }, [ (n.isGroup ? '⇢ ' : '') + n.name ]))
 			: [ E('option', { 'value': '' }, _('No node in this group.')) ]);
 		dom.content(note, group
-			? _('Current: %s').format(group.name + ' → ' + (group.now || '—'))
-			: _('The core is not running; start it on the status page.'));
+			? (current.running === false
+				? (group.now
+					? _('Pre-selected: %s; it applies when the core starts.').format(group.name + ' → ' + group.now)
+					: _('The core is stopped; choose a node to pre-select.'))
+				: _('Current: %s').format(group.name + ' → ' + (group.now || '—')))
+			: (current.running === false
+				? _('The active profile has no selectable group.')
+				: _('The core is not running; start it on the status page.')));
 		if (group && group.now)
 			nodeSel.value = group.now;
 	}
@@ -307,10 +313,15 @@ function manualNodePicker(state, controller) {
 			}
 			/* selectProxy's backend already closed stale connections before replying. */
 			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
-				.then(() => fc.proxies())
+				.then((result) => {
+					if (result && result.pending)
+						fc.notifyOk(_('Pre-selected: %s. It applies when the core starts.').format(name));
+					return fc.proxies();
+				})
 				.then((res) => {
 					update(res);
-					fc.notifyOk(_('Node switched: %s').format(group.name + ' → ' + name));
+					if (!(res && res.running === false))
+						fc.notifyOk(_('Node switched: %s').format(group.name + ' → ' + name));
 				});
 		}))
 	}, [ _('Apply') ]);
@@ -351,6 +362,20 @@ return view.extend({
 		const status = data[1] || {};
 		const proxies = data[2] || {};
 		let m, s, o, ss, so, enhancedOption, picker, secretBox;
+		let lastCoreAction = '', lastCoreToggleAt = 0;
+		function applyCoreToggle(enabled) {
+			/* Both the option callback and the DOM binding can fire for one
+			 * click; coalesce only the same action, so a rapid off→on still
+			 * reaches the core. */
+			const action = enabled ? 'start' : 'stop';
+			const now = Date.now();
+			if (action === lastCoreAction && now - lastCoreToggleAt < 800)
+				return;
+			lastCoreAction = action;
+			lastCoreToggleAt = now;
+			Promise.resolve(fc.run(fc.setService, { action: action }, 30000))
+				.catch((error) => fc.notifyError(error));
+		}
 
 		m = new form.Map('flclash', _('FlClash — Client Settings'),
 			_('Proxy core, transparent takeover, IPv6/QUIC policy and split DNS. Changes are applied with Save & Apply.'));
@@ -372,6 +397,13 @@ return view.extend({
 			_('Start the proxy core at boot. Turning it off keeps the WebUI backend running but stops the core.'));
 		o.default = '0';
 		o.rmempty = false;
+		/* Apply the runtime action while toggling, not only on Save & Apply:
+		 * procd keeps an unchanged core instance across a reload, so a staged
+		 * `main.enabled=0` used to leave the old core running and the box
+		 * checked again on the next page load. */
+		o.onchange = function (ev) {
+			applyCoreToggle(!!(ev && ev.target && ev.target.checked));
+		};
 
 		/* 紧跟内核开关的“启用代理”：打开即接管局域网流量，并把接管模式从 off
 		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
@@ -641,6 +673,25 @@ return view.extend({
 				enhancedOption._current = dnsMode;
 			return m.render();
 		}).then((node) => {
+			/* `form.Flag` only stages `main.enabled`; without an explicit
+			 * service action, Save & Apply left the old core instance running
+			 * (procd keeps unchanged instances) and the checkbox looked checked
+			 * again after a refresh. Start/stop immediately through the same
+			 * rpcd call used by the status page, so the switch is authoritative
+			 * and the page reflects the saved UCI value. */
+			const bindCoreToggle = function (input) {
+				if (!input)
+					return;
+				input.addEventListener('change', function () { applyCoreToggle(this.checked); });
+			};
+			let coreToggle = node.querySelector('input[name="enabled"]');
+			if (!coreToggle) {
+				const row = Array.from(node.querySelectorAll('.cbi-value')).find((item) =>
+					item.textContent.includes(_('Enable proxy core')));
+				if (row)
+					coreToggle = row.querySelector('input[type="checkbox"]');
+			}
+			bindCoreToggle(coreToggle);
 			const refresh = () => L.resolveDefault(fc.status(), {}).then((st) => {
 				serviceStrip(st, strip, stripController);
 				secretBox.refresh();

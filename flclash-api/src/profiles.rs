@@ -824,7 +824,7 @@ async fn ensure_core(st: &AppState) {
     let _ = wait_core(st, 10).await;
 }
 
-async fn wait_core(st: &AppState, seconds: u64) -> bool {
+pub(crate) async fn wait_core(st: &AppState, seconds: u64) -> bool {
     for _ in 0..seconds * 2 {
         if crate::ctrl::core_reachable(st).await {
             return true;
@@ -896,6 +896,12 @@ pub async fn reload_core(st: &AppState) {
             }
         }
         ensure_core(st).await;
+    }
+
+    // A node chosen while the core was stopped is staged in UCI; this is the
+    // first moment a controller exists to receive it.
+    if let Err(err) = crate::api::apply_pending_selection(st).await {
+        eprintln!("flclash: pending node not applied: {err}");
     }
 
     // A reload/restart swaps mihomo's fake-ip pool, but dnsmasq keeps serving

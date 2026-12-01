@@ -3,7 +3,7 @@
 //! values or empty sets with 200), only core-dependent writes return a clear
 //! 503 "内核未运行" message — no raw dial errors ever reach the UI.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -142,7 +142,21 @@ fn proxy_type(proxy: &Value) -> String {
 /// * `selectable` tells the UI whether any manual switch is possible;
 /// * `tested` distinguishes "never measured" from "measured timeout".
 pub async fn proxies_payload(st: &AppState) -> Result<Value, String> {
-    let data = ctrl_json(st, "GET", "/proxies", None, Duration::from_secs(10)).await?;
+    let data = match ctrl_json(st, "GET", "/proxies", None, Duration::from_secs(10)).await {
+        Ok(data) => data,
+        Err(err) => {
+            // A stopped/restarting core has no controller map, but the active
+            // config still names every group and node. Return that offline
+            // view so the pickers can stage a choice instead of collapsing to
+            // "no selectable group" / "no node in this group".
+            if let Some(mut payload) = offline_proxies_payload(st) {
+                payload["offline"] = json!(true);
+                payload["running"] = json!(false);
+                return Ok(payload);
+            }
+            return Err(err);
+        }
+    };
     let proxies = data
         .get("proxies")
         .and_then(|v| v.as_object())
@@ -169,6 +183,261 @@ pub async fn proxies_payload(st: &AppState) -> Result<Value, String> {
     Ok(payload)
 }
 
+/// UCI read that bypasses the cached `uci_value`: pending selections change
+/// from the API itself, and a stale cache would make the UI report the old
+/// pre-selection until the next service restart.
+fn uci_read_now(key: &str) -> String {
+    std::process::Command::new("uci")
+        .args(["-q", "get", key])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn pending_selection() -> Option<(String, String)> {
+    let group = uci_read_now("flclash.main.pending_group");
+    let name = uci_read_now("flclash.main.pending_node");
+    if group.is_empty() || name.is_empty() {
+        None
+    } else {
+        Some((group, name))
+    }
+}
+
+async fn save_pending_selection(group: &str, name: &str) -> Result<(), String> {
+    for (key, value) in [
+        ("flclash.main.pending_group", group),
+        ("flclash.main.pending_node", name),
+    ] {
+        let out = crate::ctrl::run_command_timeout(
+            "uci",
+            &["set", &format!("{key}={value}")],
+            Duration::from_secs(5),
+        )
+        .await
+        .map_err(|e| format!("保存预选节点失败: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("保存预选节点失败: uci set {key}"));
+        }
+    }
+    let out = crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5))
+        .await
+        .map_err(|e| format!("保存预选节点失败: {e}"))?;
+    if !out.status.success() {
+        return Err("保存预选节点失败: uci commit".into());
+    }
+    Ok(())
+}
+
+async fn clear_pending_selection() {
+    for key in ["flclash.main.pending_group", "flclash.main.pending_node"] {
+        let _ = crate::ctrl::run_command_timeout(
+            "uci",
+            &["set", &format!("{key}=")],
+            Duration::from_secs(5),
+        )
+        .await;
+    }
+    let _ = crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5)).await;
+}
+
+/// Groups/nodes parsed from the active `config.yaml` while the core is down.
+/// Shape matches the live `/proxies` payload, with `now` taken from the saved
+/// pending choice so the picker can show what will apply on the next start.
+fn offline_proxies_payload(st: &AppState) -> Option<Value> {
+    let raw = std::fs::read_to_string(st.config_path()).ok()?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&raw).ok()?;
+    let group_seq = doc.get("proxy-groups")?.as_sequence()?;
+    let node_seq = doc.get("proxies").and_then(|v| v.as_sequence());
+    let pending = pending_selection();
+    let mut group_names: Vec<String> = Vec::new();
+    let mut groups: Vec<Value> = Vec::new();
+
+    for item in group_seq {
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        group_names.push(name.to_string());
+        let kind = item.get("type").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let members: Vec<String> = item
+            .get("proxies")
+            .and_then(|v| v.as_sequence())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let now = pending
+            .as_ref()
+            .filter(|(g, _)| g == name)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default();
+        groups.push(json!({
+            "name": name,
+            "type": item.get("type").and_then(|v| v.as_str()).unwrap_or(""),
+            "selectable": matches!(kind.as_str(), "select" | "selector"),
+            "now": now,
+            "count": members.len(),
+            "nodes": members,
+        }));
+    }
+
+    let mut nodes: Vec<Value> = Vec::new();
+    if let Some(list) = node_seq {
+        for item in list {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || group_names.iter().any(|g| g == name) || is_placeholder_node(name) {
+                continue;
+            }
+            let groups_of: Vec<String> = groups
+                .iter()
+                .filter(|g| {
+                    g.get("nodes")
+                        .and_then(|v| v.as_array())
+                        .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
+                        .unwrap_or(false)
+                })
+                .filter_map(|g| g.get("name").and_then(|v| v.as_str()).map(str::to_string))
+                .collect();
+            if groups_of.is_empty() {
+                continue;
+            }
+            let first = groups_of
+                .iter()
+                .find(|g| {
+                    groups
+                        .iter()
+                        .find(|item| item.get("name").and_then(|v| v.as_str()) == Some(g.as_str()))
+                        .and_then(|item| item.get("selectable"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                })
+                .or_else(|| groups_of.first())
+                .cloned()
+                .unwrap_or_default();
+            nodes.push(json!({
+                "name": name,
+                "type": item.get("type").and_then(|v| v.as_str()).unwrap_or(""),
+                "group": first,
+                "groups": groups_of,
+                "delay": 0,
+                "tested": false,
+                "isGroup": false,
+                "selectable": true,
+            }));
+        }
+    }
+
+    Some(json!({
+        "groups": groups,
+        "nodes": nodes,
+        "mode": uci_value("flclash.main.mode"),
+        "pending": pending.map(|(group, name)| json!({"group": group, "name": name})),
+    }))
+}
+
+/// Validate a staged selection against the offline payload, resolving an auto
+/// group to the first selector that contains the node (same contract as live).
+fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String, bool), String> {
+    let groups = payload.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let entry = groups
+        .iter()
+        .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(group))
+        .ok_or_else(|| format!("策略组「{}」不存在于当前配置", group))?;
+    let has_member = entry
+        .get("nodes")
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
+        .unwrap_or(false);
+    if !has_member {
+        return Err(format!("节点「{}」不属于策略组「{}」", name, group));
+    }
+    if entry.get("selectable").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Ok((group.to_string(), false));
+    }
+    let mut fallback = None;
+    for item in &groups {
+        if item.get("name").and_then(|v| v.as_str()) == Some("GLOBAL") {
+            continue;
+        }
+        if !item.get("selectable").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        if item
+            .get("nodes")
+            .and_then(|v| v.as_array())
+            .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
+            .unwrap_or(false)
+        {
+            fallback = item.get("name").and_then(|v| v.as_str()).map(str::to_string);
+            break;
+        }
+    }
+    match fallback {
+        Some(target) => Ok((target, true)),
+        None => Err(format!(
+            "策略组「{}」由内核自动选择节点，且该节点不在任何手动策略组中，无法预选",
+            group
+        )),
+    }
+}
+
+/// Applies a previously staged node once the controller is reachable. Shared
+/// by explicit service starts and profile reloads; serialised so a status
+/// transition and a service action cannot both PUT the same selector.
+pub async fn apply_pending_selection(st: &AppState) -> Result<Option<Value>, String> {
+    static APPLY_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    let lock = APPLY_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+    let Some((group, name)) = pending_selection() else {
+        return Ok(None);
+    };
+    let data = ctrl_json(st, "GET", "/proxies", None, Duration::from_secs(5)).await?;
+    let proxies = data
+        .get("proxies")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "controller returned an unexpected /proxies payload".to_string())?;
+    let (target, fallback) = resolve_selector(proxies, &group, &name)?;
+    let path = format!("/proxies/{}", urlencode(&target));
+    let reply = req_body(st, "PUT", &path, &json!({"name": name}).to_string())
+        .await
+        .map_err(|e| format!("应用预选节点失败: {e}"))?;
+    if reply.status >= 400 {
+        return Err(format!(
+            "应用预选节点失败: controller {}",
+            String::from_utf8_lossy(&reply.body).trim()
+        ));
+    }
+    if let Ok(confirmed) = ctrl_json(
+        st,
+        "GET",
+        &format!("/proxies/{}", urlencode(&target)),
+        None,
+        Duration::from_secs(3),
+    )
+    .await
+    {
+        let now = confirmed.get("now").and_then(|v| v.as_str()).unwrap_or("");
+        if now != name {
+            return Err(format!("预选节点未生效：策略组「{}」当前为「{}」", target, now));
+        }
+    }
+    clear_pending_selection().await;
+    st.bus.publish(
+        "proxies",
+        "proxy.select",
+        json!({"group": target, "requestedGroup": group, "name": name, "autoFallback": fallback, "pending": false}),
+    );
+    Ok(Some(json!({"group": target, "name": name})))
+}
+
+/// Pure part of the proxy parser (unit-testable without a controller).
 /// Pure part of the proxy parser (unit-testable without a controller).
 pub(crate) fn build_proxies(proxies: &serde_json::Map<String, Value>) -> Value {
     let empty = Vec::new();
@@ -985,7 +1254,11 @@ pub async fn config_put(State(st): State<Arc<AppState>>, body: Bytes) -> Respons
 pub async fn proxies(State(st): State<Arc<AppState>>) -> Response {
     match proxies_payload(&st).await {
         Ok(mut payload) => {
-            payload["running"] = json!(true);
+            // An offline payload is already marked running=false; never claim
+            // the core is up just because its config could be parsed.
+            if payload.get("offline").and_then(|v| v.as_bool()) != Some(true) {
+                payload["running"] = json!(true);
+            }
             ok_json(payload)
         }
         Err(_) => ok_json(json!({"groups": [], "nodes": [], "running": false})),
@@ -1033,7 +1306,39 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
             .get("proxies")
             .and_then(|v| v.as_object())
             .cloned(),
-        Err(err) => return bad_gateway(&err),
+        Err(err) => {
+            // Core is stopped/restarting: stage the choice in UCI instead of
+            // failing. It is applied automatically on the next core start.
+            let Some(offline) = offline_proxies_payload(&st) else {
+                return bad_gateway(&err);
+            };
+            let (target, fallback) = match offline_selector(&offline, group, name) {
+                Ok(value) => value,
+                Err(err) => return fail_json(StatusCode::CONFLICT, &err),
+            };
+            if let Err(err) = save_pending_selection(&target, name).await {
+                return fail_json(StatusCode::INTERNAL_SERVER_ERROR, &err);
+            }
+            st.bus.publish(
+                "proxies",
+                "proxy.select",
+                json!({
+                    "group": target,
+                    "requestedGroup": group,
+                    "name": name,
+                    "autoFallback": fallback,
+                    "pending": true,
+                }),
+            );
+            return ok_json(json!({
+                "ok": true,
+                "pending": true,
+                "group": target,
+                "name": name,
+                "autoFallback": fallback,
+                "offline": true,
+            }));
+        }
     };
     let Some(proxy_map) = proxy_map else {
         return bad_gateway("controller returned an unexpected /proxies payload");
@@ -1093,6 +1398,10 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
                 request_id.clone(),
                 None,
             );
+            // A live selection supersedes any node staged while the core was
+            // stopped; otherwise the next start transition would replay the
+            // older pre-selection over the user's fresh choice.
+            clear_pending_selection().await;
             // The egress path changed: refresh the dashboard IP profile in
             // the background (lock serialises it with the scheduled sampler).
             let bg = st.clone();
@@ -1598,6 +1907,14 @@ pub async fn service_action(
     tokio::spawn(async move {
         match profiles::service(&st_bg, &action).await {
             Ok(()) => {
+                if matches!(action.as_str(), "start" | "restart") {
+                    // Wait for the controller before applying a staged node;
+                    // an immediate GET right after init start races the core.
+                    profiles::wait_core(&st_bg, 10).await;
+                    if let Err(err) = apply_pending_selection(&st_bg).await {
+                        eprintln!("flclash: pending node not applied: {err}");
+                    }
+                }
                 st_bg.bus.publish(
                     "system",
                     "system.service",

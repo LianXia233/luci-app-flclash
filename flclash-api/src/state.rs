@@ -142,6 +142,10 @@ pub struct AppState {
     pub ip_refreshing: AtomicBool,
     /// Unix seconds of the last IP-profile sample (0 = never sampled).
     pub ip_sampled_at: AtomicI64,
+    /// Tracks the previous core liveness in the 2 s status sampler so a
+    /// staged node can be applied on any false→true transition (including a
+    /// reboot or a shell-driven core restart).
+    pub core_was_running: AtomicBool,
     /// Server domains of the current subscription's proxies: DNS queries for
     /// these are node-domain resolutions, i.e. they ride the proxy chain.
     pub node_domains: Mutex<std::collections::HashSet<String>>,
@@ -201,6 +205,7 @@ impl AppState {
             dns_log_active: AtomicI64::new(0),
             ip_refreshing: AtomicBool::new(false),
             ip_sampled_at: AtomicI64::new(0),
+            core_was_running: AtomicBool::new(false),
             node_domains: Mutex::default(),
             bus,
             tasks,
