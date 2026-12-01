@@ -106,12 +106,21 @@ fetch_url() {
 }
 
 resolve_tag() {
-	local repo="$1" prefix loc
+	local repo="$1" prefix loc tag
 	for prefix in $(mirror_prefixes); do
 		loc=$(curl -sS -m 25 -o /dev/null -w '%{redirect_url}' \
 			"${prefix}https://github.com/${repo}/releases/latest" 2>/dev/null)
 		case "$loc" in
-			*/releases/tag/*) echo "${loc##*/}"; return 0 ;;
+			*/releases/tag/*)
+				tag="${loc##*/}"
+				# The tag is pasted straight into the download URL, so only a
+				# plain release tag is accepted. A crafted redirect could
+				# otherwise inject query/fragment characters and make the
+				# download hit a different target.
+				case "$tag" in
+					''|*[!A-Za-z0-9._-]*) continue ;;
+				esac
+				echo "$tag"; return 0 ;;
 		esac
 	done
 	return 1
@@ -241,7 +250,17 @@ if ! wait_core_ready; then
 		"$INIT" stop >/dev/null 2>&1
 		sleep 1
 		ROLLBACK="${DEST}.rollback-$$"
-		cp -a "$BACKUP" "$ROLLBACK" && sync && mv "$ROLLBACK" "$DEST"
+		# The rollback copy must be verified: a failed `cp` used to leave the
+		# broken binary in place while UCI was already reverted, so the next
+		# boot could not start the core at all.
+		if cp -a "$BACKUP" "$ROLLBACK" && sync && mv "$ROLLBACK" "$DEST" && chmod 755 "$DEST"; then
+			echo "[update] rollback installed"
+		else
+			rm -f "$ROLLBACK" 2>/dev/null
+			# Last resort: copy the backup straight over the target.
+			cp -f "$BACKUP" "$DEST" 2>/dev/null && chmod 755 "$DEST" 2>/dev/null
+			echo "[update] rollback needed a direct copy"
+		fi
 		[ -n "$OLD_CORE" ] && uci -q set flclash.main.core_type="$OLD_CORE" 2>/dev/null
 		[ -n "$OLD_MODE" ] && uci -q set flclash.main.core_mode="$OLD_MODE" 2>/dev/null
 		uci -q commit flclash 2>/dev/null

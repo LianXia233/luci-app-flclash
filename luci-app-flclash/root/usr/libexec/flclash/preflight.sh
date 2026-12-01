@@ -89,7 +89,9 @@ df -k /var/run 2>/dev/null | awk 'NR==2 {exit !($1 == "tmpfs")}' && tmpfs_ok=1
 	echo "DNSMASQ=$dnsmasq"
 	echo "TMPFS=$tmpfs_ok"
 	echo "UPDATED_AT=$(date +%s 2>/dev/null)"
-} > "$OUT"
+} > "$OUT.tmp.$$" 2>/dev/null
+# Atomic: a reader must never see a half-written preflight report.
+mv -f "$OUT.tmp.$$" "$OUT" 2>/dev/null || rm -f "$OUT.tmp.$$" 2>/dev/null
 chmod 0600 "$OUT" 2>/dev/null
 
 # Human-readable warnings (grep-able by support threads).

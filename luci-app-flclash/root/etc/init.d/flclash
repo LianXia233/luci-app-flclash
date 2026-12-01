@@ -70,6 +70,25 @@ ensure_config() {
 	mode="$(config_get_default main mode rule)"
 	level="$(config_get_default main log_level warning)"
 
+	# The values are interpolated into a YAML document, so a value carrying a
+	# newline could inject arbitrary keys (secret, tun, …). Validate them
+	# against a strict whitelist before writing.
+	case "$port" in
+		''|*[!0-9]*) port=7892 ;;
+	esac
+	[ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null || port=7892
+	case "$controller" in
+		*[!0-9A-Za-z.:\[\]-]*|'') controller=127.0.0.1:9097 ;;
+	esac
+	case "$mode" in
+		rule|global|direct) ;;
+		*) mode=rule ;;
+	esac
+	case "$level" in
+		silent|error|warning|info|debug) ;;
+		*) level=warning ;;
+	esac
+
 	mkdir -p "$(dirname "$file")"
 	cat > "$file" <<EOF
 mixed-port: $port
@@ -96,6 +115,22 @@ memory_env() {
 
 	config_get user_limit main mem_limit ''
 	config_get user_gc main gc_percent ''
+
+	# The values end up in `procd_set_param env`, which splits the string on
+	# whitespace — an unvalidated value could inject arbitrary extra
+	# environment variables into the core process.
+	case "$user_limit" in
+		''|[0-9]*[KMG]iB) ;;
+		*) user_limit='' ;;
+	esac
+	case "$user_limit" in
+		*[!0-9KMGiB]*) user_limit='' ;;
+	esac
+	case "$user_gc" in
+		''|*[!0-9]*) user_gc='' ;;
+	esac
+	if [ -n "$user_gc" ] && [ "$user_gc" -lt 10 ] 2>/dev/null; then user_gc=''; fi
+	if [ -n "$user_gc" ] && [ "$user_gc" -gt 200 ] 2>/dev/null; then user_gc=''; fi
 
 	if [ -n "$user_limit" ]; then
 		limit="$user_limit"
@@ -361,7 +396,11 @@ service_triggers() {
 	procd_add_reload_trigger "$CONF"
 	# Interface changes are debounced by proxy-rules.sh's flock; a raw trigger
 	# avoids a full stop/start of the core on every WAN re-dial.
-	procd_add_raw_trigger "interface.*" 2000 /usr/libexec/flclash/proxy-sync
+	# Only the routed interfaces matter: a raw "interface.*" trigger fired on
+	# `lo` and on every ifup of an unrelated interface, and the hotplug
+	# handler (25-flclash) already filters by INTERFACE, so the two paths
+	# duplicated each other on every event.
+	procd_add_raw_trigger "interface.(wan|wan6|lan|lan[0-9]*|wwan|.*_lan).*" 2000 /usr/libexec/flclash/proxy-sync
 }
 
 reload_service() {

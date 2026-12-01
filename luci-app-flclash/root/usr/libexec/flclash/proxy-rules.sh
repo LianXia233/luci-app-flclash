@@ -234,7 +234,10 @@ bypass_ports() {
 }
 
 set_state() {
-	echo "$1" > "$STATE_FILE" 2>/dev/null
+	# Atomic write: a reader must never observe a truncated or empty state
+	# file, otherwise the UI would briefly report "off" while the proxy is up.
+	local tmp="$STATE_FILE.tmp.$$"
+	printf '%s\n' "$1" > "$tmp" 2>/dev/null && mv -f "$tmp" "$STATE_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null
 }
 
 # Validate a ruleset with `nft -c -f` before loading it (red line: never push
@@ -244,7 +247,11 @@ set_state() {
 # safely instead of installing a half-broken table.
 NFT_VALIDATE=${NFT_VALIDATE:-1}
 nft_apply() {
-	local tmp="${TMPDIR:-/tmp}/flclash.nft.$$"
+	# mktemp, not a predictable name: /tmp is world-writable, so a fixed
+	# "flclash.nft.$$" file could be pre-created as a symlink and the root
+	# `cat >` would then truncate whatever it points at.
+	local tmp
+	tmp=$(mktemp "${TMPDIR:-/tmp}/flclash.nft.XXXXXX" 2>/dev/null) || return 1
 	cat > "$tmp" || { rm -f "$tmp"; return 1; }
 	if [ "$NFT_VALIDATE" = "1" ] && [ -x "$NFT" ]; then
 		# Validate via STDIN (-f -) so nft resolves @set references against
@@ -429,7 +436,7 @@ core_other_running() {
 			mihomo|sing-box) ;;
 			*) continue ;;
 		esac
-		cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
+		cmd=$(tr '\000' ' ' < "$pid/cmdline" 2>/dev/null)
 		case "$cmd" in
 			*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*) continue ;;
 			*"-d /etc/flclash"*|*"-f /etc/flclash/"*) continue ;;
@@ -964,14 +971,26 @@ purge_core_artifacts() {
 		return 0
 	fi
 	core_proc && return 0
-	nft delete table inet "$CORE_TABLE" 2>/dev/null
-	local n=0 prio
+	# `inet mihomo` and the policy routing table 2022 are shared identifiers:
+	# OpenClash / Nikki / PassWall use the very same names. Deleting them
+	# unconditionally cut the whole LAN off on a box running another proxy
+	# plugin. Only touch what this plugin actually owns:
+	#   * its own nft table (TABLE=flclash),
+	#   * its own fwmark rules (FWMARK / CORE_MARK),
+	#   * the TUN device it created (Meta).
+	nft delete table inet "$TABLE" 2>/dev/null
+	local n=0
 	while [ $n -lt 16 ]; do
-		prio=$(ip rule 2>/dev/null | awk '$1 ~ /^90(0[0-9]|10)$/ {print $1; exit}')
-		[ -n "$prio" ] || break
-		ip rule del priority "$prio" 2>/dev/null || break
-		n=$((n+1))
+		ip rule del fwmark "$FWMARK" table 100 2>/dev/null || break
+		n=$((n + 1))
 	done
+	n=0
+	while [ $n -lt 16 ]; do
+		ip -6 rule del fwmark "$FWMARK" table 100 2>/dev/null || break
+		n=$((n + 1))
+	done
+	ip rule del fwmark "$CORE_MARK" table 2022 2>/dev/null
+	ip -6 rule del fwmark "$CORE_MARK" table 2022 2>/dev/null
 	ip route flush table 2022 2>/dev/null
 	ip link del Meta 2>/dev/null
 	return 0
