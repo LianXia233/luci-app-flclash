@@ -358,6 +358,9 @@ return view.extend({
 
 		/* ------------------------------------------------------- outbound IP */
 		const outboundNode = E('div', {}, _('Collecting data...'));
+		/* Status polling repaints this card every tick. Keep the trace panel's
+		 * open state outside the DOM so a refresh never folds it back up. */
+		let traceExpanded = true;
 
 		function paintOutbound(status) {
 			const outbound = status && status.outbound;
@@ -462,7 +465,12 @@ return view.extend({
 				return kv(traceLabels[item.key] || item.key, item.value,
 					meaning ? E('div', { 'style': 'font-size:.85em;opacity:.7;word-break:break-word' }, meaning) : '');
 			});
-			const traceDetails = E('details', { 'style': 'margin-top:8px' }, [
+			const previousPanel = outboundNode.querySelector('details[data-flclash-trace]');
+			if (previousPanel)
+				traceExpanded = previousPanel.open;
+			const traceDetails = E('details', {
+				'data-flclash-trace': '1', 'open': traceExpanded, 'style': 'margin-top:8px'
+			}, [
 				E('summary', {}, _('Cloudflare trace 详情与解析')),
 				E('div', { 'style': 'opacity:.7;font-size:.9em;margin-top:6px' },
 					_('每行依次为：字段 / Cloudflare 原始值 / 具体解析。')),
@@ -477,6 +485,7 @@ return view.extend({
 					}, 'https://www.cloudflare.com/cdn-cgi/trace')
 				])
 			]);
+			traceDetails.addEventListener('toggle', () => { traceExpanded = traceDetails.open; });
 
 			dom.content(outboundNode, E('div', {}, [
 				E('div', { 'class': 'flclash-kv' }, [
