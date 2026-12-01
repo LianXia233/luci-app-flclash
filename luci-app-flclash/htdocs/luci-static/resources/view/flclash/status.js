@@ -20,9 +20,13 @@
  * versions/health on a slow tick, bounded incremental logs. */
 /* A full Go goroutine dump is thousands of lines; a short window hides the
  * panic header and makes a crash impossible to diagnose from this page. */
-const LOG_LINES = 4000;
+const LOG_LINES = 1500;
 const VERSION_TICK = 30;   /* versions probe forks both core binaries; rare */
-const LOG_TICK = 4000;
+/* One <div> per log row is expensive. 1500 lines are read (so filtering and
+ * copying keep useful history), but only the newest 300 are mounted. The
+ * status page used to rebuild 4000 rows every 4 s, which blocked clicks. */
+const LOG_RENDER_MAX = 300;
+const LOG_TICK = 8000;
 /* syslog lines look like:
  *   Sun Nov 29 12:58:11 2026 daemon.err sing-box[22478]: \x1b[31mERROR\x1b[0m...
  * The core writes ANSI colours to stderr; a <textarea> showed them raw, so
@@ -360,10 +364,15 @@ return view.extend({
 		const outboundNode = E('div', {}, _('Collecting data...'));
 		/* Status polling repaints this card every tick. Keep the trace panel's
 		 * open state outside the DOM so a refresh never folds it back up. */
-		let traceExpanded = true;
+		let traceExpanded = false;
+		let outboundSig = null;
 
 		function paintOutbound(status) {
 			const outbound = status && status.outbound;
+			const sig = JSON.stringify([ outbound || null, !!(status && status.ipRefreshing) ]);
+			if (sig === outboundSig)
+				return;
+			outboundSig = sig;
 			if (!outbound) {
 				dom.content(outboundNode, E('span', { 'class': 'flclash-empty' },
 					_('Outbound information is unavailable while flclash-api is stopped.')));
@@ -802,7 +811,7 @@ return view.extend({
 			});
 		}
 
-		function paintLogStats(visible, baseLength) {
+		function paintLogStats(visible, baseLength, renderedLength) {
 			let occurrences = 0, errors = 0, warnings = 0;
 			for (const entry of visible) {
 				const count = entry.count || 1;
@@ -823,6 +832,9 @@ return view.extend({
 			if (warnings)
 				nodes.push(E('span', { 'class': 'flclash-log-stat is-warning' },
 					_('%d warnings').format(warnings)));
+			if (renderedLength != null && renderedLength < visible.length)
+				nodes.push(E('span', { 'class': 'flclash-log-stat' },
+					_('Rendering latest %d lines').format(renderedLength)));
 			dom.content(logStats, nodes);
 		}
 
@@ -891,7 +903,9 @@ return view.extend({
 		function renderLogs() {
 			const base = baseEntries();
 			const visible = filteredEntries();
-			paintLogStats(visible, base.length);
+			const rendered = visible.length > LOG_RENDER_MAX
+				? visible.slice(visible.length - LOG_RENDER_MAX) : visible;
+			paintLogStats(visible, base.length, rendered.length);
 			logCopyBtn.disabled = visible.length === 0;
 
 			if (!visible.length) {
@@ -906,7 +920,7 @@ return view.extend({
 				return;
 			}
 
-			dom.content(logView, visible.map(logRow));
+			dom.content(logView, rendered.map(logRow));
 			if (autoScroll)
 				scrollToBottom();
 		}
@@ -1056,7 +1070,12 @@ return view.extend({
 			if (!document.hidden)
 				refreshLogs();
 		}, LOG_TICK);
-		refreshLogs();
+		/* First paint should not parse 1500 syslog lines and mount 300 rows;
+		 * defer it until the buttons and status badges are interactive. */
+		if (typeof requestIdleCallback === 'function')
+			requestIdleCallback(() => { if (!document.hidden) refreshLogs(); }, { timeout: 4000 });
+		else
+			setTimeout(() => { if (!document.hidden) refreshLogs(); }, 1200);
 		/* Connectivity probes each run a curl through the proxy and occupy
 		 * rpcd for ~1 s each. Do not fire all five on page open — that is the
 		 * main reason the page froze on entry. Defer to idle so buttons and

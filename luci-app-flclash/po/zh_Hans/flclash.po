@@ -40,6 +40,10 @@ msgstr "%d 个订阅"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "%d repeated lines"
 msgstr "重复 %d 行"
+
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Rendering latest %d lines"
+msgstr "仅渲染最近 %d 行"
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "%d rules"
 msgstr "%d 条规则"

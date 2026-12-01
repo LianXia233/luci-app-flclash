@@ -40,6 +40,10 @@ msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "%d repeated lines"
 msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Rendering latest %d lines"
+msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "%d rules"
 msgstr ""
