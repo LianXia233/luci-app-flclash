@@ -371,38 +371,101 @@ return view.extend({
 			const info = outbound.ipinfo || {};
 			const trace = info.cfTrace || [];
 
-			/* Cloudflare trace fields: raw value plus a plain-language
-			 * explanation so the panel is readable without checking docs. */
-			const traceMeanings = {
-				ip: [ _('出口 IP'), _('Cloudflare 看到的源地址') ],
-				loc: [ _('地区代码'), _('出口 IP 的 ISO 地区') ],
-				colo: [ _('边缘节点'), _('处理本次探测的 Cloudflare 机场代码') ],
-				http: [ _('HTTP 版本'), _('探测使用的 HTTP 协议') ],
-				fl: [ _('请求标志'), _('Cloudflare 内部请求标记') ],
-				h: [ _('目标主机'), _('探测请求的目标域名') ],
-				ts: [ _('探测时间'), _('原始值为 UTC 时间戳，此处转为本地时间') ],
-				visit_scheme: [ _('访问协议'), _('客户端到 Cloudflare 的协议') ],
-				uag: [ _('客户端标识'), _('探测使用的 User-Agent') ],
-				useragent: [ _('客户端标识'), _('探测使用的 User-Agent') ],
-				sliver: [ _('节点细分'), _('边缘节点的服务器分组标识') ],
-				sloc: [ _('边缘位置'), _('边缘节点所在城市') ],
-				tls: [ _('TLS 版本'), _('实际协商的 TLS 协议') ],
-				sni: [ _('SNI 状态'), _('plaintext 表示未加密 SNI') ],
-				warp: [ _('WARP 状态'), _('off 表示未走 Cloudflare WARP') ],
-				gateway: [ _('网关模式'), _('Cloudflare 网关状态') ],
-				rbi: [ _('区域限制'), _('区域封锁检查状态') ],
-				kex: [ _('密钥交换'), _('TLS 密钥交换算法') ]
+			/* Show every raw trace field together with a concrete reading of
+			 * its value, not merely a generic description of the field. */
+			const traceLabels = {
+				ip: _('出口 IP'), loc: _('地区代码'), colo: _('边缘节点'),
+				http: _('HTTP 版本'), fl: _('请求标志'), h: _('目标主机'),
+				ts: _('探测时间'), visit_scheme: _('访问协议'),
+				uag: _('客户端标识'), useragent: _('客户端标识'),
+				sliver: _('节点细分'), sloc: _('边缘位置'),
+				tls: _('TLS 版本'), sni: _('SNI 状态'), warp: _('WARP 状态'),
+				gateway: _('网关模式'), rbi: _('区域限制'), kex: _('密钥交换')
 			};
+			const regionNames = {
+				CN: _('中国'), HK: _('中国香港'), TW: _('中国台湾'), MO: _('中国澳门'),
+				US: _('美国'), JP: _('日本'), SG: _('新加坡'), KR: _('韩国'),
+				GB: _('英国'), DE: _('德国'), FR: _('法国'), CA: _('加拿大'), AU: _('澳大利亚')
+			};
+			const airportNames = {
+				LAX: _('洛杉矶'), SFO: _('旧金山'), HKG: _('中国香港'),
+				NRT: _('东京'), SIN: _('新加坡'), ICN: _('首尔'),
+				FRA: _('法兰克福'), LHR: _('伦敦'), CDG: _('巴黎')
+			};
+			function interpretTrace(key, value) {
+				const v = String(value == null ? '' : value);
+				switch (key) {
+				case 'ip':
+					return v.indexOf(':') >= 0
+						? _('IPv6 出口地址：Cloudflare 看到的源 IPv6')
+						: _('IPv4 出口地址：Cloudflare 看到的源 IPv4');
+				case 'loc':
+					return _('出口 IP 归属地区：%s').format(regionNames[v] || v || '—');
+				case 'colo':
+					return v ? _('Cloudflare 边缘节点 %s（%s）').format(v, airportNames[v] || _('机场代码')) : '';
+				case 'http':
+					return v === 'http/2' ? _('HTTP/2：多路复用，默认优先')
+						: (v === 'http/1.1' ? _('HTTP/1.1：逐请求连接') : _('HTTP 协议：%s').format(v));
+				case 'h':
+					return _('探测请求的目标域名');
+				case 'fl':
+					return _('Cloudflare 内部请求标记（十六进制），用于排障追踪');
+				case 'ts': {
+					const n = Number(v);
+					return isFinite(n) && n > 0
+						? _('Unix 时间戳（秒），对应本地时间 %s').format(new Date(n * 1000).toLocaleString())
+						: '';
+				}
+				case 'visit_scheme':
+					return v === 'https' ? _('客户端通过 HTTPS 访问 Cloudflare')
+						: _('访问协议：%s').format(v);
+				case 'uag':
+				case 'useragent':
+					if (v.indexOf('curl/') === 0)
+						return _('命令行 curl 探测，出口 IP 由代理接管路径决定');
+					if (/Chrome\//.test(v))
+						return _('Chrome 浏览器客户端发起的探测');
+					if (/Firefox\//.test(v))
+						return _('Firefox 浏览器客户端发起的探测');
+					return _('客户端 User-Agent 标识');
+				case 'sliver':
+					return _('边缘节点的服务器分组标识：%s').format(v);
+				case 'sloc':
+					return _('边缘节点所在城市');
+				case 'tls':
+					return v.indexOf('1.3') >= 0
+						? _('TLS 1.3：当前主流安全版本，1-RTT 握手')
+						: _('TLS 协议版本：%s').format(v);
+				case 'sni':
+					return v === 'plaintext'
+						? _('SNI 明文传输（未启用 ESNI/ECH）')
+						: _('SNI 状态：%s').format(v);
+				case 'warp':
+					return v === 'off' ? _('未启用 Cloudflare WARP：出口为普通直连或代理地址')
+						: _('WARP 状态：%s').format(v);
+				case 'gateway':
+					return v === 'off' ? _('未使用 Cloudflare Gateway 网关')
+						: _('网关状态：%s').format(v);
+				case 'rbi':
+					return v === 'off' ? _('未启用区域封锁检查（RBI）')
+						: _('区域封锁检查：%s').format(v);
+				case 'kex':
+					return v.indexOf('MLKEM') >= 0
+						? _('后量子混合密钥交换：X25519 + MLKEM')
+						: _('TLS 密钥交换算法：%s').format(v);
+				default:
+					return _('Cloudflare trace 原始字段');
+				}
+			}
 			const traceRows = trace.map((item) => {
-				const meta = traceMeanings[item.key] || [ item.key, '' ];
-				const value = (item.key === 'ts' && /^\d+(?:\.\d+)?$/.test(item.value))
-					? new Date(Number(item.value) * 1000).toLocaleString()
-					: item.value;
-				return kv(meta[0], value,
-					meta[1] ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.65' }, meta[1]) : '');
+				const meaning = interpretTrace(item.key, item.value);
+				return kv(traceLabels[item.key] || item.key, item.value,
+					meaning ? E('div', { 'style': 'font-size:.85em;opacity:.7;word-break:break-word' }, meaning) : '');
 			});
 			const traceDetails = E('details', { 'style': 'margin-top:8px' }, [
 				E('summary', {}, _('Cloudflare trace 详情与解析')),
+				E('div', { 'style': 'opacity:.7;font-size:.9em;margin-top:6px' },
+					_('每行依次为：字段 / Cloudflare 原始值 / 具体解析。')),
 				E('div', { 'class': 'flclash-kv', 'style': 'margin-top:6px' }, traceRows.length
 					? traceRows
 					: [ E('div', {}, _('暂无 trace 数据')) ]),
