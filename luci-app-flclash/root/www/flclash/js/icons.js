@@ -49,6 +49,7 @@ window.FlClashIcons = (function () {
     auto: 'brightness_auto',
     menu: 'menu',
     sidebar: 'left_panel_close',
+    sidebarOpen: 'left_panel_open',
     file: 'description',
     history: 'history',
     key: 'vpn_key',

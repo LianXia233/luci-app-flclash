@@ -420,15 +420,17 @@ window.FlClashUI = (function () {
   /* Smooth sparkline with area fill; animates on each redraw. */
   function renderChart(node, values, opts) {
     const options = opts || {};
-    const height = options.height || 64;
+    const height = options.height || Math.max(88, node.clientHeight || 96);
     const width = node.clientWidth || 300;
     const data = (values || []).slice(-60);
     if (!data.length) { node.innerHTML = ''; return; }
-    const max = Math.max.apply(null, data.concat([options.minScale || 1024])) * 1.15;
+    const max = Math.max.apply(null, data.concat([options.minScale || 1024])) * 1.12;
     const stepX = data.length > 1 ? width / (data.length - 1) : width;
     const points = data.map(function (v, i) {
       const x = i * stepX;
-      const y = height - (v / max) * (height - 6) - 3;
+      // Gentle sqrt compression keeps small fluctuations visible even after a large spike.
+      const ratio = Math.sqrt(Math.max(0, v) / max);
+      const y = height - ratio * (height - 12) - 4;
       return [x.toFixed(1), y.toFixed(1)];
     });
     let path = 'M' + points[0][0] + ' ' + points[0][1];
@@ -443,11 +445,15 @@ window.FlClashUI = (function () {
      * random calls left the area unfilled. */
     const lastPt = points[points.length - 1];
     const gradientId = 'grad-' + tone + '-' + Math.round(Math.random() * 1e6);
+    const gridY1 = (height * 0.35).toFixed(1);
+    const gridY2 = (height * 0.68).toFixed(1);
     node.innerHTML =
       '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" class="chart-svg">' +
       '<defs><linearGradient id="' + gradientId + '" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0" stop-color="var(--chart-' + tone + ')" stop-opacity="0.35"/>' +
-      '<stop offset="1" stop-color="var(--chart-' + tone + ')" stop-opacity="0"/></linearGradient></defs>' +
+      '<stop offset="0" stop-color="var(--chart-' + tone + ')" stop-opacity="0.38"/>' +
+      '<stop offset="1" stop-color="var(--chart-' + tone + ')" stop-opacity="0.03"/></linearGradient></defs>' +
+      '<line x1="0" y1="' + gridY1 + '" x2="' + width + '" y2="' + gridY1 + '" stroke="var(--line)" stroke-dasharray="3 4"/>' +
+      '<line x1="0" y1="' + gridY2 + '" x2="' + width + '" y2="' + gridY2 + '" stroke="var(--line)" stroke-dasharray="3 4"/>' +
       '<path class="chart-area" d="' + area + '" fill="url(#' + gradientId + ')"/>' +
       '<path class="chart-line" d="' + path + '" stroke="var(--chart-' + tone + ')" stroke-width="2" fill="none" stroke-linecap="round"/>' +
       '<circle class="chart-dot-glow" cx="' + lastPt[0] + '" cy="' + lastPt[1] + '" r="5" fill="var(--chart-' + tone + ')"/>' +

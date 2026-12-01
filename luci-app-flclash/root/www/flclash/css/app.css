@@ -109,22 +109,24 @@ svg { display: block; }
   min-height: 100vh;
 }
 
-/* Navigation rail (desktop) — icon-only, narrow, like the desktop client */
+/* Navigation rail (desktop) — collapsible sidebar (164px expanded / 68px compact) */
 .rail {
-  width: 68px;
-  flex: 0 0 68px;
+  width: 164px;
+  flex: 0 0 164px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 14px 0 18px;
-  gap: 10px;
+  padding: 14px 10px 18px;
+  gap: 8px;
   position: sticky;
   top: 0;
   height: 100vh;
+  transition: width 0.26s var(--ease), flex-basis 0.26s var(--ease), padding 0.26s var(--ease);
 }
 
-.rail-top { margin-bottom: 2px; }
-.rail .brand { margin: 2px 0 4px; }
+.rail-top { margin-bottom: 2px; align-self: flex-end; }
+.rail.is-collapsed .rail-top { align-self: center; }
+.rail .brand { margin: 2px 0 4px; display: flex; align-items: center; gap: 10px; }
 .rail .brand img { border-radius: 9px; }
 
 .rail-btn {
@@ -141,46 +143,50 @@ svg { display: block; }
 .rail-btn.is-off { color: var(--warn); }
 
 .rail-nav {
-  display: flex; flex-direction: column; gap: 6px;
-  margin-top: 8px;
+  display: flex; flex-direction: column; gap: 5px;
+  margin-top: 6px;
   flex: 1;
+  width: 100%;
+  align-items: center;
 }
 
 .rail-item {
-  width: 52px;
-  padding: 10px 0 8px;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  width: 100%;
+  padding: 10px 14px;
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 11px;
   border: none; background: transparent;
-  border-radius: 18px;
+  border-radius: 14px;
   color: var(--muted);
   cursor: pointer;
   position: relative;
-  transition: background 0.22s var(--ease), color 0.22s var(--ease);
+  transition: background 0.22s var(--ease), color 0.22s var(--ease), transform 0.15s var(--ease), padding 0.22s var(--ease);
 }
 .rail-item .rail-label {
-  font-size: 10.5px;
-  line-height: 1.1;
-  opacity: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 1;
   transition: opacity 0.18s var(--ease), color 0.18s var(--ease);
 }
-.rail-item:hover .rail-label { opacity: 1; }
 .rail-item:hover { color: var(--text); background: var(--tile); }
-.rail-item:active { transform: scale(0.94); }
+.rail-item:active { transform: scale(0.95); }
 .rail-item.is-active {
   color: var(--primary);
   background: var(--primary-soft);
 }
-.rail-item.is-active .rail-label { opacity: 1; color: var(--primary); }
+.rail-item.is-active .rail-label { color: var(--primary); }
 
-.rail-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rail-foot { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.rail.is-collapsed .rail-foot { flex-direction: column; }
 .rail-version { font-size: 10px; color: var(--muted); opacity: 0.7; }
 
-/* Collapsed rail (rail-collapse button): glyphs only, no labels/version. */
-.rail.is-collapsed { width: 54px; flex-basis: 54px; }
-.rail.is-collapsed .rail-item { width: 44px; }
+/* Collapsed rail: compact icon-only mode */
+.rail.is-collapsed { width: 68px; flex-basis: 68px; padding: 14px 0 18px; }
+.rail.is-collapsed .rail-item { width: 48px; padding: 11px 0; justify-content: center; gap: 0; }
 .rail.is-collapsed .rail-label { display: none; }
 .rail.is-collapsed .rail-version { display: none; }
-.rail.is-collapsed .rail-nav { gap: 4px; }
+.rail.is-collapsed .rail-nav { gap: 6px; }
 
 /* Main column */
 .main {
@@ -817,8 +823,15 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 }
 .speed-unit { color: var(--muted); font-size: 13px; font-weight: 600; }
 .speed-total { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.speed-chart { height: 56px; margin: 12px calc(-1 * var(--card-pad)) 0; position: relative; }
-.chart-svg { width: 100%; height: 100%; }
+.speed-chart {
+  flex: 1 1 auto;
+  min-height: 92px;
+  margin: 10px calc(-1 * var(--card-pad)) 0;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+}
+.chart-svg { width: 100%; height: 100%; min-height: 92px; display: block; }
 
 .speed-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
 .speed-tile { min-width: 0; }

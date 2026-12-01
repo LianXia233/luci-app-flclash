@@ -1046,12 +1046,18 @@
     const rail = document.getElementById('rail');
     const collapse = document.getElementById('rail-collapse');
     if (collapse && rail) {
+      function syncCollapseUi(collapsed) {
+        collapse.setAttribute('aria-label', collapsed ? '展开导航' : '收起导航');
+        collapse.setAttribute('title', collapsed ? '展开导航' : '收起导航');
+        collapse.innerHTML = window.FlClashIcons.svg(collapsed ? 'sidebarOpen' : 'sidebar', 20);
+      }
       try {
         if (window.localStorage.getItem('flclash.rail') === 'collapsed') rail.classList.add('is-collapsed');
       } catch (error) { /* ignore */ }
+      syncCollapseUi(rail.classList.contains('is-collapsed'));
       collapse.addEventListener('click', function () {
         const collapsed = rail.classList.toggle('is-collapsed');
-        collapse.setAttribute('aria-label', collapsed ? '展开导航' : '收起导航');
+        syncCollapseUi(collapsed);
         try { window.localStorage.setItem('flclash.rail', collapsed ? 'collapsed' : 'full'); } catch (error) { /* ignore */ }
         positionSlider(current);
       });
