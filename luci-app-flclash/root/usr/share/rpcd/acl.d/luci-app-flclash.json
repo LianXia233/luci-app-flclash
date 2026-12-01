@@ -13,7 +13,7 @@
 					"list_proxies", "list_rules", "list_rule_providers",
 					"get_dns_config", "query_dns", "list_dns_queries",
 					"list_snapshots", "get_mixin", "get_task",
-					"get_update_status", "webui_token", "get_secret_meta"
+					"get_update_status", "get_secret_meta"
 				]
 			},
 			"uci": [ "flclash" ],
@@ -34,7 +34,8 @@
 					"save_acl", "save_mixin", "validate_config", "flush_dns",
 					"close_connection",
 					"create_snapshot", "restore_snapshot", "delete_snapshot",
-					"upload_snapshot", "clean_logs"
+					"upload_snapshot", "clean_logs",
+					"webui_token"
 				]
 			},
 			"file": {

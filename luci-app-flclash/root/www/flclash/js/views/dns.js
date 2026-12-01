@@ -102,13 +102,28 @@
         }).join('') + '</tbody></table>';
     }
 
+    /* In-flight guard: the 2 s timer and a 12 s request timeout meant up to
+     * six concurrent requests were in flight at once on a slow router. */
+    let inflight = false;
+
     function refresh() {
+      if (inflight) return Promise.resolve();
+      inflight = true;
       return api.dnsQueries().then(function (data) {
         rows = Array.isArray(data) ? data : [];
         renderRows();
       }).catch(function (error) {
-        if (error && error.status === 401) throw error;
+        /* A 401 must not become an unhandled rejection from the timer:
+         * the API layer already asks for the secret. */
+        if (error && error.status === 401) {
+          ui.toast('会话已失效，请重新输入密钥', 'error');
+          return;
+        }
         /* offline: keep the last rows on screen */
+      }).then(function () {
+        inflight = false;
+      }, function () {
+        inflight = false;
       });
     }
 

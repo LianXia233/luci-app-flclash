@@ -88,9 +88,9 @@
             '<div class="field"><label>名称</label><input id="edit-name" class="input" type="text" value="' + ui.esc(item.name || '') + '"></div>' +
             '<div class="field"><label>订阅链接</label><input id="edit-url" class="input" type="url" value="' + ui.esc(item.url || '') + '" placeholder="https://…"></div>' +
             '<div class="field"><label>User-Agent（可选，机场按 UA 下发配置）</label><input id="edit-ua" class="input" type="text" value="' + ui.esc(item.userAgent || '') + '" placeholder="clash.meta/v1.19.0"></div>' +
-            '<div class="field"><label>下载超时（秒）</label><input id="edit-timeout" class="input" type="number" min="5" max="300" value="' + (item.timeout || 45) + '"></div>' +
-            '<div class="field"><label>失败重试次数</label><input id="edit-retry" class="input" type="number" min="0" max="5" value="' + (typeof item.retry === 'number' ? item.retry : 1) + '"></div>' +
-            '<div class="field"><label>自动更新(分钟,0 关闭)</label><input id="edit-interval" class="input" type="number" min="0" step="5" value="' + Math.round((item.interval || 0) / 60) + '"></div>' +
+            '<div class="field"><label>下载超时（秒）</label><input id="edit-timeout" class="input" type="number" min="5" max="300" value="' + ui.esc(String(Number(item.timeout) || 45)) + '"></div>' +
+            '<div class="field"><label>失败重试次数</label><input id="edit-retry" class="input" type="number" min="0" max="5" value="' + ui.esc(String(typeof item.retry === 'number' ? item.retry : 1)) + '"></div>' +
+            '<div class="field"><label>自动更新(分钟,0 关闭)</label><input id="edit-interval" class="input" type="number" min="0" step="5" value="' + ui.esc(String(Math.round((Number(item.interval) || 0) / 60))) + '"></div>' +
             '<p class="sheet-note">自动更新按订阅间隔重新下载并转换;启用中的配置会随后自动重载内核。</p>' +
             '<div class="sheet-actions"><button class="btn" data-cancel type="button">取消</button>' +
             '<button class="btn is-primary" data-confirm type="button">保存</button></div>',

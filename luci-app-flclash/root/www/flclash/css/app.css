@@ -505,6 +505,13 @@ html[data-theme='light'] .bottom-item.is-active .nav-label { color: var(--primar
   transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
 }
 .input:focus, .select:focus { border-color: var(--primary); }
+/* `outline: none` above removed the focus ring entirely; keyboard users could
+ * no longer tell where the focus was (WCAG 2.4.7). Restore a visible ring. */
+.input:focus-visible, .select:focus-visible,
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
 .input-num { width: 120px; text-align: right; }
 
 .search {

@@ -122,7 +122,8 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
         // Validate the exact document the init script will run. Without this
         // an unsupported node/rule could be persisted as the active core and
         // leave the router without a working proxy.
-        crate::preflight::check_singbox_json(&json_text)
+        crate::preflight::check_singbox_json_async(&json_text)
+            .await
             .map_err(|err| format!("sing-box 配置预检失败: {err}"))?;
         let active_base = crate::profiles::active_singbox_path(st);
         crate::config::write_atomic(&active_base, json_text.as_bytes())

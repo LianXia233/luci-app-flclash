@@ -1066,9 +1066,14 @@ return view.extend({
 			if (keywordTimer)
 				clearTimeout(keywordTimer);
 			keywordTimer = null;
-			poll.remove(refreshStatus);
-			poll.remove(refreshSlow);
-			poll.remove(pollUpdateStatus);
+			/* Older luci-base releases have no poll.remove(): calling it
+			 * unconditionally threw a TypeError and skipped the task
+			 * cleanup below. */
+			if (typeof poll.remove === 'function') {
+				poll.remove(refreshStatus);
+				poll.remove(refreshSlow);
+				poll.remove(pollUpdateStatus);
+			}
 			/* Stop any task polling started from this page. */
 			fc.cancelAllTasks();
 		};

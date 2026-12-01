@@ -15,10 +15,19 @@ if command -v flock >/dev/null 2>&1; then
 		"$RULES" sync >/dev/null 2>&1
 	) 9>"$LOCK"
 else
-	# busybox without flock: mkdir is atomic, a stale dir is bounded by age.
-	[ -d "$LOCK.d" ] && [ "$(( $(date +%s) - $(date -r "$LOCK.d" +%s 2>/dev/null || echo 0) ))" -lt 15 ] && exit 0
-	rm -rf "$LOCK.d" 2>/dev/null
-	mkdir "$LOCK.d" 2>/dev/null || exit 0
+	# busybox without flock: `mkdir` is atomic, so it is used as the lock. The
+	# age of a stale lock is derived from the recorded pid, not from
+	# `date -r` (not every busybox build supports it) and not from the
+	# directory mtime (which a `rm -rf` + `mkdir` race can leave stale).
+	if ! mkdir "$LOCK.d" 2>/dev/null; then
+		oldpid=$(cat "$LOCK.d/pid" 2>/dev/null)
+		if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+			exit 0
+		fi
+		rm -rf "$LOCK.d" 2>/dev/null
+		mkdir "$LOCK.d" 2>/dev/null || exit 0
+	fi
+	echo $$ > "$LOCK.d/pid" 2>/dev/null
 	"$RULES" sync >/dev/null 2>&1
-	rmdir "$LOCK.d" 2>/dev/null
+	rm -rf "$LOCK.d" 2>/dev/null
 fi

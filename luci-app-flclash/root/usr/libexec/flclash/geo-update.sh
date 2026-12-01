@@ -98,7 +98,13 @@ download() {
 # `rule-set match` fully parses the binary set; an HTML error page or a
 # truncated download fails here instead of at the next core start.
 validate() {
-	[ -x "$SB" ] || return 0
+	# Without sing-box there is no way to verify a binary rule-set. Installing
+	# an unverified file would leave the core with a corrupt rule-set that
+	# only fails at the next start, so the update is refused instead.
+	if [ ! -x "$SB" ]; then
+		echo "[geo] sing-box is not installed; refusing to install unverified rule-sets" >&2
+		return 1
+	fi
 	"$SB" rule-set match -f binary "$1" 192.0.2.1 >/dev/null 2>&1
 }
 

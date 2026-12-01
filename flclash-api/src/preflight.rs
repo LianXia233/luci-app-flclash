@@ -148,3 +148,28 @@ pub async fn validate_config(path: std::path::PathBuf) -> Result<(), String> {
         .await
         .map_err(|e| format!("preflight task: {e}"))?
 }
+
+/// Async wrapper for `check_singbox_json`.
+///
+/// The probe spawns `sing-box check` and waits up to 20 s. Calling the
+/// blocking variant directly from an async handler parked a Tokio worker for
+/// the whole probe, which on a 1-2 core router stalled every other request
+/// (including the WebSocket push and the status sampler).
+pub async fn check_singbox_json_async(json: &str) -> Result<(), String> {
+    let owned = json.to_string();
+    tokio::task::spawn_blocking(move || check_singbox_json(&owned))
+        .await
+        .map_err(|e| format!("preflight task: {e}"))?
+}
+
+/// Async wrapper for the full sing-box conversion + probe.
+///
+/// `singbox::convert` may run DoH resolution and TCP probes for every node
+/// domain, so it can take a long time for large subscriptions. It is CPU/IO
+/// bound and must never run on a Tokio worker.
+pub async fn convert_and_check_singbox(yaml: &str) -> Result<(), String> {
+    let owned = yaml.to_string();
+    tokio::task::spawn_blocking(move || check_singbox_yaml(&owned))
+        .await
+        .map_err(|e| format!("preflight task: {e}"))?
+}

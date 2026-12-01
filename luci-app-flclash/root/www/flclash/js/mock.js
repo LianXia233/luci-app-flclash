@@ -512,6 +512,22 @@ window.FlClashMock = (function () {
       }
       return Promise.resolve({ ok: true });
     },
+    /* The transparent-proxy mode switch. Without this mock entry the
+     * `?mock` demo fell through to `live()` and issued a REAL request to
+     * the backend, so the demo could change the live proxy mode. */
+    proxyMode: function (body) {
+      if (body && body.mode) state.mode = body.mode;
+      return Promise.resolve({ ok: true, mode: state.mode });
+    },
+    /* The diagnostics export. Same problem as proxyMode: the demo used to
+     * reach the real backend. */
+    diagnostics: function () {
+      return Promise.resolve({
+        text: 'flclash diagnostics (demo data)\n' +
+              'core: ' + (state.coreType || 'mihomo') + '\n' +
+              'running: ' + (state.running ? 'yes' : 'no') + '\n'
+      });
+    },
     service: function (action) {
       if (action === 'start') { state.running = true; state.startedAt = Date.now(); }
       if (action === 'stop') state.running = false;

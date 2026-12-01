@@ -1894,7 +1894,7 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
                     let mut detail = String::new();
                     match std::fs::read_to_string(st.config_path()) {
                         Ok(yaml) => match crate::singbox::convert(&yaml) {
-                            Ok(json_text) => match crate::preflight::check_singbox_json(&json_text) {
+                            Ok(json_text) => match crate::preflight::check_singbox_json_async(&json_text).await {
                                 Ok(()) => {
                                     let path = std::path::Path::new(crate::coremgmt::SINGBOX_JSON);
                                     if let Err(err) = crate::config::write_atomic(path, json_text.as_bytes()) {
@@ -2222,15 +2222,19 @@ pub async fn profile_raw_put(
     }
     if let Err(err) = crate::preflight::validate_config(candidate.clone()).await {
         let _ = std::fs::remove_file(&candidate);
+        // The core's stderr can carry the whole failing node block (server,
+        // port, password) and provider URLs — redact before it reaches the UI.
+        let detail = crate::ctrl::redact_error(&err);
+        let detail: String = detail.chars().take(2000).collect();
         return (
             StatusCode::BAD_REQUEST,
-            axum::Json(json!({"error": "配置预检失败", "detail": err})),
+            axum::Json(json!({"error": "配置预检失败", "detail": detail})),
         )
             .into_response();
     }
     // The raw editor owns both artifacts: a profile whose YAML changed but
     // whose native sing-box file stayed stale would silently switch back.
-    let singbox_json = match profiles::singbox_for_profile(&st, text) {
+    let singbox_json = match profiles::singbox_for_profile_async(&st, text).await {
         Ok(json) => json,
         Err(err) => {
             let _ = std::fs::remove_file(&candidate);

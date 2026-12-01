@@ -65,6 +65,18 @@ rollback() {
 		log "ROLLBACK: restoring replaced files from $BACKUP"
 		while IFS='|' read -r src dst; do
 			[ -n "$src" ] && [ -n "$dst" ] || continue
+			# Only restore into paths this plugin owns. The manifest is a
+			# file in a backup directory, and the rollback runs as root:
+			# an unrestricted destination would turn a tampered manifest
+			# into an arbitrary file overwrite.
+			case "$dst" in
+				*..*) log "  SKIPPED $dst (invalid destination path)"; continue ;;
+				/usr/bin/*|/usr/libexec/flclash/*|/usr/share/rpcd/*|/www/flclash/*|/etc/init.d/flclash|/etc/config/flclash) ;;
+				*) log "  SKIPPED $dst (outside the plugin-owned paths)"; continue ;;
+			esac
+			case "$src" in
+				/*|*..*) log "  SKIPPED $src (invalid backup path)"; continue ;;
+			esac
 			if [ -f "$BACKUP/$src" ]; then
 				cp -a "$BACKUP/$src" "$dst" 2>/dev/null
 				log "  restored $dst <= $src"
@@ -95,6 +107,17 @@ arm() {
 	case "$TIMEOUT" in ''|*[!0-9]*) TIMEOUT=120 ;; esac
 	[ "$TIMEOUT" -ge 30 ] 2>/dev/null || TIMEOUT=120
 	[ "$TIMEOUT" -le 600 ] 2>/dev/null || TIMEOUT=600
+	# The rollback parameters are stored in a world-writable directory
+	# (/tmp), so they are validated by value, never sourced: `. "$ARM"`
+	# would execute whatever a local user planted there as root.
+	case "$BACKUP" in
+		/*) ;;
+		*) BACKUP="" ;;
+	esac
+	case "$MODE" in
+		off|redirect|tproxy|tun) ;;
+		*) MODE="" ;;
+	esac
 	rm -f "$MARK"
 	# Persist the rollback parameters so a detached watchdog can read them.
 	{
@@ -102,14 +125,36 @@ arm() {
 		printf 'BACKUP=%s\n' "$BACKUP"
 		printf 'MODE=%s\n' "$MODE"
 	} > "$ARM"
+	chmod 600 "$ARM" 2>/dev/null
 	log "ARMED: timeout=${TIMEOUT}s backup=${BACKUP:-none} mode=${MODE:-unchanged}"
 	(
 		sleep "$TIMEOUT"
 		if [ -f "$MARK" ]; then
 			log "CONFIRMED: verification marker present, no rollback"
 		else
-			# Re-read parameters in case of a re-arm.
-			[ -f "$ARM" ] && . "$ARM"
+			# Re-read the parameters in case of a re-arm. Parse them field by
+			# field with a strict whitelist — sourcing the file would run
+			# attacker-controlled code as root.
+			if [ -f "$ARM" ]; then
+				read_arm_value() {
+					sed -n "s/^$1=\\(.*\\)\$/\\1/p" "$ARM" 2>/dev/null | head -n1
+				}
+				ARM_TIMEOUT=$(read_arm_value TIMEOUT)
+				ARM_BACKUP=$(read_arm_value BACKUP)
+				ARM_MODE=$(read_arm_value MODE)
+				case "$ARM_TIMEOUT" in ''|*[!0-9]*) ARM_TIMEOUT="$TIMEOUT" ;; esac
+				[ "$ARM_TIMEOUT" -ge 30 ] 2>/dev/null || ARM_TIMEOUT="$TIMEOUT"
+				[ "$ARM_TIMEOUT" -le 600 ] 2>/dev/null || ARM_TIMEOUT="$TIMEOUT"
+				case "$ARM_BACKUP" in
+					/*) BACKUP="$ARM_BACKUP" ;;
+					*) BACKUP="" ;;
+				esac
+				case "$ARM_MODE" in
+					off|redirect|tproxy|tun) MODE="$ARM_MODE" ;;
+					*) MODE="" ;;
+				esac
+				TIMEOUT="$ARM_TIMEOUT"
+			fi
 			rollback
 		fi
 	) >/dev/null 2>&1 &

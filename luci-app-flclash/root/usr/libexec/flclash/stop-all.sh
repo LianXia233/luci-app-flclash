@@ -9,8 +9,26 @@
 
 GUARD=/tmp/flclash-stop-all.guard
 RULES=/usr/libexec/flclash/proxy-rules.sh
+# The guard is a re-entry lock. It must expire: a `kill -9` in the middle of
+# a stop left the file behind and every later "stop everything" was a silent
+# no-op (the caller saw exit 0 and believed the proxy was down).
+GUARD_TTL=120
 
-[ -f "$GUARD" ] && exit 0
+guard_age() {
+	local now mtime
+	now=$(date +%s 2>/dev/null) || return 1
+	mtime=$(date -r "$GUARD" +%s 2>/dev/null) || return 1
+	echo $((now - mtime))
+}
+
+if [ -f "$GUARD" ]; then
+	age=$(guard_age) || age=$((GUARD_TTL + 1))
+	if [ "$age" -lt "$GUARD_TTL" ] 2>/dev/null; then
+		logger -t flclash-stopall "another stop-all is running (${age}s old); skipping"
+		exit 0
+	fi
+	rm -f "$GUARD" 2>/dev/null
+fi
 touch "$GUARD" 2>/dev/null
 trap 'rm -f "$GUARD"' EXIT HUP INT TERM
 
@@ -34,17 +52,18 @@ fi
 #    sing-box may be owned by other proxy addons (Nikki, etc.).
 for pid in /proc/[0-9]*; do
 	comm=$(cat "$pid/comm" 2>/dev/null) || continue
+	pidnum="${pid##*/}"
 	case "$comm" in
 		flclash-api|flclash-core-br*|flclash-core-bridge)
-			kill "$pid" 2>/dev/null
+			kill "$pidnum" 2>/dev/null
 			;;
 		mihomo|sing-box)
-			cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
+			cmd=$(tr '\000' ' ' < "$pid/cmdline" 2>/dev/null)
 			# 1.6 runs the official CLI core as `mihomo -d /etc/flclash -f ...`
 			# (no IPC socket), so the ownership marker is the data dir — without
 			# it "stop everything" left the core alive and still proxying.
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*) kill "$pidnum" 2>/dev/null ;;
 			esac
 			;;
 	esac
@@ -52,12 +71,13 @@ done
 sleep 1
 for pid in /proc/[0-9]*; do
 	comm=$(cat "$pid/comm" 2>/dev/null) || continue
+	pidnum="${pid##*/}"
 	case "$comm" in
-		flclash-api|flclash-core-br*|flclash-core-bridge) kill -9 "$pid" 2>/dev/null ;;
+		flclash-api|flclash-core-br*|flclash-core-bridge) kill -9 "$pidnum" 2>/dev/null ;;
 		mihomo|sing-box)
-			cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
+			cmd=$(tr '\000' ' ' < "$pid/cmdline" 2>/dev/null)
 			case "$cmd" in
-				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|"*-d /etc/flclash*") kill -9 "$pid" 2>/dev/null ;;
+				*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*) kill -9 "$pidnum" 2>/dev/null ;;
 			esac
 			;;
 	esac

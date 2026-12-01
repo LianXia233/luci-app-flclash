@@ -38,22 +38,22 @@
           '<div class="settings-row"><div class="row-copy"><div class="row-title">混合端口</div><div class="row-desc">HTTP / SOCKS 共用端口</div></div>' +
             '<input class="input input-num" type="number" min="1" max="65535" data-cfg="mixedPort"></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">允许局域网连接</div><div class="row-desc">其它设备可经本机代理</div></div>' +
-            '<button class="switch" role="switch" data-cfg="allowLan" type="button"><span class="thumb"></span></button></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="allowLan" data-cfg="allowLan" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">IPv6</div><div class="row-desc">解析并代理 IPv6 流量</div></div>' +
-            '<button class="switch" role="switch" data-cfg="ipv6" type="button"><span class="thumb"></span></button></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="ipv6" data-cfg="ipv6" type="button"><span class="thumb"></span></button></div>' +
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">透明代理(局域网接管)</div>' +
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">接管局域网流量</div>' +
             '<div class="row-desc" data-role="proxy-desc">TCP/UDP/DNS 经内核分流;路由器管理面不受影响</div></div>' +
-            '<button class="switch" role="switch" data-cfg="proxyLan" type="button"><span class="thumb"></span></button></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="proxyLan" data-cfg="proxyLan" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">当前状态</div><div class="row-desc" data-role="proxy-state">—</div></div>' +
             '<span class="chip" data-role="proxy-chip">—</span></div>' +
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">DNS(进阶)</div>' +
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">启用 DNS 模块</div><div class="row-desc">关闭后由系统 DNS 解析</div></div>' +
-            '<button class="switch" role="switch" data-cfg="dnsEnable" type="button"><span class="thumb"></span></button></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="dnsEnable" data-cfg="dnsEnable" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">解析增强模式</div><div class="row-desc">fake-ip 快速 / redir-host 真实 / 混合(嗅探)</div></div>' +
             '<select class="select" data-cfg="dnsMode"><option value="fake-ip">fake-ip</option><option value="redir-host">redir-host</option><option value="mixed">混合模式</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">域名解析服务器</div><div class="row-desc">国内域名使用；每行一个，支持 DoH(https://) / DoT(tls://)</div></div>' +
@@ -76,7 +76,7 @@
             '<div class="update-bar"><span data-role="update-bar-fill"></span></div>' +
             '<pre class="update-log" data-role="update-log"></pre></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">虚拟网卡(TUN)</div><div class="row-desc">接管全局流量,需内核支持</div></div>' +
-            '<button class="switch" role="switch" data-cfg="tun" type="button"><span class="thumb"></span></button></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="tun" data-cfg="tun" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">TUN 协议栈</div><div class="row-desc">gvisor 兼容 / system 性能 / mixed 均衡</div></div>' +
             '<select class="select" data-cfg="tunStack"><option value="mixed">mixed</option><option value="gvisor">gvisor</option><option value="system">system</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">防火墙后端</div><div class="row-desc" data-role="firewall-backend">自动检测</div></div>' +

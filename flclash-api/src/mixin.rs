@@ -23,7 +23,7 @@ pub fn mixin_path(data_dir: &str) -> std::path::PathBuf {
 /// Keys that belong to the router, not to the user's desktop config. They are
 /// removed before merge so an old/hand-edited mixin cannot open the controller
 /// to the LAN, add arbitrary listeners or bypass the mode-owned TUN switch.
-pub const DENY_KEYS: [&str; 7] = [
+pub const DENY_KEYS: [&str; 9] = [
     "external-controller",
     "external_controller",
     "secret",
@@ -31,6 +31,8 @@ pub const DENY_KEYS: [&str; 7] = [
     "authentication",
     "bind-address",
     "bind_address",
+    "external-ui",
+    "external_ui",
 ];
 
 fn strip_denied(doc: &mut Value) {

@@ -153,6 +153,15 @@ pub struct AppState {
     /// Random-ish identifier of this process, echoed in `hello` so clients can
     /// tell a restart (state must be re-synced) from a reconnect.
     pub boot_id: String,
+    /// Serialises every read-modify-write cycle on `index.json`.
+    ///
+    /// The profile store is a plain JSON file, and several code paths (import,
+    /// update, patch, delete, apply, and the auto-update cron) do
+    /// load → modify → save without any mutual exclusion. Two concurrent
+    /// writers therefore used to drop each other's changes — e.g. importing a
+    /// subscription while the cron updated another one silently wiped the new
+    /// profile.
+    pub profiles_lock: Mutex<()>,
 }
 
 impl AppState {
@@ -192,6 +201,7 @@ impl AppState {
             ws_clients: AtomicUsize::new(0),
             started_at: now_millis(),
             boot_id: format!("{}-{}", now_millis(), std::process::id()),
+            profiles_lock: Mutex::new(()),
         })
     }
 

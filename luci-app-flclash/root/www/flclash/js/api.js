@@ -45,6 +45,12 @@ window.FlClashAPI = (function () {
 
   async function request(path, options, attempt) {
     attempt = attempt || 0;
+    /* Last line of defence for the demo mode: no request may leave the
+     * browser while the mock backend is active. Without this a single
+     * forgotten mock entry would talk to the live router. */
+    if (cfg.mock) {
+      return { ok: true, mocked: true };
+    }
     const init = Object.assign({
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -120,8 +126,14 @@ window.FlClashAPI = (function () {
   }
 
   function live(method, path, body) {
-    if (cfg.mock && mock && typeof mock[method] === 'function') {
-      return mock[method](body);
+    if (cfg.mock) {
+      /* Demo mode must never touch the real backend. A method without a mock
+       * implementation used to fall through to a live request, so the demo
+       * could change the live proxy mode or pull the real configuration. */
+      if (mock && typeof mock[method] === 'function') {
+        return mock[method](body);
+      }
+      return Promise.resolve({ ok: true, mocked: true });
     }
     const options = { method: path.method || 'GET' };
     if (body !== undefined) options.body = body;
@@ -150,8 +162,11 @@ window.FlClashAPI = (function () {
     },
     diagnostics: function () { return live('diagnostics', '/diagnostics'); },
     dnsResolve: function (name, type) {
-      if (cfg.mock && mock && typeof mock.dnsResolve === 'function') {
-        return mock.dnsResolve(name, type);
+      if (cfg.mock) {
+        if (mock && typeof mock.dnsResolve === 'function') {
+          return mock.dnsResolve(name, type);
+        }
+        return Promise.resolve({ name: name, type: type || 'A', answer: [] });
       }
       return request('/dns/resolve?name=' + encodeURIComponent(name) + '&type=' + encodeURIComponent(type || 'A'));
     },

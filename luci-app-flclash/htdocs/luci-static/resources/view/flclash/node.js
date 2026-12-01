@@ -418,6 +418,17 @@ return view.extend({
 		paint();
 		poll.add(refresh, 5);
 
+		/* LuCI keeps view instances alive after navigation: without this the
+		 * 5 s poller was never removed and every visit added another one. */
+		const onLeave = () => controller.cleanup();
+		controller.cleanup = function () {
+			window.removeEventListener('hashchange', onLeave);
+			if (typeof poll.remove === 'function')
+				poll.remove(refresh);
+			fc.cancelAllTasks();
+		};
+		window.addEventListener('hashchange', onLeave);
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Proxy Groups')),

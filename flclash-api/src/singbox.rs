@@ -582,6 +582,18 @@ fn active_profile_id() -> Option<String> {
     None
 }
 
+/// Upper bound on how many distinct node domains are resolved through the
+/// airport DoH during one conversion.
+///
+/// The AAAA lookup is a synchronous `curl` child process (up to 6 s each), so
+/// a large subscription could otherwise keep the conversion busy for minutes.
+/// Beyond the budget the remaining nodes keep their domain and are resolved by
+/// sing-box itself, which is the correct fallback.
+const MAX_IPV6_PROBE_DOMAINS: usize = 24;
+
+/// Wall-clock budget for the whole IPv6 resolution pass.
+const IPV6_PROBE_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Replace domain servers of ipv6-prefer outbounds with an AAAA that actually
 /// accepts a TCP connection on that proxy port. Airport DNS often returns
 /// several AAAA records and only one is reachable from this network, so
@@ -626,12 +638,23 @@ fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
         std::collections::HashMap::new();
     let mut chosen: std::collections::HashMap<(String, i64), Option<String>> =
         std::collections::HashMap::new();
+    // Budget: stop resolving new domains once the cap or the deadline is hit.
+    let deadline = std::time::Instant::now() + IPV6_PROBE_BUDGET;
+    let mut resolved_domains = 0usize;
     for (tag, domain, port) in targets {
         let key = (domain.clone(), port);
         let pick = if let Some(v) = chosen.get(&key) {
             v.clone()
         } else {
             let list = candidates.entry(domain.clone()).or_insert_with(|| {
+                // A domain we already resolved for another node reuses the
+                // answer; a new one only costs a lookup while budget remains.
+                if resolved_domains >= MAX_IPV6_PROBE_DOMAINS
+                    || std::time::Instant::now() >= deadline
+                {
+                    return Vec::new();
+                }
+                resolved_domains += 1;
                 let mut list = Vec::new();
                 for s in &servers {
                     list = doh_aaaa(s, &domain);
@@ -2765,22 +2788,29 @@ pub fn to_clash_yaml(text: &str) -> Result<String, String> {
         ("mode", json!("rule")),
         ("external-controller", json!("127.0.0.1:9097")),
     ] {
-        out.insert(Y::String(key.into()), serde_yaml::to_value(value).unwrap());
+        // `serde_yaml::to_value` on a serde_json::Value can fail (e.g. a map
+        // with a non-string key), and this runs on user-supplied JSON. With
+        // `panic = "abort"` an unwrap here would kill the whole API.
+        let value = serde_yaml::to_value(value)
+            .map_err(|e| format!("sing-box 配置转换失败: {e}"))?;
+        out.insert(Y::String(key.into()), value);
     }
     out.insert(
         Y::String("proxies".into()),
-        serde_yaml::to_value(J::Array(proxies)).unwrap(),
+        serde_yaml::to_value(J::Array(proxies)).map_err(|e| format!("sing-box 配置转换失败: {e}"))?,
     );
     out.insert(
         Y::String("proxy-groups".into()),
-        serde_yaml::to_value(J::Array(groups)).unwrap(),
+        serde_yaml::to_value(J::Array(groups)).map_err(|e| format!("sing-box 配置转换失败: {e}"))?,
     );
     out.insert(
         Y::String("rules".into()),
-        serde_yaml::to_value(J::Array(rules)).unwrap(),
+        serde_yaml::to_value(J::Array(rules)).map_err(|e| format!("sing-box 配置转换失败: {e}"))?,
     );
     if let Some(dns) = dns_to_yaml(&doc) {
-        out.insert(Y::String("dns".into()), serde_yaml::to_value(dns).unwrap());
+        let value =
+            serde_yaml::to_value(dns).map_err(|e| format!("sing-box 配置转换失败: {e}"))?;
+        out.insert(Y::String("dns".into()), value);
     }
     let yaml = serde_yaml::to_string(&Y::Mapping(out))
         .map_err(|e| format!("YAML 序列化失败: {}", e))?;
