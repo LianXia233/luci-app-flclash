@@ -875,26 +875,35 @@ pub fn header_map(config_path: &Path) -> Vec<(&'static str, String)> {
 
 pub fn count_top_level_list(text: &str, key: &str) -> usize {
     let mut in_section = false;
+    let mut item_indent: Option<usize> = None;
     let mut count = 0usize;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let indented = line.starts_with(' ') || line.starts_with('\t');
-        let item = trimmed == "-" || trimmed.starts_with("- ");
-        /* serde_yaml (and hand-written configs) may emit an *indentless*
-         * block sequence: `proxies:` followed by `- name: x` at column 0.
-         * Treating every column-0 line as a new section counted such files
-         * as 0 proxies/groups/rules. */
-        if item {
-            if in_section {
-                count += 1;
-            }
+        let indent = line.len() - line.trim_start().len();
+        let is_item = trimmed == "-" || trimmed.starts_with("- ");
+        /* A top-level key starts a new section. Block sequence items can be
+         * indentless (`proxies:` then `- name: x` — serde_yaml's style) or
+         * indented; only items at the section's own item indentation count.
+         * Nested lists (a group's `proxies:`, a provider's `health-check:`)
+         * must not inflate the count. */
+        if !is_item && indent == 0 {
+            in_section = trimmed.starts_with(&format!("{}:", key));
+            item_indent = None;
             continue;
         }
-        if !indented {
-            in_section = trimmed.starts_with(&format!("{}:", key));
+        if !in_section || !is_item {
+            continue;
+        }
+        match item_indent {
+            None => {
+                item_indent = Some(indent);
+                count += 1;
+            }
+            Some(at) if at == indent => count += 1,
+            Some(_) => {}
         }
     }
     count
@@ -1772,5 +1781,32 @@ mod tests {
         let (errors, _) = crate::mixin::validate(&yaml);
         assert!(errors.is_empty(), "validation errors: {errors:?}");
         assert!(yaml.contains("type: url-test"));
+    }
+
+    #[test]
+    fn counts_only_section_items_not_nested_lists() {
+        let indentless = "proxy-groups:
+- name: g1
+  type: select
+  proxies:
+  - a
+  - b
+- name: g2
+  type: select
+rules:
+- MATCH,g1
+";
+        assert_eq!(count_top_level_list(indentless, "proxy-groups"), 2);
+        assert_eq!(count_top_level_list(indentless, "rules"), 1);
+        let indented = "proxy-groups:
+  - name: g1
+    type: select
+    proxies:
+      - a
+      - b
+  - name: g2
+    type: select
+";
+        assert_eq!(count_top_level_list(indented, "proxy-groups"), 2);
     }
 }
