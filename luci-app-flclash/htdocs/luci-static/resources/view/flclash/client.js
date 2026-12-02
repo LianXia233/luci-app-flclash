@@ -192,13 +192,21 @@ function manualNodePicker(state, controller) {
 	}
 
 	/* Long actions disable their button while in flight: no double submit and
-	 * immediate feedback instead of a click that appears to do nothing. */
+	 * immediate feedback instead of a click that appears to do nothing.
+	 *
+	 * Do NOT use `btn.disabled` as the re-entry guard: LuCI's
+	 * ui.createHandlerFn() adds `spinning` and sets disabled=true *before*
+	 * calling the handler, so the guard was always true and every click was a
+	 * silent no-op (profile switch and node pre-selection never reached the
+	 * backend). A private flag tracks our own in-flight call instead. */
 	function withBusy(btn, label, fn) {
-		if (btn.disabled)
+		if (btn._flclashBusy)
 			return Promise.resolve();
+		btn._flclashBusy = true;
 		btn.disabled = true;
 		dom.content(btn, _('Working…'));
 		return Promise.resolve().then(fn).catch((error) => fc.notifyError(error)).finally(() => {
+			btn._flclashBusy = false;
 			btn.disabled = false;
 			dom.content(btn, label);
 		});
