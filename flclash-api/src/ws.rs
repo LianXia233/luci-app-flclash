@@ -341,9 +341,10 @@ pub async fn serve(socket: WebSocket, st: Arc<AppState>, pre_auth: bool) {
                 }
             }
             "ping" => {
+                let seq = if authed { st.bus.last_sequence() } else { 0 };
                 let _ = send_frame(
                     &mut sink,
-                    &Envelope::local("pong", "system", json!({}), st.bus.last_sequence()),
+                    &Envelope::local("pong", "system", json!({}), seq),
                     conn.gzip,
                 )
                 .await;
@@ -440,7 +441,7 @@ pub async fn serve(socket: WebSocket, st: Arc<AppState>, pre_auth: bool) {
                             }
                             ClientCommand::Resume(sequence) => {
                                 let latest = st.bus.last_sequence();
-                                if sequence + 1 >= latest {
+                                if sequence.saturating_add(1) >= latest {
                                     let env = Envelope::local("resumed", "system",
                                         json!({"from": sequence, "sequence": latest}), latest);
                                     let _ = send_frame(&mut sink, &env, conn.gzip).await;

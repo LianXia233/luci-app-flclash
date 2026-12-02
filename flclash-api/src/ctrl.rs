@@ -379,6 +379,12 @@ async fn read_reply_body(
         .lines()
         .any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked"));
     if let Some(length) = content_length {
+        if split.saturating_add(length) > MAX_CTRL_BYTES {
+            return Err(format!(
+                "controller {} {}: response too large (>{MAX_CTRL_BYTES} bytes)",
+                method, path
+            ));
+        }
         // `raw[split..]` may already contain part of the body.
         let already = raw.len().saturating_sub(split);
         let need = length.saturating_sub(already);
@@ -675,20 +681,24 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// CF anycast v6 address — no DNS involved, so it works even when the hijack
 /// DNS answers no AAAA (dns.ipv6: false). Returns the raw trace body.
 pub async fn cf_trace_v6(timeout_secs: u64) -> Result<Vec<u8>, String> {
-    static CLIENT6: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client = CLIENT6.get_or_init(|| {
-        reqwest::Client::builder()
-            .user_agent("clash.meta/v1.19.0")
-            .redirect(redirect_policy())
-            // 2606:4700:4700::1111 — Cloudflare anycast v6, stable for years;
-            // the cert carries the www.cloudflare.com name so TLS verifies.
-            .resolve(
-                "www.cloudflare.com",
-                std::net::SocketAddr::new("2606:4700:4700::1111".parse().expect("cf v6 addr"), 443),
-            )
-            .build()
-            .expect("reqwest v6 client")
-    });
+    static CLIENT6: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    let client = CLIENT6
+        .get_or_init(|| {
+            let addr = std::net::SocketAddr::new(
+                std::net::IpAddr::V6(std::net::Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)),
+                443,
+            );
+            reqwest::Client::builder()
+                .user_agent("clash.meta/v1.19.0")
+                .redirect(redirect_policy())
+                // 2606:4700:4700::1111 — Cloudflare anycast v6, stable for years;
+                // the cert carries the www.cloudflare.com name so TLS verifies.
+                .resolve("www.cloudflare.com", addr)
+                .build()
+                .map_err(|e| format!("reqwest v6 client: {}", e))
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
     let resp = client
         .get("https://www.cloudflare.com/cdn-cgi/trace")
         .timeout(Duration::from_secs(timeout_secs))

@@ -207,19 +207,13 @@ pub fn load() -> Acl {
 }
 
 pub fn save(acl: &Acl) -> Result<(), String> {
-    let run = |args: &[&str]| -> Result<(), String> {
-        let out = std::process::Command::new("uci")
-            .args(args)
-            .output()
-            .map_err(|e| format!("uci: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!("uci {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
-        }
-    };
-    run(&["-q", "set", "flclash.proxy=proxy"])?;
-    run(&["set", &format!("flclash.proxy.acl_mode={}", acl.mode)])?;
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let mut script = String::new();
+    let _ = writeln!(script, "set flclash.proxy=proxy");
+    let _ = writeln!(script, "set flclash.proxy.acl_mode={}", acl.mode);
     for (key, values) in [
         ("acl_ip", &acl.ips),
         ("acl_ip6", &acl.ips6),
@@ -229,13 +223,41 @@ pub fn save(acl: &Acl) -> Result<(), String> {
         ("bypass_port", &acl.bypass_ports),
     ] {
         // delete-then-add keeps the list exact (no stale entries).
-        let _ = run(&["-q", "delete", &format!("flclash.proxy.{key}")]);
+        let _ = writeln!(script, "delete flclash.proxy.{key}");
         for v in values {
-            run(&["add_list", &format!("flclash.proxy.{key}={v}")])?;
+            let _ = writeln!(script, "add_list flclash.proxy.{key}={v}");
         }
     }
-    run(&["set", &format!("flclash.proxy.local_takeover={}", if acl.local_takeover { "1" } else { "0" })])?;
-    run(&["commit", "flclash"])
+    let _ = writeln!(
+        script,
+        "set flclash.proxy.local_takeover={}",
+        if acl.local_takeover { "1" } else { "0" }
+    );
+    let _ = writeln!(script, "commit flclash");
+
+    let mut child = Command::new("uci")
+        .arg("batch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("uci batch: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(script.as_bytes())
+            .map_err(|e| format!("uci batch stdin: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("uci batch wait: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "uci batch: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 #[cfg(test)]

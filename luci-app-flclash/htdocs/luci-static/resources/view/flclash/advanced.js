@@ -107,11 +107,17 @@ function renderDnsPanel() {
 
 	function save() {
 		const policy = {};
-		for (const line of splitList(inputs['_policy'].value)) {
-			const pair = line.split('=', 2);
-			if (pair.length !== 2 || !pair[0].trim())
+		for (const rawLine of String(inputs['_policy'].value || '').split(/[\r\n]+/)) {
+			const line = rawLine.trim();
+			if (!line)
 				continue;
-			policy[pair[0].trim()] = splitList(pair[1]);
+			const eq = line.indexOf('=');
+			if (eq <= 0)
+				continue;
+			const domain = line.slice(0, eq).trim();
+			const servers = splitList(line.slice(eq + 1));
+			if (domain && servers.length)
+				policy[domain] = servers;
 		}
 		const patch = {
 			'fallback': splitList(inputs['fallback'].value),
@@ -162,6 +168,8 @@ function renderMixinPanel() {
 	function paintBadge() {
 		dom.content(badge, area.value === state.saved ? _('Saved') : _('Unsaved changes'));
 	}
+
+	area.addEventListener('input', paintBadge);
 
 	L.resolveDefault(fc.mixin(), {}).then((res) => {
 		state.saved = (res && res.text) || '';
@@ -246,22 +254,29 @@ function renderRulesPanel() {
 		]) ]);
 	}
 
+	let cachedRules = [];
+
 	function paintRules(rules, keyword) {
 		const filtered = (rules || []).filter((rule) => !keyword ||
 			String(rule.payload || '').toLowerCase().includes(keyword) ||
 			String(rule.proxy || '').toLowerCase().includes(keyword) ||
 			String(rule.type || '').toLowerCase().includes(keyword));
 		const shown = filtered.slice(0, 200);
+		const extra = filtered.length === 0
+			? [ E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td', 'colspan': 3 }, _('No rules.'))
+			]) ]
+			: (filtered.length > 200
+				? [ E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
+				]) ]
+				: []);
 		dom.content(rulesBody, shown.map((rule) => E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td' }, rule.type || ''),
 			E('td', { 'class': 'td' }, rule.payload || ''),
 			E('td', { 'class': 'td' }, rule.proxy
 				? E('span', { 'class': 'label' }, rule.proxy) : '—')
-		])).concat(filtered.length > 200 ? [ E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
-		]) ] : [ E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td', 'colspan': 3 }, _('No rules.'))
-		]) ]));
+		])).concat(extra));
 	}
 
 	function refresh() {
@@ -270,12 +285,19 @@ function renderRulesPanel() {
 			L.resolveDefault(fc.rules(), {})
 		]).then((res) => {
 			paintProviders((res[0] && res[0].providers) || []);
-			paintRules((res[1] && res[1].rules) || [], null);
+			cachedRules = (res[1] && res[1].rules) || [];
+			paintRules(cachedRules, search.value.trim().toLowerCase());
 		});
 	}
 
+	let searchTimer = null;
 	search.addEventListener('input', () => {
-		L.resolveDefault(fc.rules(), {}).then((res) => paintRules((res && res.rules) || [], search.value.trim().toLowerCase()));
+		if (searchTimer)
+			window.clearTimeout(searchTimer);
+		searchTimer = window.setTimeout(() => {
+			searchTimer = null;
+			paintRules(cachedRules, search.value.trim().toLowerCase());
+		}, 120);
 	});
 
 	refresh();
@@ -385,15 +407,15 @@ function renderBackupPanel() {
 		}
 		const path = snapshotUploadPath();
 		ui.uploadFile(path, fileInput)
-			.then(() => {
-				fileInput.value = '';
-				return fc.run(fc.uploadSnapshot, { path: path }, 240000);
-			})
+			.then(() => fc.run(fc.uploadSnapshot, { path: path }, 240000))
 			.then(() => {
 				fc.notifyOk(_('Snapshot uploaded and restored.'));
 				return refresh();
 			})
-			.catch(fc.notifyError);
+			.catch(fc.notifyError)
+			.finally(() => {
+				fileInput.value = '';
+			});
 	});
 
 	refresh();

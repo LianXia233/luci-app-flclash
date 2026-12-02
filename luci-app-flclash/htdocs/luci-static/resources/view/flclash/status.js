@@ -384,7 +384,14 @@ return view.extend({
 			}
 			const failAll = () => fc.SITES.forEach((site) =>
 				paintOne({ site: site.type, result: false }));
-			return L.resolveDefault(fc.connectivity({ site: 'all' }), { results: [] })
+			let safetyTimer = null;
+			const timeoutPromise = new Promise((resolve) => {
+				safetyTimer = window.setTimeout(() => resolve({ results: null }), 15000);
+			});
+			return Promise.race([
+				L.resolveDefault(fc.connectivity({ site: 'all' }), { results: [] }),
+				timeoutPromise
+			])
 				.then((res) => {
 					if (res && res.results)
 						res.results.forEach(paintOne);
@@ -393,6 +400,8 @@ return view.extend({
 				})
 				.catch(failAll)
 				.finally(() => {
+					if (safetyTimer)
+						window.clearTimeout(safetyTimer);
 					testsInFlight = false;
 					testBtn.removeAttribute('aria-busy');
 					dom.content(testBtn, _('Test all'));
@@ -557,6 +566,12 @@ return view.extend({
 					.catch((error) => {
 						fc.notifyError(error);
 						return refreshStatus();
+					})
+					.finally(() => {
+						if (refreshBtn.isConnected) {
+							refreshBtn.disabled = false;
+							dom.content(refreshBtn, _('刷新 IP 信息'));
+						}
 					});
 			}));
 			const sampled = outbound.sampledAt
@@ -615,13 +630,16 @@ return view.extend({
 			updatePolling = true;
 			updateSection.style.display = '';
 			dom.content(updateLog, _('Starting…'));
+			let failed = false;
 			fc.run(fc.updateCore, { core: core }, 600000).then(() => {
 				fc.notifyOk(_('Core update finished.'));
 			}).catch((error) => {
+				failed = true;
 				fc.notifyError(error);
 			}).finally(() => {
 				updatePolling = false;
-				updateSection.style.display = 'none';
+				if (!failed)
+					updateSection.style.display = 'none';
 				refreshAll();
 			});
 		}

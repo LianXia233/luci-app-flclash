@@ -225,8 +225,9 @@ return view.extend({
 				return;
 			lastNodeSig = sig;
 			const nodes = visibleNodes();
-			dom.content(summary, (state.running ? '' : _('Core stopped — choices are pre-selected and applied on start. ') +
-				_('Showing %d of %d nodes').format(nodes.length, state.nodes.length)));
+			const totalNodes = state.nodes.filter((n) => !n.isGroup).length;
+			dom.content(summary, (state.running ? '' : _('Core stopped — choices are pre-selected and applied on start. ')) +
+				_('Showing %d of %d nodes').format(nodes.length, totalNodes));
 			if (!nodes.length) {
 				dom.content(nodeBody, E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td', 'colspan': 5 }, state.groups.length
@@ -317,7 +318,9 @@ return view.extend({
 			])));
 		}
 
+		let viewToken = 0;
 		function switchView(id) {
+			const token = ++viewToken;
 			state.view = id || null;
 			state.profileNodes = null;
 			if (state.view) {
@@ -331,10 +334,15 @@ return view.extend({
 			paint();
 			if (!state.view)
 				return;
-			fc.run(fc.profileRaw, { id: state.view }, 30000).then((res) => {
+			const targetId = state.view;
+			fc.run(fc.profileRaw, { id: targetId }, 30000).then((res) => {
+				if (token !== viewToken || state.view !== targetId)
+					return;
 				state.profileNodes = parseYamlProxies(res && res.text);
 				paint();
 			}).catch((error) => {
+				if (token !== viewToken || state.view !== targetId)
+					return;
 				fc.notifyError(error);
 				paint();
 			});

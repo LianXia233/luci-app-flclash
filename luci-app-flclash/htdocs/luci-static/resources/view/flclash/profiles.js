@@ -301,10 +301,9 @@ return view.extend({
 					label: action.label,
 					cls: action.cls || '',
 					click: () => {
-						if (!action.keepOpen && handle)
+						const res = action.click ? action.click(handle) : undefined;
+						if (res !== false && !action.keepOpen && handle)
 							handle.close();
-						if (action.click)
-							action.click(handle);
 					}
 				}))
 			});
@@ -357,8 +356,10 @@ return view.extend({
 				{ label: _('Cancel') },
 				{ label: _('Import'), cls: 'cbi-button-positive', click: () => {
 					const url = unwrapInstallLink(urlInput.value);
-					if (!url)
-						return fc.notifyError(_('Enter a subscription URL or share link first.'));
+					if (!url) {
+						fc.notifyError(_('Enter a subscription URL or share link first.'));
+						return false;
+					}
 					return runAction(() => importRequest(url, uaInput.value.trim()),
 						_('Profile imported.'), true);
 				} }
@@ -418,8 +419,10 @@ return view.extend({
 				{ label: _('Cancel') },
 				{ label: _('Save'), cls: 'cbi-button-positive', click: () => {
 					const text = textArea.value;
-					if (!text.trim())
-						return fc.notifyError(_('Pick a file or paste the profile content first.'));
+					if (!text.trim()) {
+						fc.notifyError(_('Pick a file or paste the profile content first.'));
+						return false;
+					}
 					return runAction(() => fc.run(fc.importLocalProfile, { name: nameInput.value.trim() || 'local', text: text }, 240000),
 						_('Local profile saved.'));
 				} }

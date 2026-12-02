@@ -10,7 +10,13 @@
 
 # Allow overriding the nft binary for `nft -c -f` dry-run validation.
 NFT=${NFT:-/usr/sbin/nft}
-DNSCONF=/tmp/dnsmasq.d/flclash-dns.conf
+DNSMASQ_UCI_CFG=$(uci -q show "dhcp.@dnsmasq[0]" 2>/dev/null | awk 'NR==1 {split($0, c, /[.=]/); print c[2]}')
+if [ -n "$DNSMASQ_UCI_CFG" ] && [ -f "/tmp/etc/dnsmasq.conf.$DNSMASQ_UCI_CFG" ]; then
+	DNSMASQ_CONF_DIR=$(awk -F '=' '/^conf-dir=/ {print $2; exit}' "/tmp/etc/dnsmasq.conf.$DNSMASQ_UCI_CFG" 2>/dev/null)
+fi
+DNSMASQ_CONF_DIR=${DNSMASQ_CONF_DIR:-/tmp/dnsmasq.d}
+DNSMASQ_CONF_DIR=${DNSMASQ_CONF_DIR%/}
+DNSCONF="$DNSMASQ_CONF_DIR/flclash-dns.conf"
 # flclash.main.config_file is a legacy option: commit_config() does `mv -f`
 # onto this path, so trusting an arbitrary UCI value would let a mis-set (or
 # malicious) option overwrite any file. Read it for migration awareness only
@@ -875,7 +881,7 @@ dns_on() {
 		return 0
 	fi
 	dns_save
-	mkdir -p /tmp/dnsmasq.d
+	mkdir -p "$DNSMASQ_CONF_DIR"
 	local change=0 cur filter
 	printf 'no-poll\nno-resolv\nserver=127.0.0.1#%s\n' "$dns_port" > "$DNSCONF.new"
 	if ! cmp -s "$DNSCONF.new" "$DNSCONF"; then
@@ -1185,8 +1191,8 @@ nft_lan_ready() {
 	if ipv6_intercept_enabled; then
 		printf '%s\n' "$udp_body" | grep -q 'ip6 daddr != @private_v6' || return 1
 	fi
-	if [ "$IPV6_MODE" != "proxy" ]; then
-		# off/direct need both hooks guarded (see nft_on's v6 chains).
+	if [ "$IPV6_MODE" = "off" ]; then
+		# Only IPV6_MODE=off emits v6_block/v6_output_guard; direct leaves IPv6 untouched.
 		printf '%s\n' "$(chain_body v6_block)" | grep -q 'drop' || return 1
 		printf '%s\n' "$(chain_body v6_output_guard)" | grep -q 'drop' || return 1
 	fi

@@ -256,11 +256,15 @@ function auth_conf() {
 	const secret = read_line(SECRET_FILE);
 	if (length(secret) < 16 || !match(secret, /^[A-Za-z0-9._~+\/=-]+$/))
 		return null;
+	const expected = 'header = "X-FlClash-Secret: ' + secret + '"\n';
+	const existing = readfile(CURL_CONF);
+	if (existing === expected)
+		return CURL_CONF;
 	if (system('mkdir -p /var/run/flclash') != 0)
 		return null;
 	/* The curl config carries the secret: it must be 0600 from the moment it
 	 * exists, so it is written through a private temporary file. */
-	if (!write_file_secure(CURL_CONF, 'header = "X-FlClash-Secret: ' + secret + '"\n', '600'))
+	if (!write_file_secure(CURL_CONF, expected, '600'))
 		return null;
 	return CURL_CONF;
 }

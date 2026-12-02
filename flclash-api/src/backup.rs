@@ -93,14 +93,22 @@ fn header(name: &str, size: usize) -> Vec<u8> {
     let mut h = vec![0u8; 512];
     let name_bytes = name.as_bytes();
     let (prefix, base) = if name_bytes.len() > 100 {
-        // ustar splits long names into prefix + name at a '/'.
-        match name_bytes[..100].iter().rposition(|b| *b == b'/') {
-            Some(pos) => (&name_bytes[..pos], &name_bytes[pos + 1..]),
-            None => (&b""[..], name_bytes),
+        // ustar splits long names into prefix (<=155) + name (<=100) at a '/'.
+        let search_end = name_bytes.len().min(155);
+        match name_bytes[..search_end]
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(pos, b)| **b == b'/' && name_bytes.len() - pos - 1 <= 100)
+        {
+            Some((pos, _)) => (&name_bytes[..pos], &name_bytes[pos + 1..]),
+            None => (&b""[..], &name_bytes[..100]),
         }
     } else {
         (&b""[..], name_bytes)
     };
+    let base = &base[..base.len().min(100)];
+    let prefix = &prefix[..prefix.len().min(155)];
     h[0..base.len()].copy_from_slice(base);
     h[345..345 + prefix.len()].copy_from_slice(prefix);
     // 备份里含订阅链接、节点密码与 API secret，tar 项也按 0600 归档，避免

@@ -111,26 +111,35 @@ impl LogRing {
         out
     }
 
-    pub fn persist(&self) -> std::io::Result<()> {
-        let Some(parent) = self.path.parent() else {
-            return Ok(());
-        };
-        fs::create_dir_all(parent)?;
-        let tmp = self.path.with_extension("tmp");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        for line in &self.lines {
-            file.write_all(line.as_bytes())?;
-            file.write_all(b"\n")?;
-        }
-        file.flush()?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+    pub fn snapshot(&self) -> (PathBuf, Vec<String>) {
+        (self.path.clone(), self.lines.iter().cloned().collect())
     }
+
+    pub fn persist(&self) -> std::io::Result<()> {
+        let lines: Vec<String> = self.lines.iter().cloned().collect();
+        write_snapshot(&self.path, &lines)
+    }
+}
+
+fn write_snapshot(path: &std::path::Path, lines: &[String]) -> std::io::Result<()> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    fs::create_dir_all(parent)?;
+    let tmp = path.with_extension("tmp");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    for line in lines {
+        file.write_all(line.as_bytes())?;
+        file.write_all(b"\n")?;
+    }
+    file.flush()?;
+    fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn source_matches(line: &str, source: &str) -> bool {
@@ -172,14 +181,21 @@ async fn seed(st: &AppState) {
     else {
         return;
     };
-    let mut ring = st.log_ring.lock().unwrap();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if accepted(line) {
-            ring.push(line.to_string());
+    let snap = {
+        let mut ring = st.log_ring.lock().unwrap();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if accepted(line) {
+                ring.push(line.to_string());
+            }
         }
-    }
-    if !ring.is_empty() {
-        let _ = ring.persist();
+        if ring.is_empty() {
+            None
+        } else {
+            Some(ring.snapshot())
+        }
+    };
+    if let Some((path, lines)) = snap {
+        let _ = tokio::task::spawn_blocking(move || write_snapshot(&path, &lines)).await;
     }
 }
 
@@ -225,8 +241,9 @@ pub fn spawn(st: Arc<AppState>) {
                     }
                     _ = ticker.tick() => {
                         if dirty {
-                            let _ = st.log_ring.lock().unwrap().persist();
+                            let (path, snap) = st.log_ring.lock().unwrap().snapshot();
                             dirty = false;
+                            let _ = tokio::task::spawn_blocking(move || write_snapshot(&path, &snap)).await;
                         }
                     }
                 }

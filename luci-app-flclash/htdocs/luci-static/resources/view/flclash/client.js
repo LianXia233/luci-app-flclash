@@ -21,9 +21,22 @@ const V6_DATATYPE = 'or(ip6addr, cidr6)';
 function validPortRange(value) {
 	if (!value)
 		return true;
-	return /^([0-9]{1,5})(-[0-9]{1,5})?$/.test(value) &&
-		Number(value.split('-')[0]) >= 1 && Number(value.split('-')[0]) <= 65535 &&
-		(!value.includes('-') || Number(value.split('-')[1]) <= 65535);
+	const m = /^([0-9]{1,5})(?:-([0-9]{1,5}))?$/.exec(value);
+	if (!m)
+		return false;
+	const start = Number(m[1]);
+	if (start < 1 || start > 65535)
+		return false;
+	if (m[2] == null)
+		return true;
+	const end = Number(m[2]);
+	return end >= start && end <= 65535;
+}
+
+function validPlainIp(value) {
+	if (/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(value))
+		return value.split('.').every((oct) => Number(oct) <= 255);
+	return /^[0-9A-Fa-f:]+$/.test(value) && value.includes(':');
 }
 
 function takeoverText(state) {
@@ -292,8 +305,13 @@ function manualNodePicker(state, controller) {
 			nodeSel.value = group.now;
 	}
 
+	let lastPickerSig = '';
 	function update(next) {
 		if (next && Array.isArray(next.groups)) {
+			const sig = JSON.stringify([ !!next.running, next.groups ]);
+			if (sig === lastPickerSig)
+				return;
+			lastPickerSig = sig;
 			current = next;
 			if (!groupName) {
 				const group = preferredGroup();
@@ -647,7 +665,7 @@ return view.extend({
 		so = ss.option(form.DynamicList, 'domestic_dns', _('Domestic DNS servers'));
 		so.placeholder = 'https://223.5.5.5/dns-query';
 		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || /^[0-9.]+$/.test(value))
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
 		};
 		so.depends('split', '1');
@@ -656,7 +674,7 @@ return view.extend({
 		so = ss.option(form.DynamicList, 'foreign_dns', _('Foreign DNS servers'));
 		so.placeholder = 'https://1.1.1.1/dns-query';
 		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || /^[0-9.]+$/.test(value))
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
 		};
 		so.depends('split', '1');
@@ -665,7 +683,7 @@ return view.extend({
 		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS (plain IPs)'));
 		so.placeholder = '223.5.5.5';
 		so.validate = function (section_id, value) {
-			return (!value || /^[0-9.]+$/.test(value))
+			return (!value || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('plain IP address'));
 		};
 		so.depends('split', '1');

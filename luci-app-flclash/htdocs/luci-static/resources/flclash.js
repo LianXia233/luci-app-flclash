@@ -227,8 +227,10 @@ function waitTask(id, timeout) {
 	activeWaiters.add(waiter);
 	const promise = new Promise((resolve, reject) => {
 		rejectFn = reject;
+		let consecutiveErrors = 0;
 		const tick = () => {
 			callers.getTask({ id: id }).then((raw) => {
+				consecutiveErrors = 0;
 				if (settled)
 					return;
 				/* The REST API answers {"task": {...}}; the rpcd adapter
@@ -248,7 +250,14 @@ function waitTask(id, timeout) {
 				if (Date.now() > deadline)
 					return finish(reject, new Error(_('Timed out waiting for the task.')));
 				timer = window.setTimeout(tick, 1200);
-			}).catch((error) => finish(reject, error));
+			}).catch((error) => {
+				if (settled)
+					return;
+				consecutiveErrors++;
+				if (consecutiveErrors >= 3 || Date.now() > deadline)
+					return finish(reject, error);
+				timer = window.setTimeout(tick, 1500);
+			});
 		};
 		tick();
 	});
@@ -438,11 +447,13 @@ function openWebui() {
 			notifyError((res && res.error) || _('Failed to mint a jump token.'));
 			return;
 		}
-		const host = window.location.hostname;
+		const rawHost = window.location.hostname;
+		const host = (rawHost.indexOf(':') >= 0 && rawHost.charAt(0) !== '[')
+			? '[' + rawHost + ']' : rawHost;
 		const base = window.location.protocol + '//' + host + ':' + res.webui_port + res.webui_path;
 		window.open(base + (base.indexOf('?') === -1 ? '?' : '&') + 'secret=' + encodeURIComponent(res.token),
 			'_blank', 'noopener,noreferrer');
-	});
+	}).catch(notifyError);
 }
 
 function notifyError(error) {

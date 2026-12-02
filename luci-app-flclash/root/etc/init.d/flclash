@@ -316,8 +316,10 @@ start_service() {
 				# it at boot too, not only after an API apply/switch.
 				cp -f "$sb_config" /tmp/flclash-singbox.json 2>/dev/null || true
 				chmod 0600 /tmp/flclash-singbox.json 2>/dev/null || true
+				local quic_gso_env=""
+				case "$(uname -r 2>/dev/null)" in 6.6.*) quic_gso_env="QUIC_GO_DISABLE_GSO=true" ;; esac
 				procd_set_param command /usr/bin/sing-box run -c "$sb_config"
-				procd_set_param env $MEM_ENV $TLS_ENV \
+				procd_set_param env $MEM_ENV $TLS_ENV $quic_gso_env \
 					ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
 					HTTPS_PROXY=http://127.0.0.1:7892 \
 					HTTP_PROXY=http://127.0.0.1:7892 \
@@ -326,11 +328,13 @@ start_service() {
 				# Official MetaCubeX/mihomo CLI: one process, no IPC host. It
 				# applies TUN/routing itself at startup and serves the REST
 				# controller on -ext-ctl.
+				local quic_gso_env=""
+				case "$(uname -r 2>/dev/null)" in 6.6.*) quic_gso_env="QUIC_GO_DISABLE_GSO=true" ;; esac
 				procd_set_param command /usr/bin/mihomo \
 					-d "$(dirname "$config_file")" \
 					-f "$config_file" \
 					-ext-ctl "$controller"
-				procd_set_param env $MEM_ENV $TLS_ENV \
+				procd_set_param env $MEM_ENV $TLS_ENV $quic_gso_env \
 					HTTPS_PROXY=http://127.0.0.1:7892 \
 					HTTP_PROXY=http://127.0.0.1:7892 \
 					NO_PROXY=127.0.0.1,localhost,::1 \

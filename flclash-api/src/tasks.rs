@@ -97,12 +97,17 @@ impl TaskManager {
         {
             let mut map = self.inner.tasks.lock().unwrap();
             if map.len() >= TASK_MAX {
-                // drop the oldest finished task to stay bounded
+                // Drop the oldest finished task first; if all are running, drop the oldest overall.
                 let victim = map
                     .iter()
                     .filter(|(_, t)| t.get("finishedAt").and_then(|v| v.as_i64()).unwrap_or(0) != 0)
                     .min_by_key(|(_, t)| t.get("startedAt").and_then(|v| v.as_i64()).unwrap_or(0))
-                    .map(|(k, _)| k.clone());
+                    .map(|(k, _)| k.clone())
+                    .or_else(|| {
+                        map.iter()
+                            .min_by_key(|(_, t)| t.get("startedAt").and_then(|v| v.as_i64()).unwrap_or(0))
+                            .map(|(k, _)| k.clone())
+                    });
                 if let Some(key) = victim {
                     map.remove(&key);
                 }
