@@ -18,9 +18,14 @@ chmod 0700 "$DATA_DIR" "$RUN_DIR" 2>/dev/null
 # IPC core (it opens <home>/cache.db) without patching the Go sources.
 if [ ! -L "$CACHE_LINK" ]; then
 	rm -f "$CACHE_LINK" 2>/dev/null
-	ln -s "$CACHE_FILE" "$CACHE_LINK" 2>/dev/null
+	ln -s "$CACHE_FILE" 2>/dev/null
 fi
-: > "$CACHE_FILE" 2>/dev/null
+# Create the database if missing, but NEVER truncate an existing one: mihomo
+# keeps cache.db mmap'd (bbolt) and shrinking it under a live core faults the
+# mapping — the next write transaction dies with SIGBUS in `bbolt.(*DB).meta`.
+# /var/run is tmpfs, so a reboot already starts from an empty file; a reload
+# keeps the running core and its selected/fake-IP state on purpose.
+[ -e "$CACHE_FILE" ] || : > "$CACHE_FILE" 2>/dev/null
 chmod 0600 "$CACHE_FILE" 2>/dev/null
 
 # Generated configs and profiles contain credentials.
