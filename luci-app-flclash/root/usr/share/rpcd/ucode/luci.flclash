@@ -476,7 +476,14 @@ function uptime_seconds() {
 /* --------------------------------------------------------------- snapshots */
 
 function preflight_env() {
-	const raw = readfile(RUN_DIR + '/preflight.env');
+	const path = RUN_DIR + '/preflight.env';
+	/* The report lives in tmpfs and is written by the service start. If it is
+	 * missing or stale (tmpfs cleared, or an install that never started the
+	 * core), probe once here instead of reporting every capability as absent. */
+	const st = lstat(path);
+	if (st == null || st.type != 'file' || (time() - st.mtime) > 600)
+		system('/usr/libexec/flclash/preflight.sh >/dev/null 2>&1');
+	const raw = readfile(path);
 	const out = {};
 	if (raw == null)
 		return out;

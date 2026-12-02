@@ -236,6 +236,14 @@ start_service() {
 	memory_env
 	tls_env
 
+	# Environment preflight: kmod/TUN/IPv6/clock/CA. It never refuses to
+	# start a healthy setup; it records capabilities in /var/run/flclash so
+	# the status page can report them. Run it even while the core is off:
+	# a fresh install defaults to enabled=0, and without this the health
+	# panel showed every check as failed until the first core start.
+	[ -x /usr/libexec/flclash/preflight.sh ] && \
+		{ /usr/libexec/flclash/preflight.sh || logger -t flclash "preflight reported a degraded environment"; }
+
 	# --- core instance ---------------------------------------------------
 	if [ "$core_enabled" = "1" ]; then
 		case "$core_type" in
@@ -246,9 +254,6 @@ start_service() {
 			logger -t flclash "core binary missing for core_type=$core_type; core stays stopped"
 		else
 			ensure_config "$config_file"
-			# Environment preflight: kmod/TUN/IPv6/clock/CA. It never refuses to
-			# start a healthy setup; it disables only the mode that cannot work.
-			/usr/libexec/flclash/preflight.sh || logger -t flclash "preflight reported a degraded environment"
 			# A killed core can leave TUN policy routing behind. The old
 			# instance is already stopped on restart, so clean first. On a UCI
 			# reload procd may keep the core running (no parameter change);
