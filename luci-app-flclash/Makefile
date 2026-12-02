@@ -141,12 +141,12 @@ define Package/$(PKG_NAME)/postinst
 		mj=/usr/share/luci/menu.d/luci-app-flclash.json
 		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$tag\"#g" "$$mj"
 	fi
-	# Resume a stack that prerm found running. In-place upgrades used to stop
-	# every instance and never start it again, which is why the WebUI/API (and
-	# with it the 9098 control plane) stayed dead until a manual restart.
+	# Start the stack now that the new files are in place. The API is the
+	# control plane and always runs (main.enabled still gates the core), so a
+	# fresh install has the 9098 WebUI immediately and an in-place upgrade no
+	# longer leaves it dead until a manual restart.
 	# Detach: procd startup waits for DNS/Geo init and must not block apk.
-	if [ -f /tmp/flclash-upgrade.resume ]; then
-		rm -f /tmp/flclash-upgrade.resume
+	if [ -x /etc/init.d/flclash ]; then
 		( /etc/init.d/flclash start >/dev/null 2>&1 </dev/null & )
 	fi
 	exit 0
@@ -157,10 +157,6 @@ endef
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	# Remember whether the stack was live so the new package can resume it.
-	if /etc/init.d/flclash running >/dev/null 2>&1; then
-		: > /tmp/flclash-upgrade.resume
-	fi
 	# `stop`, NOT stop-all: stop-all clears the UCI proxy wish, so every
 	# upgrade used to silently turn the transparent proxy off. User data
 	# (/etc/flclash, /etc/config/flclash) is preserved here; a real purge is
