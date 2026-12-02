@@ -1148,7 +1148,7 @@ return view.extend({
 		 * Split into a light status tick and a slow versions tick, each with an
 		 * in-flight guard so a slow RPC can never stack a second one on top. */
 		let statusInFlight = false, slowInFlight = false;
-		let lastStatus = null;
+		let lastStatus = null, lastVersions = null;
 
 		function refreshStatus() {
 			if (testsInFlight || statusInFlight)
@@ -1159,6 +1159,8 @@ return view.extend({
 				paintService(status);
 				paintOutbound(status);
 				paintRuntime(status);
+				if (lastVersions)
+					paintVersions(lastVersions, lastStatus);
 			}).catch(() => {}).finally(() => { statusInFlight = false; });
 		}
 
@@ -1172,7 +1174,8 @@ return view.extend({
 			]).then((res) => {
 				/* paintVersions needs core_version from the status snapshot;
 				 * the versions RPC itself does not return it. */
-				paintVersions(res[0], lastStatus);
+				lastVersions = res[0];
+				paintVersions(lastVersions, lastStatus);
 				paintHealth(res[1]);
 			}).catch(() => {}).finally(() => { slowInFlight = false; });
 		}

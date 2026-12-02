@@ -15,6 +15,11 @@
 	margin-bottom: 10px;
 }
 
+.flclash-toolbar > select {
+	max-width: 100%;
+	min-width: 0;
+}
+
 .flclash-toolbar .flclash-fill {
 	flex: 1 1 auto;
 }
@@ -165,6 +170,7 @@
 .flclash-v {
 	display: block;
 	word-break: break-word;
+	font-variant-numeric: tabular-nums;
 }
 
 .flclash-mono {
@@ -592,8 +598,14 @@ table.flclash-table td.flclash-actions .btn {
 }
 
 .flclash-conn-row {
-	padding: 9px 0;
+	padding: 9px 4px;
 	border-top: 1px solid rgba(127, 127, 127, .18);
+	border-radius: 4px;
+	transition: background-color .15s ease;
+}
+
+.flclash-conn-row:hover {
+	background: rgba(127, 127, 127, .045);
 }
 
 .flclash-conn-name {
@@ -614,6 +626,18 @@ table.flclash-table td.flclash-actions .btn {
 .flclash-conn-state,
 .flclash-conn-latency {
 	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.flclash-conn-head > span:nth-child(2),
+.flclash-conn-latency {
+	text-align: right;
+	padding-right: 8px;
+}
+
+.flclash-conn-head > span:nth-child(3),
+.flclash-conn-state {
+	text-align: right;
 }
 
 /* Environment health: one line per check instead of a two-line table row. */
@@ -622,8 +646,14 @@ table.flclash-table td.flclash-actions .btn {
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 8px 0;
+	padding: 8px 4px;
 	border-top: 1px solid rgba(127, 127, 127, .18);
+	border-radius: 4px;
+	transition: background-color .15s ease;
+}
+
+.flclash-health-row:hover {
+	background: rgba(127, 127, 127, .045);
 }
 
 .flclash-health-label {
@@ -724,6 +754,8 @@ table.flclash-table td.flclash-actions .btn {
 	 * takes the full row; buttons pair up two per row. */
 	.flclash-toolbar > h3,
 	.flclash-toolbar > small,
+	.flclash-toolbar > span,
+	.flclash-toolbar > label,
 	.flclash-toolbar > input,
 	.flclash-toolbar > select,
 	.flclash-toolbar > textarea,
