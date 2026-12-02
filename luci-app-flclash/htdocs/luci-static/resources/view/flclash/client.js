@@ -575,13 +575,13 @@ return view.extend({
 		so.default = 'all';
 		so.rmempty = false;
 
-		if (fwtool && typeof fwtool.addIPOption === 'function') {
-			so = fwtool.addIPOption(ss, 'proxy', 'acl_ip', _('Client IPv4 addresses / CIDRs'),
-				null, 'ipv4', hosts, true);
-		} else {
-			so = ss.option(form.DynamicList, 'acl_ip', _('Client IPv4 addresses / CIDRs'));
-			so.datatype = V4_DATATYPE;
-			so.placeholder = '192.168.1.50';
+		so = ss.option(form.DynamicList, 'acl_ip', _('Client IPv4 addresses / CIDRs'));
+		so.datatype = V4_DATATYPE;
+		so.placeholder = '192.168.1.50';
+		if (fwtool && typeof fwtool.transformHostHints === 'function') {
+			const choices = fwtool.transformHostHints('ipv4', hosts);
+			for (const ch of choices[0])
+				so.value(ch, choices[1][ch]);
 		}
 		so.depends('acl_mode', 'allow');
 		so.depends('acl_mode', 'block');
@@ -589,23 +589,29 @@ return view.extend({
 
 		so = ss.option(form.DynamicList, 'acl_ip6', _('Client IPv6 addresses / CIDRs'));
 		so.datatype = V6_DATATYPE;
+		if (fwtool && typeof fwtool.transformHostHints === 'function') {
+			const choices6 = fwtool.transformHostHints('ipv6', hosts);
+			for (const ch of choices6[0])
+				so.value(ch, choices6[1][ch]);
+		}
 		so.depends('acl_mode', 'allow');
 		so.depends('acl_mode', 'block');
 		so.placeholder = 'fd00::2';
 		so.rmempty = true;
 
-		if (fwtool && typeof fwtool.addMACOption === 'function') {
-			so = fwtool.addMACOption(ss, 'proxy', 'acl_mac', _('Client MAC addresses'), null, hosts);
-		} else {
-			so = ss.option(form.DynamicList, 'acl_mac', _('Client MAC addresses'));
-			so.placeholder = 'aa:bb:cc:dd:ee:ff';
-			so.validate = function (section_id, value) {
-				if (!value)
-					return true;
-				return /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(value)
-					? true : _('Expecting: %s').format(_('valid MAC address'));
-			};
-		}
+		so = ss.option(form.DynamicList, 'acl_mac', _('Client MAC addresses'));
+		so.placeholder = 'aa:bb:cc:dd:ee:ff';
+		L.sortedKeys(hosts).forEach((mac) => {
+			const h = hosts[mac] || {};
+			const label = h.name || L.toArray(h.ipaddrs || h.ipv4)[0] || L.toArray(h.ip6addrs || h.ipv6)[0] || '?';
+			so.value(mac, E([], [ mac, ' (', E('strong', {}, [ label ]), ')' ]));
+		});
+		so.validate = function (section_id, value) {
+			if (!value)
+				return true;
+			return /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(value)
+				? true : _('Expecting: %s').format(_('valid MAC address'));
+		};
 		so.depends('acl_mode', 'allow');
 		so.depends('acl_mode', 'block');
 		so.rmempty = true;
