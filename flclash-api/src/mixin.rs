@@ -147,13 +147,17 @@ pub fn apply_mixin(data_dir: &str, yaml: &str) -> Result<(String, Vec<String>), 
 pub fn validate(yaml: &str) -> (Vec<String>, Vec<String>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    let doc: Value = match serde_yaml::from_str(yaml) {
+    let mut doc: Value = match serde_yaml::from_str(yaml) {
         Ok(doc) => doc,
         Err(err) => {
             errors.push(format!("YAML 语法错误: {}", err));
             return (errors, warnings);
         }
     };
+    // YAML 1.1 merge keys (`<<: *anchor`) are not implemented by serde_yaml;
+    // expand them before looking for `type` so anchored Clash templates are
+    // judged the way mihomo (go-yaml) would judge them.
+    crate::convert::expand_json_merges(&mut doc, 0);
     let Some(map) = doc.as_object() else {
         errors.push("顶层必须是映射".into());
         return (errors, warnings);

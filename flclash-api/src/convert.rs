@@ -878,16 +878,23 @@ pub fn count_top_level_list(text: &str, key: &str) -> usize {
     let mut count = 0usize;
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let at_root = !line.starts_with(' ') && !line.starts_with('\t') && !line.starts_with('#');
-        if at_root {
+        let indented = line.starts_with(' ') || line.starts_with('\t');
+        let item = trimmed == "-" || trimmed.starts_with("- ");
+        /* serde_yaml (and hand-written configs) may emit an *indentless*
+         * block sequence: `proxies:` followed by `- name: x` at column 0.
+         * Treating every column-0 line as a new section counted such files
+         * as 0 proxies/groups/rules. */
+        if item {
+            if in_section {
+                count += 1;
+            }
+            continue;
+        }
+        if !indented {
             in_section = trimmed.starts_with(&format!("{}:", key));
-            continue;
-        }
-        if in_section && (trimmed.starts_with("- ") || trimmed == "-") {
-            count += 1;
         }
     }
     count
@@ -1186,7 +1193,110 @@ fn augment_node_dns(kept: &mut Vec<String>) {
     }
 }
 
+/// Expand YAML 1.1 merge keys (`<<: *anchor`) in place.
+///
+/// serde_yaml keeps `<<` as a literal key (merge keys are a YAML 1.1 feature
+/// it does not implement). Clash templates often anchor shared group options
+/// and merge them into every group; without expansion such a profile parses
+/// as "proxy-groups without type" and is rejected by validate() even though
+/// mihomo (go-yaml) accepts it. Explicit keys win over merged ones and earlier
+/// sources win over later ones, matching the YAML spec.
+pub fn expand_yaml_merges(value: &mut serde_yaml::Value, depth: usize) {
+    use serde_yaml::Value as Y;
+    if depth > 64 {
+        return;
+    }
+    match value {
+        Y::Mapping(map) => {
+            let merge = map.remove(&Y::String("<<".into()));
+            for (_, v) in map.iter_mut() {
+                expand_yaml_merges(v, depth + 1);
+            }
+            let Some(merge) = merge else { return };
+            let mut sources: Vec<Y> = match merge {
+                Y::Sequence(seq) => seq,
+                other => vec![other],
+            };
+            for source in sources.iter_mut() {
+                expand_yaml_merges(source, depth + 1);
+            }
+            for source in sources {
+                if let Y::Mapping(entries) = source {
+                    for (k, v) in entries {
+                        if !map.contains_key(&k) {
+                            map.insert(k, v);
+                        }
+                    }
+                }
+            }
+        }
+        Y::Sequence(seq) => {
+            for v in seq.iter_mut() {
+                expand_yaml_merges(v, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Same merge-key expansion for callers that parse YAML into
+/// `serde_json::Value` (mixin validation): serde_yaml resolves aliases but
+/// leaves the `<<` key untouched, so the anchored options never reach the
+/// group/proxy objects.
+pub fn expand_json_merges(value: &mut Value, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            let merge = map.remove("<<");
+            for (_, v) in map.iter_mut() {
+                expand_json_merges(v, depth + 1);
+            }
+            let Some(merge) = merge else { return };
+            let mut sources: Vec<Value> = match merge {
+                Value::Array(seq) => seq,
+                other => vec![other],
+            };
+            for source in sources.iter_mut() {
+                expand_json_merges(source, depth + 1);
+            }
+            for source in sources {
+                if let Value::Object(entries) = source {
+                    for (k, v) in entries {
+                        if !map.contains_key(&k) {
+                            map.insert(k, v);
+                        }
+                    }
+                }
+            }
+        }
+        Value::Array(seq) => {
+            for v in seq.iter_mut() {
+                expand_json_merges(v, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parse -> expand merge keys -> re-emit. Returns None when the document has
+/// no merge key (the caller then keeps the original text untouched, comments
+/// and formatting included).
+fn expand_merge_keys(text: &str) -> Option<String> {
+    if !text.lines().any(|line| line.trim_start().starts_with("<<")) {
+        return None;
+    }
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
+    expand_yaml_merges(&mut doc, 0);
+    serde_yaml::to_string(&doc).ok()
+}
+
 fn normalize_yaml_profile(header: &[(&'static str, String)], body: &str) -> Result<String, String> {
+    // A YAML 1.1 merge (`<<: *group-common`) must be expanded before the
+    // line-based whitelist below and before any downstream parser sees it.
+    let expanded = expand_merge_keys(body);
+    let body = expanded.as_deref().unwrap_or(body);
     let mut kept: Vec<String> = Vec::new();
     let mut has_proxies = false;
     for line in body.lines() {
@@ -1625,5 +1735,42 @@ mod tests {
     fn test_rejects_garbage() {
         let dir = std::env::temp_dir();
         assert!(convert_subscription(&dir.join("no.yaml"), "just some text 123").is_err());
+    }
+
+    #[test]
+    fn counts_indentless_sequences() {
+        // serde_yaml emits `- item` at column 0; the old line-based counter
+        // treated those as new top-level keys and reported 0.
+        let yaml = "proxies:\n- name: a\n  type: ss\nproxy-groups:\n- name: g\n  type: select\nrules:\n- MATCH,g\n";
+        assert_eq!(count_top_level_list(yaml, "proxies"), 1);
+        assert_eq!(count_top_level_list(yaml, "proxy-groups"), 1);
+        assert_eq!(count_top_level_list(yaml, "rules"), 1);
+    }
+
+    #[test]
+    fn expands_yaml_merge_keys() {
+        let yaml = "base: &b\n  type: select\nproxy-groups:\n  - <<: *b\n    name: g\n";
+        let mut doc: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        expand_yaml_merges(&mut doc, 0);
+        let group = doc.get("proxy-groups").unwrap().get(0).unwrap();
+        assert_eq!(group.get("type").and_then(|v| v.as_str()), Some("select"));
+        assert_eq!(group.get("name").and_then(|v| v.as_str()), Some("g"));
+        assert!(group
+            .as_mapping()
+            .unwrap()
+            .get(serde_yaml::Value::String("<<".into()))
+            .is_none());
+    }
+
+    #[test]
+    fn merge_key_profile_passes_validation() {
+        // A Clash template that anchors shared group options must survive
+        // import: mihomo (go-yaml) merges `<<`, so we must too.
+        let body = "mixed-port: 7892\nproxies:\n  - {name: n1, type: ss, server: 192.0.2.1, port: 8388, cipher: aes-128-gcm, password: p}\nproxy-groups:\n  - name: 自动选择\n    <<: {type: url-test, url: 'http://www.gstatic.com/generate_204', interval: 300}\n    proxies: [n1]\nrules:\n  - MATCH,自动选择\n";
+        let dir = std::env::temp_dir();
+        let yaml = convert_subscription(&dir.join("nonexistent.yaml"), body).unwrap();
+        let (errors, _) = crate::mixin::validate(&yaml);
+        assert!(errors.is_empty(), "validation errors: {errors:?}");
+        assert!(yaml.contains("type: url-test"));
     }
 }

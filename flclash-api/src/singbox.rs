@@ -1780,7 +1780,10 @@ fn ipv6_kernel_disabled() -> bool {
 }
 
 fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
-    let doc: Y = serde_yaml::from_str(yaml).map_err(|e| format!("YAML 解析失败: {}", e))?;
+    let mut doc: Y = serde_yaml::from_str(yaml).map_err(|e| format!("YAML 解析失败: {}", e))?;
+    // Export the same view of the document mihomo has: YAML 1.1 merge keys
+    // are expanded before groups/proxies are translated.
+    crate::convert::expand_yaml_merges(&mut doc, 0);
     IPV6_TARGETS.with(|c| c.borrow_mut().clear());
     if !doc.is_mapping() {
         return Err("config.yaml 顶层必须是映射".into());
