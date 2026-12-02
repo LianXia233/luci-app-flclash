@@ -992,6 +992,22 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
     root.insert("routing-mark".into(), Value::from(333));
     root.insert("allow-lan".into(), Value::Bool(mode != "off"));
     root.insert("ipv6".into(), Value::Bool(ipv6 != "off"));
+    // geodata-mode: true makes mihomo read GeoIP.dat from the core's data dir.
+    // The package ships geoip.metadb (mmdb) and GeoSite.dat instead, so a
+    // subscription that asks for geodata mode sends `mihomo -t` off to download
+    // a ~17 MB GeoIP.dat on the first apply; on a slow or filtered WAN that
+    // download stalls and every apply fails with "country code cn not found".
+    // Fall back to mmdb mode unless the operator actually placed GeoIP.dat
+    // next to config.yaml. GEOIP rules then use geoip.metadb and GEOSITE rules
+    // keep using the bundled GeoSite.dat, so nothing is lost offline.
+    if root
+        .get("geodata-mode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        && !Path::new("/etc/flclash/GeoIP.dat").is_file()
+    {
+        root.insert("geodata-mode".into(), Value::Bool(false));
+    }
     if let Ok(port) = uci_get_key("flclash.main.mixed_port").parse::<i64>() {
         if port > 0 {
             root.insert("mixed-port".into(), Value::from(port));
@@ -1778,6 +1794,20 @@ mod tests {
         assert_eq!(doc["routing-mark"], 333);
         assert!(doc.get("listeners").is_none());
         assert_eq!(doc["tun"]["enable"], false, "mode off must disable TUN");
+    }
+
+    #[test]
+    fn geodata_mode_falls_back_when_geoip_dat_is_missing() {
+        // The package ships geoip.metadb + GeoSite.dat; GeoIP.dat is bundled by
+        // CI but may be absent on an old/cleaned install. geodata-mode must
+        // then fall back to mmdb instead of making `mihomo -t` download it.
+        let out = enforce_invariants(
+            "geodata-mode: true\nproxies: []\nrules:\n  - MATCH,DIRECT\n",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        let expects_dat = Path::new("/etc/flclash/GeoIP.dat").is_file();
+        assert_eq!(doc["geodata-mode"], expects_dat);
     }
 
     #[test]

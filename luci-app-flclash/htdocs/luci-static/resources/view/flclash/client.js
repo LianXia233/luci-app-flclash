@@ -275,9 +275,11 @@ function manualNodePicker(state, controller) {
 					? _('Pre-selected: %s; it applies when the core starts.').format(group.name + ' → ' + group.now)
 					: _('The core is stopped; choose a node to pre-select.'))
 				: _('Current: %s').format(group.name + ' → ' + (group.now || '—')))
-			: (current.running === false
-				? _('The active profile has no selectable group.')
-				: _('The core is not running; start it on the status page.')));
+			/* No selectable group says nothing about the core's state: it
+			 * usually means the active profile is an empty placeholder. The
+			 * old "core is not running" text was shown while the core was
+			 * demonstrably running, which sent users to the wrong page. */
+			: _('The active profile has no selectable group.'));
 		if (group && group.now)
 			nodeSel.value = group.now;
 	}

@@ -336,6 +336,10 @@ jobs:
           }
           fetch_asset geoip.metadb "$geo_dir/geoip.metadb"
           fetch_asset geosite.dat  "$geo_dir/GeoSite.dat"
+          # Bundled so subscriptions with `geodata-mode: true` validate and run
+          # offline: without it `mihomo -t` tries to download ~17 MB on the
+          # first apply, and a slow/blocked WAN makes the apply fail.
+          fetch_asset geoip.dat    "$geo_dir/GeoIP.dat"
 
           # sing-box binary rule sets (no release digest upstream; verified by
           # size thresholds and sing-box rule-set match on the device updater).
