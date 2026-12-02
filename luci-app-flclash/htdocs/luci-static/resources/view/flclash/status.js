@@ -196,8 +196,14 @@ function stylesheet() {
 	return E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') });
 }
 
-function chip(ok, okText, badText) {
-	return E('span', { 'class': 'label ' + (ok ? 'success' : 'warning') }, ok ? okText : (badText || okText));
+function chip(ok, okText, badText, idleText) {
+	if (ok)
+		return E('span', { 'class': 'label success' }, okText);
+	/* `idleText` marks a check that is legitimately absent (proxy switched
+	 * off): render it neutral instead of warning the user about a fault. */
+	if (idleText)
+		return E('span', { 'class': 'label' }, idleText);
+	return E('span', { 'class': 'label warning' }, badText || okText);
 }
 
 function takeoverLabel(state) {
@@ -641,6 +647,12 @@ return view.extend({
 				dom.content(healthNode, E('span', { 'class': 'flclash-empty' }, _('No environment data.')));
 				return;
 			}
+			const takeoverExpected = health.takeover_expected != null
+				? !!health.takeover_expected
+				: !!(health.proxy_mode && health.proxy_mode !== 'off');
+			/* With the proxy off, the nft table and the :1053 listener are
+			 * absent by design — not a fault. */
+			const idle = takeoverExpected ? null : _('Off');
 			const rows = [
 				[ _('kmod-nft-nat (REDIRECT)'), health.modules && health.modules.nft_nat ],
 				[ _('kmod-nft-tproxy (TPROXY)'), health.modules && health.modules.nft_tproxy ],
@@ -651,13 +663,13 @@ return view.extend({
 				[ _('System clock synced'), health.clock_ok ],
 				[ _('dnsmasq present'), health.dnsmasq ],
 				[ _('Runtime on tmpfs'), health.tmpfs ],
-				[ _('FlClash nft table'), health.nft_table ],
-				[ _('DNS listener :1053'), health.dns_listener ]
+				[ _('FlClash nft table'), health.nft_table, _('Unavailable'), idle ],
+				[ _('DNS listener :1053'), health.dns_listener, _('Unavailable'), idle ]
 			];
 			dom.content(healthNode, E('div', { 'class': 'flclash-health' }, rows.map((row) =>
 				E('div', { 'class': 'flclash-health-row' }, [
 					E('span', { 'class': 'flclash-health-label' }, row[0]),
-					chip(row[1], _('OK'), _('Unavailable'))
+					chip(row[1], _('OK'), row[2] || _('Unavailable'), row[3])
 				]))));
 		}
 

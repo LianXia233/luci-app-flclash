@@ -59,6 +59,21 @@ core_ready() {
 	esac
 }
 
+# A package upgrade unlinks and rewrites the binaries. A reload fired inside
+# that window used to see a missing file, drop the API instance and never
+# bring it back — the WebUI stayed dead until someone restarted the service by
+# hand. Wait up to ~6 s for the file to settle before deciding it is really
+# absent. The common case (file already present) returns immediately.
+wait_exec() {
+	local path="$1" n=0
+	while [ "$n" -lt 6 ]; do
+		[ -x "$path" ] && return 0
+		sleep 1
+		n=$((n + 1))
+	done
+	[ -x "$path" ]
+}
+
 # mihomo refuses to start without a config file, which used to leave the
 # service in a permanent respawn loop on first install.
 ensure_config() {
@@ -223,6 +238,10 @@ start_service() {
 
 	# --- core instance ---------------------------------------------------
 	if [ "$core_enabled" = "1" ]; then
+		case "$core_type" in
+			sing-box) wait_exec /usr/bin/sing-box ;;
+			*) wait_exec /usr/bin/mihomo ;;
+		esac
 		if ! core_ready "$core_type" "$core_mode" /usr/bin/mihomo; then
 			logger -t flclash "core binary missing for core_type=$core_type; core stays stopped"
 		else
@@ -338,7 +357,7 @@ start_service() {
 	if [ "$api_enabled" = "1" ]; then
 		if [ "$require_secret" = "1" ] && { [ -z "$secret" ] || [ "${#secret}" -lt 16 ]; }; then
 			logger -t flclash "ERROR: refusing to start flclash-api: api.secret is empty or shorter than 16 chars (file $secret_file)"
-		elif [ -x /usr/bin/flclash-api ]; then
+		elif wait_exec /usr/bin/flclash-api; then
 			mkdir -p "$data" 2>/dev/null
 			chmod 0700 "$data" 2>/dev/null
 			procd_open_instance api
@@ -363,7 +382,14 @@ start_service() {
 			procd_set_param respawn 3600 5 0
 			procd_close_instance
 		else
-			logger -t flclash "flclash-api binary missing"
+			# Package upgrade still in flight, or a genuinely broken install.
+			# The API is the control plane: schedule one fenced retry so the
+			# WebUI comes back on its own instead of waiting for a reboot.
+			logger -t flclash -p daemon.err "flclash-api binary missing; will retry"
+			gen=$(flclash_gen)
+			( sleep 5
+			  [ "$(flclash_gen)" = "$gen" ] && [ -x /usr/bin/flclash-api ] &&
+				  /etc/init.d/flclash reload >/dev/null 2>&1 ) &
 		fi
 	fi
 

@@ -265,7 +265,24 @@ function auth_conf() {
 	return CURL_CONF;
 }
 
-function api_request(method, path, body, content_type, body_file) {
+function api_autostart() {
+	/* `start` only declares the procd instances; an already-running core is
+	 * left untouched. Rate-limit to one attempt per 15 s so a genuinely
+	 * broken install cannot fork `start` on every poll. */
+	const stamp = '/tmp/flclash-api-autostart.stamp';
+	const now = time();
+	const st = lstat(stamp);
+	if (st != null && st.type == 'file' && (now - st.mtime) < 15)
+		return false;
+	writefile(stamp, sprintf('%d\n', now));
+	if (system('/etc/init.d/flclash start >/dev/null 2>&1') != 0)
+		return false;
+	/* procd returns before flclash-api binds its listener. */
+	system('sleep 1');
+	return true;
+}
+
+function api_request(method, path, body, content_type, body_file, retried) {
 	const conf = auth_conf();
 	if (conf == null)
 		return { status: 401, data: null, error: 'API secret is missing or invalid' };
@@ -315,11 +332,23 @@ function api_request(method, path, body, content_type, body_file) {
 	const status = int(code);
 	if (status >= 200 && status < 300)
 		return { status: status, data: data };
+	/* Transport-level failure: the API process is not listening (crash, or a
+	 * package upgrade that stopped the stack). It is the control plane, so
+	 * bring the procd instance back instead of making the user open a
+	 * terminal. Only idempotent GETs are replayed: a failed POST may already
+	 * have reached the backend before the connection dropped. */
+	const down = (status == 0);
+	if (down && !retried && method == 'GET' && api_autostart()) {
+		const again = api_request(method, path, body, content_type, body_file, true);
+		if (!again.error)
+			return again;
+	}
 	return {
 		status: status,
 		data: data,
+		api_down: down,
 		error: (type(data) === 'object' && data != null && data.error) ? data.error :
-			(status == 0 ? 'cannot reach flclash-api (service not running?)' : 'HTTP ' + status)
+			(status == 0 ? 'flclash-api is not running' : 'HTTP ' + status)
 	};
 }
 
@@ -337,7 +366,7 @@ function api_body(path, body, method) {
 /* Return a task handle if the backend accepted an async job, else the data. */
 function task_result(res, ok_extra) {
 	if (res.error)
-		return { error: res.error, status: res.status };
+		return { error: res.error, api_down: res.api_down, status: res.status };
 	const data = res.data;
 	if (type(data) === 'object' && data != null && data.taskId != null)
 		return { taskId: data.taskId };
@@ -565,6 +594,7 @@ function takeover_state(hint) {
 function health_snapshot() {
 	const env = preflight_env();
 	const ctx = uci_cursor();
+	const proxy_mode = uci_get(ctx, 'proxy', 'mode') || 'off';
 	return {
 		modules: {
 			nft_nat: env.KMOD_NFT_NAT == '1',
@@ -581,6 +611,11 @@ function health_snapshot() {
 		flash_free_kb: int(env.FLASH_FREE_KB),
 		dnsmasq: env.DNSMASQ == '1',
 		tmpfs: env.TMPFS == '1',
+		/* `nft_table`/`dns_listener` are only meaningful while takeover is
+		 * wanted. With the proxy switched off they are absent by design, so
+		 * the UI must show "off" instead of a scary "unavailable". */
+		proxy_mode: proxy_mode,
+		takeover_expected: proxy_mode != 'off',
 		nft_table: nft_table_present('inet flclash'),
 		core_table: nft_table_present('inet mihomo'),
 		dns_listener: listener_present('udp', 1053),
@@ -867,7 +902,7 @@ const methods = {
 		call: function () {
 			const res = api_body('/ipinfo/refresh', {});
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data || { ok: true };
 		}
 	},
@@ -1241,7 +1276,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/profiles');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return { profiles: (type(res.data) === 'array') ? res.data : [] };
 		}
 	},
@@ -1254,7 +1289,7 @@ const methods = {
 				return { error: 'invalid profile id' };
 			const res = api_get('/profiles/' + id + '/raw');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return { text: (type(res.data) === 'object' && res.data.text != null) ? res.data.text : '' };
 		}
 	},
@@ -1360,7 +1395,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/proxies');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1403,7 +1438,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/rules');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1412,7 +1447,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/providers/rules');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1441,7 +1476,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/dns/config');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1457,7 +1492,7 @@ const methods = {
 				return { error: 'invalid record type' };
 			const res = api_get('/dns/resolve?name=' + name + '&type=' + qtype);
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1466,7 +1501,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/dns/queries');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return { queries: (type(res.data) === 'array') ? res.data : [] };
 		}
 	},
@@ -1489,7 +1524,7 @@ const methods = {
 				 * {status,data}，所以成败只按 status 判断。 */
 				const res = api_request('DELETE', '/connections', null, null);
 				if (res.status < 200 || res.status >= 300)
-					return { error: res.error || ('HTTP ' + res.status), status: res.status };
+					return { error: res.error || ('HTTP ' + res.status), api_down: res.api_down, status: res.status };
 				const closed = (type(res.data) === 'object' && res.data != null && res.data.closed != null)
 					? res.data.closed : 0;
 				return { ok: true, closed: closed };
@@ -1554,7 +1589,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/mixin');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1563,7 +1598,7 @@ const methods = {
 		call: function () {
 			const res = api_get('/backup');
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},
@@ -1629,7 +1664,7 @@ const methods = {
 				return { error: 'invalid task id' };
 			const res = api_get('/tasks/' + id);
 			if (res.error)
-				return { error: res.error };
+				return { error: res.error, api_down: res.api_down };
 			return res.data;
 		}
 	},

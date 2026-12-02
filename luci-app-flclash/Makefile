@@ -25,7 +25,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
 PKG_VERSION:=1.7.5
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -102,6 +102,13 @@ define Package/$(PKG_NAME)/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	/etc/init.d/flclash enable 2>/dev/null
+	# Run the idempotent defaults now instead of waiting for the next boot:
+	# a fresh install must have /etc/config/flclash, the API secret and the
+	# fw4 include in place before the service starts.
+	if [ -x /etc/uci-defaults/luci-flclash ]; then
+		/etc/uci-defaults/luci-flclash >/dev/null 2>&1
+		rm -f /etc/uci-defaults/luci-flclash
+	fi
 	# Re-register the rpcd object and the menu cache after install/upgrade.
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null
@@ -134,6 +141,14 @@ define Package/$(PKG_NAME)/postinst
 		mj=/usr/share/luci/menu.d/luci-app-flclash.json
 		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$tag\"#g" "$$mj"
 	fi
+	# Resume a stack that prerm found running. In-place upgrades used to stop
+	# every instance and never start it again, which is why the WebUI/API (and
+	# with it the 9098 control plane) stayed dead until a manual restart.
+	# Detach: procd startup waits for DNS/Geo init and must not block apk.
+	if [ -f /tmp/flclash-upgrade.resume ]; then
+		rm -f /tmp/flclash-upgrade.resume
+		( /etc/init.d/flclash start >/dev/null 2>&1 </dev/null & )
+	fi
 	exit 0
 }
 exit 0
@@ -142,12 +157,45 @@ endef
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	# Stop the whole stack and remove every proxy artifact before the binaries
-	# disappear. User data (/etc/flclash, /etc/config/flclash) is preserved.
-	[ -x /usr/libexec/flclash/stop-all.sh ] && /usr/libexec/flclash/stop-all.sh >/dev/null 2>&1
+	# Remember whether the stack was live so the new package can resume it.
+	if /etc/init.d/flclash running >/dev/null 2>&1; then
+		: > /tmp/flclash-upgrade.resume
+	fi
+	# `stop`, NOT stop-all: stop-all clears the UCI proxy wish, so every
+	# upgrade used to silently turn the transparent proxy off. User data
+	# (/etc/flclash, /etc/config/flclash) is preserved here; a real purge is
+	# only done by an explicit uninstall.
 	/etc/init.d/flclash stop >/dev/null 2>&1
+	# Sweep our own leftovers before the binaries disappear. The ownership
+	# match is deliberate: mihomo/sing-box may belong to another proxy addon.
+	for pid in /proc/[0-9]*; do
+		comm=$$(cat "$$pid/comm" 2>/dev/null) || continue
+		case "$$comm" in
+			flclash-api|flclash-core-br*) kill "$${pid##*/}" 2>/dev/null ;;
+			mihomo|sing-box)
+				cmd=$$(tr '\000' ' ' < "$$pid/cmdline" 2>/dev/null)
+				case "$$cmd" in
+					*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*)
+						kill "$${pid##*/}" 2>/dev/null ;;
+				esac
+				;;
+		esac
+	done
+	sleep 1
+	[ -x /usr/libexec/flclash/proxy-rules.sh ] && /usr/libexec/flclash/proxy-rules.sh purge >/dev/null 2>&1
 	/etc/init.d/flclash disable >/dev/null 2>&1
 	rm -rf /var/run/flclash /tmp/flclash-proxy.lock /tmp/flclash-jump.tokens
+}
+exit 0
+endef
+
+define Package/$(PKG_NAME)/postrm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || {
+	# Runtime-only leftovers. User data (/etc/flclash, /etc/config/flclash) is
+	# intentionally left for an explicit remove-data step on uninstall.
+	rm -f /tmp/flclash-upgrade.resume /tmp/flclash-proxy.state /tmp/flclash-jump.tokens
+	rm -rf /var/run/flclash /tmp/flclash-proxy.lock
 }
 exit 0
 endef
