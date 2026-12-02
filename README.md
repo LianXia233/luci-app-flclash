@@ -61,7 +61,7 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 
 `1.8.5` 修复「应用配置」在干净安装上失败、进而无法预选节点的问题：
 
-- **预装 GeoIP**：CI 现在把 `GeoIP.dat` 与 `geoip.metadb`、`GeoSite.dat` 一起打进包，订阅声明 `geodata-mode: true` 时无需运行时下载，`mihomo -t` 与内核启动都能离线完成。若旧安装/手动清理后缺少 `GeoIP.dat`，`enforce_invariants` 会自动降级为 mmdb 模式（GEOIP 用 metadb、GEOSITE 用自带 GeoSite.dat），避免现场下载 17 MB 导致应用失败。
+- **预装 GeoIP（加速源优先）**：CI 下载 geo 资产时优先走 `gh.acg2.mom` / `ghfast.top` / `gh-proxy.com` 加速源，最后才回直连；并把 `GeoIP.dat` 与 `geoip.metadb`、`GeoSite.dat` 一起打进包，订阅声明 `geodata-mode: true` 时无需运行时下载，`mihomo -t` 与内核启动都能离线完成。若旧安装/手动清理后缺少 `GeoIP.dat`，`enforce_invariants` 会自动降级为 mmdb 模式（GEOIP 用 metadb、GEOSITE 用自带 GeoSite.dat），避免现场下载 17 MB 导致应用失败。
 - **文案修正**：节点选择器在「无可用策略组」时不再误报「内核未运行」，改为提示当前配置没有可选策略组。
 
 内核停止时的预选节点链路（`list_proxies` 离线负载 → `select_proxy` 保存 pending → 启动时 `apply_pending_selection` 生效）已实测可用。

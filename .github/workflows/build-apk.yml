@@ -318,7 +318,9 @@ jobs:
             fi
 
             ok=0
-            for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
+            # Accelerators first (the runner sits behind a filtered link where
+            # objects.githubusercontent.com is slow/unreliable); direct last.
+            for base in "https://gh.acg2.mom/" "https://ghfast.top/" "https://gh-proxy.com/" ""; do
               if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
               rm -f "$dl_file"
               echo "retrying $name via ${base:-direct}"

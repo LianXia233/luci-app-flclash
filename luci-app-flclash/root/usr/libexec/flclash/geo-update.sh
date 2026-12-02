@@ -77,6 +77,7 @@ geo_candidates() {
 	printf '%s\n' \
 		"https://fastly.jsdelivr.net/gh/$1" \
 		"https://gcore.jsdelivr.net/gh/$1" \
+		"https://gh.acg2.mom/https://raw.githubusercontent.com/$2" \
 		"https://ghfast.top/https://raw.githubusercontent.com/$2" \
 		"https://gh-proxy.com/https://raw.githubusercontent.com/$2" \
 		"https://cdn.jsdelivr.net/gh/$1"
