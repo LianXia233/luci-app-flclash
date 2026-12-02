@@ -228,9 +228,14 @@ function waitTask(id, timeout) {
 	const promise = new Promise((resolve, reject) => {
 		rejectFn = reject;
 		const tick = () => {
-			callers.getTask({ id: id }).then((task) => {
+			callers.getTask({ id: id }).then((raw) => {
 				if (settled)
 					return;
+				/* The REST API answers {"task": {...}}; the rpcd adapter
+				 * unwraps it, but keep one tolerant level here so an older
+				 * backend never looks "still running" until the deadline. */
+				const task = (raw && typeof raw === 'object' && raw.task && typeof raw.task === 'object')
+					? raw.task : raw;
 				if (task == null)
 					return finish(reject, new Error(_('The task does not exist.')));
 				if (task.error && !task.state)

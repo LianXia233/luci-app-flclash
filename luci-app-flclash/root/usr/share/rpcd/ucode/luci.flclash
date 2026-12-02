@@ -1672,7 +1672,14 @@ const methods = {
 			const res = api_get('/tasks/' + id);
 			if (res.error)
 				return { error: res.error, api_down: res.api_down };
-			return res.data;
+			/* The REST API answers {"task": {...}}. The LuCI waiter reads
+			 * state/status off the object itself, so hand it the inner task —
+			 * returning the envelope made every task look "still running"
+			 * until the 5-minute poll deadline. */
+			const data = res.data;
+			if (type(data) === 'object' && data != null && type(data.task) === 'object')
+				return data.task;
+			return data;
 		}
 	},
 
