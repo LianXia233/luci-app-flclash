@@ -111,6 +111,10 @@ impl LogRing {
         out
     }
 
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     pub fn snapshot(&self) -> (PathBuf, Vec<String>) {
         (self.path.clone(), self.lines.iter().cloned().collect())
     }
@@ -121,7 +125,7 @@ impl LogRing {
     }
 }
 
-fn write_snapshot(path: &std::path::Path, lines: &[String]) -> std::io::Result<()> {
+pub(crate) fn write_snapshot(path: &std::path::Path, lines: &[String]) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
         return Ok(());
     };

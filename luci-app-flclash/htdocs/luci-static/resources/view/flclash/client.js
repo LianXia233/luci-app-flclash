@@ -12,6 +12,8 @@
 'require ui';
 'require poll';
 'require dom';
+'require network';
+'require tools.firewall as fwtool';
 'require flclash.compat';
 'require flclash as fc';
 
@@ -382,13 +384,15 @@ return view.extend({
 		return Promise.all([
 			uci.load('flclash'),
 			L.resolveDefault(fc.status(), {}),
-			L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false })
+			L.resolveDefault(fc.proxies(), { groups: [], nodes: [], running: false }),
+			L.resolveDefault(network.getHostHints(), {})
 		]);
 	},
 
 	render: function (data) {
 		const status = data[1] || {};
 		const proxies = data[2] || {};
+		const hosts = data[3] || {};
 		let m, s, o, ss, so, enhancedOption, picker, secretBox;
 		let lastCoreAction = '', lastCoreToggleAt = 0;
 		function applyCoreToggle(enabled) {
@@ -571,11 +575,16 @@ return view.extend({
 		so.default = 'all';
 		so.rmempty = false;
 
-		so = ss.option(form.DynamicList, 'acl_ip', _('Client IPv4 addresses / CIDRs'));
-		so.datatype = V4_DATATYPE;
+		if (fwtool && typeof fwtool.addIPOption === 'function') {
+			so = fwtool.addIPOption(ss, 'proxy', 'acl_ip', _('Client IPv4 addresses / CIDRs'),
+				null, 'ipv4', hosts, true);
+		} else {
+			so = ss.option(form.DynamicList, 'acl_ip', _('Client IPv4 addresses / CIDRs'));
+			so.datatype = V4_DATATYPE;
+			so.placeholder = '192.168.1.50';
+		}
 		so.depends('acl_mode', 'allow');
 		so.depends('acl_mode', 'block');
-		so.placeholder = '192.168.1.50';
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'acl_ip6', _('Client IPv6 addresses / CIDRs'));
@@ -585,14 +594,18 @@ return view.extend({
 		so.placeholder = 'fd00::2';
 		so.rmempty = true;
 
-		so = ss.option(form.DynamicList, 'acl_mac', _('Client MAC addresses'));
-		so.placeholder = 'aa:bb:cc:dd:ee:ff';
-		so.validate = function (section_id, value) {
-			if (!value)
-				return true;
-			return /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(value)
-				? true : _('Expecting: %s').format(_('valid MAC address'));
-		};
+		if (fwtool && typeof fwtool.addMACOption === 'function') {
+			so = fwtool.addMACOption(ss, 'proxy', 'acl_mac', _('Client MAC addresses'), null, hosts);
+		} else {
+			so = ss.option(form.DynamicList, 'acl_mac', _('Client MAC addresses'));
+			so.placeholder = 'aa:bb:cc:dd:ee:ff';
+			so.validate = function (section_id, value) {
+				if (!value)
+					return true;
+				return /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/.test(value)
+					? true : _('Expecting: %s').format(_('valid MAC address'));
+			};
+		}
 		so.depends('acl_mode', 'allow');
 		so.depends('acl_mode', 'block');
 		so.rmempty = true;
@@ -655,9 +668,11 @@ return view.extend({
 				option._current = value;
 			}).catch((error) => {
 				option._current = previous;
-				if (option.control && 'value' in option.control)
-					option.control.value = previous;
+				const uiEl = typeof option.getUIElement === 'function' ? option.getUIElement(section_id) : null;
+				if (uiEl && typeof uiEl.setValue === 'function')
+					uiEl.setValue(previous);
 				fc.notifyError(error);
+				return Promise.reject(error);
 			});
 		};
 		so.depends('split', '1');

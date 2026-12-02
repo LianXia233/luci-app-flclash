@@ -1770,10 +1770,16 @@ pub async fn logs(State(st): State<Arc<AppState>>) -> Response {
 /// page parses the same `<weekday> <month> <day> ...` lines as `logread`, but
 /// no longer depends on the 128 KiB system log_size.
 pub async fn logs_clear(State(st): State<Arc<AppState>>) -> Response {
-    let mut ring = st.log_ring.lock().unwrap();
-    ring.clear();
-    let persisted = ring.persist().is_ok();
-    ok_json(json!({"ok": true, "bytes": ring.bytes(), "persisted": persisted}))
+    let (path, bytes) = {
+        let mut ring = st.log_ring.lock().unwrap();
+        ring.clear();
+        (ring.path().to_path_buf(), ring.bytes())
+    };
+    let persisted = tokio::task::spawn_blocking(move || crate::logring::write_snapshot(&path, &[]))
+        .await
+        .map(|r| r.is_ok())
+        .unwrap_or(false);
+    ok_json(json!({"ok": true, "bytes": bytes, "persisted": persisted}))
 }
 
 pub async fn logs_raw(
@@ -1801,7 +1807,10 @@ pub async fn logs_raw(
 }
 
 pub async fn system_proxy(State(st): State<Arc<AppState>>) -> Response {
-    let cfg = file_config(&st.config_path());
+    let config_path = st.config_path();
+    let cfg = tokio::task::spawn_blocking(move || file_config(&config_path))
+        .await
+        .unwrap_or_default();
     // The controller address is configurable; reporting a hard-coded 9097 made
     // the read-only summary wrong as soon as external_controller changed.
     let api_port = st
@@ -2067,11 +2076,13 @@ pub async fn service_action(
 /// DNS hijack handled by /usr/libexec/flclash/proxy-rules.sh. Never touches
 /// the router's own outbound path, so the management plane stays alive.
 pub async fn proxy_status(State(st): State<Arc<AppState>>) -> Response {
-    let proxy_mode_value = proxy_mode();
-    let ipv6_value = ipv6_mode();
+    let config_path = st.config_path();
+    let (proxy_mode_value, ipv6_value, state, cfg) = tokio::task::spawn_blocking(move || {
+        (proxy_mode(), ipv6_mode(), proxy_state(), file_config(&config_path))
+    })
+    .await
+    .unwrap_or_else(|_| ("off".into(), "proxy".into(), "off".into(), Default::default()));
     let enabled = proxy_mode_value != "off";
-    let state = proxy_state();
-    let cfg = file_config(&st.config_path());
     let core_running = core_reachable(&st).await;
     let (backend_out, rules_out, lan_out) = tokio::join!(
         crate::ctrl::run_command_timeout(
@@ -2253,7 +2264,10 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
 // ------------------------------------------------------------ core management
 
 pub async fn core_info(State(_st): State<Arc<AppState>>) -> Response {
-    ok_json(crate::coremgmt::info())
+    let info = tokio::task::spawn_blocking(crate::coremgmt::info)
+        .await
+        .unwrap_or_else(|_| json!({}));
+    ok_json(info)
 }
 
 pub async fn core_switch(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
@@ -2356,30 +2370,40 @@ pub async fn core_update(State(_st): State<Arc<AppState>>, body: Bytes) -> Respo
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let core = data.get("core").and_then(|v| v.as_str()).unwrap_or("");
-    if let Some(mirror) = data.get("mirror").and_then(|v| v.as_str()) {
-        let mirror = mirror.trim();
-        if let Err(err) = validate_mirror(mirror) {
+    let core = data.get("core").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mirror = data.get("mirror").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
+    if let Some(ref m) = mirror {
+        if let Err(err) = validate_mirror(m) {
             return fail_json(StatusCode::BAD_REQUEST, &err);
         }
-        let set = std::process::Command::new("uci")
-            .args(["set", &format!("flclash.update.mirror={mirror}")])
-            .status();
-        if !matches!(set, Ok(status) if status.success()) {
-            return fail_json(StatusCode::INTERNAL_SERVER_ERROR, "写入 mirror 失败");
-        }
-        let _ = std::process::Command::new("uci")
-            .args(["commit", "flclash"])
-            .status();
     }
-    match crate::coremgmt::update_start(core) {
-        Ok(value) => ok_json(value),
-        Err(err) => fail_json(StatusCode::BAD_REQUEST, &err),
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        if let Some(ref m) = mirror {
+            let set = std::process::Command::new("uci")
+                .args(["set", &format!("flclash.update.mirror={m}")])
+                .status();
+            if !matches!(set, Ok(status) if status.success()) {
+                return Err((StatusCode::INTERNAL_SERVER_ERROR, "写入 mirror 失败".into()));
+            }
+            let _ = std::process::Command::new("uci")
+                .args(["commit", "flclash"])
+                .status();
+        }
+        crate::coremgmt::update_start(&core).map_err(|err| (StatusCode::BAD_REQUEST, err))
+    })
+    .await;
+    match res {
+        Ok(Ok(value)) => ok_json(value),
+        Ok(Err((code, err))) => fail_json(code, &err),
+        Err(err) => fail_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
 }
 
 pub async fn core_update_status(State(_st): State<Arc<AppState>>) -> Response {
-    ok_json(crate::coremgmt::update_status())
+    let status = tokio::task::spawn_blocking(crate::coremgmt::update_status)
+        .await
+        .unwrap_or_else(|_| json!({}));
+    ok_json(status)
 }
 
 // ------------------------------------------------- providers & geo updates
@@ -2560,15 +2584,19 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
 
 /// Full dns: view for the advanced DNS page (file-backed, works core-down).
 pub async fn dns_config(State(st): State<Arc<AppState>>) -> Response {
-    let cfg = file_config(&st.config_path());
+    let config_path = st.config_path();
+    let cfg = tokio::task::spawn_blocking(move || file_config(&config_path))
+        .await
+        .unwrap_or_default();
     ok_json(json!({"dns": cfg.dns_json(), "running": core_reachable(&st).await}))
 }
 
 // ------------------------------------------------------------------ LAN ACL
 
 pub async fn acl_get(State(_st): State<Arc<AppState>>) -> Response {
-    let acl = crate::acl::load();
-    let state = proxy_state();
+    let (acl, state) = tokio::task::spawn_blocking(|| (crate::acl::load(), proxy_state()))
+        .await
+        .unwrap_or_else(|_| (Default::default(), "off".into()));
     ok_json(json!({
         "acl": acl.to_json(),
         "takeover": state,
@@ -2587,8 +2615,11 @@ pub async fn acl_put(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
         Ok(a) => a,
         Err(err) => return fail_json(StatusCode::BAD_REQUEST, &err),
     };
-    if let Err(err) = crate::acl::save(&acl) {
-        return bad_gateway(&err);
+    let acl_for_save = acl.clone();
+    match tokio::task::spawn_blocking(move || crate::acl::save(&acl_for_save)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return bad_gateway(&err),
+        Err(err) => return bad_gateway(&err.to_string()),
     }
     st.bus.publish("system", "acl.changed", acl.to_json());
     // Rebuild live rules so the change takes effect immediately. reapply is

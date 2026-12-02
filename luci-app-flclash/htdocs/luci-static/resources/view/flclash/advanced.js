@@ -143,7 +143,10 @@ function renderDnsPanel() {
 		});
 	}
 
-	L.resolveDefault(fc.dnsConfig(), {}).then((config) => build(config));
+	fc.dnsConfig().then((config) => build(config || {})).catch((error) => {
+		dom.content(container, E('div', { 'class': 'alert-message error' },
+			error && error.message ? error.message : String(error)));
+	});
 
 	return E('div', { 'class': 'cbi-map' }, [
 		E('div', { 'class': 'cbi-section-descr' },
@@ -187,7 +190,7 @@ function renderMixinPanel() {
 				'type': 'button',
 				'class': 'btn',
 				'click': ui.createHandlerFn(this, () => {
-					L.resolveDefault(fc.validateConfig({ text: area.value }), {}).then((res) => {
+					fc.validateConfig({ text: area.value }).then((res) => {
 						const base = (res && res.base) || {}, merged = (res && res.merged) || {};
 						dom.content(result, E('div', {}, [
 							E('strong', {}, _('Base: %s, merged: %s').format(
@@ -195,7 +198,7 @@ function renderMixinPanel() {
 							(base.errors || []).map((e) => E('div', {}, e)),
 							(merged.errors || []).map((e) => E('div', {}, e))
 						]));
-					});
+					}).catch(fc.notifyError);
 				})
 			}, [ _('Validate') ]),
 			' ',
