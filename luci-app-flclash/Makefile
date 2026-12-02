@@ -24,7 +24,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.8.3
+PKG_VERSION:=1.8.4
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -141,13 +141,14 @@ define Package/$(PKG_NAME)/postinst
 		mj=/usr/share/luci/menu.d/luci-app-flclash.json
 		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$tag\"#g" "$$mj"
 	fi
-	# Start the stack now that the new files are in place. The API is the
-	# control plane and always runs (main.enabled still gates the core), so a
-	# fresh install has the 9098 WebUI immediately and an in-place upgrade no
-	# longer leaves it dead until a manual restart.
-	# Detach: procd startup waits for DNS/Geo init and must not block apk.
+	# apk upgrades run post-upgrade (this hook) without the old package's
+	# pre-deinstall, so the previous flclash-api/core processes are still alive
+	# and procd keeps unchanged instances running. A plain `start` therefore
+	# left the old binary (and its version) in place; `restart` re-declares
+	# every instance so the new binaries are actually used.
+	[ -f /etc/config/flclash.apk-new ] && rm -f /etc/config/flclash.apk-new
 	if [ -x /etc/init.d/flclash ]; then
-		( /etc/init.d/flclash start >/dev/null 2>&1 </dev/null & )
+		( /etc/init.d/flclash restart >/dev/null 2>&1 </dev/null & )
 	fi
 	exit 0
 }
