@@ -915,7 +915,7 @@ jobs:
           tag_name: v${{ env.PKG_VERSION }}
           name: FlClash v${{ env.PKG_VERSION }} — sing-box + mihomo cores (apk + ipk)
           body: |
-            Single-package **luci-app-flclash**: official **MetaCubeX/mihomo** core + Rust bridge + native LuCI app + WebUI in ONE package.
+            Single-package **luci-app-flclash**: official **SagerNet/sing-box** (default) + **MetaCubeX/mihomo** cores, Rust rules/DNS engine and API bridge, native LuCI app and WebUI in ONE package.
 
             Build: `${{ github.sha }}` · workflow run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) · ${{ github.ref_name }}
 

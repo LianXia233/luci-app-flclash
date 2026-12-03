@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · sing-box 默认 + 官方 MetaCubeX/mihomo 双内核 · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.9.0-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.9.1-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -58,9 +58,9 @@ FlClash 的 OpenWrt 移植（1.6+，1.9 起默认 sing-box）：把**官方 [Sag
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
 
-## 版本说明（1.9.0）
+## 版本说明（1.9.1）
 
-`1.9.0` 对照 luci-app-homeproxy 重做运行时：**Shell 状态机整体迁入 Rust**，默认内核切换为 **sing-box**，DNS 增加独立兜底通道，并修复「关闭内核后陈旧规则不清理」。
+`1.9.1` 对照 luci-app-homeproxy 重做运行时：**Shell 状态机整体迁入 Rust**，默认内核切换为 **sing-box**，DNS 增加独立兜底通道，并修复「关闭内核后陈旧规则不清理」。
 
 - **Shell 9.9% → 约 0.1%（运行时）**：`proxy-rules.sh`（1967 行）、`service-core`、`converge.sh`、`proxy-sync`、`runtime-init.sh`、`preflight.sh`、`stop-all.sh`、`singbox-convert.sh`、`core-update.sh`、`geo-update.sh`、`deploy-watchdog.sh` 全部由 `/usr/bin/flclash-api` 的 Rust 子命令实现，原路径只保留 3 行 `exec` 兼容 shim。UCI 读取改为原生解析（不再每次 sync fork 几十次 `uci get`），nft 规则按签名收敛（稳态不再每 20 秒删表重建），`nft -c` 预校验、`flock` 串行化、`/proc` 探活、`ubus` LAN 识别均无 Shell 依赖。
 - **DNS 兜底与回退（修复 DNS 不可用）**：新增 Rust **DNS Guard**（默认监听 `0.0.0.0:1055`，同时绑定 `[::]:1055`，UDP/TCP 双栈）。dnsmasq 只指向 Guard，Guard 先转发内核 DNS；内核未监听、重启中、超时或返回 SERVFAIL/REFUSED 时，自动按顺序重试保存的原生上游（AdGuard/unbound 等存活的本机解析器会保留），最后还有内置 `223.5.5.5/119.29.29.29` 兜底。dnsmasq drop-in 使用 `strict-order`，Guard 整体失效时仍能回退原生上游；即使 Guard 处于 disabled（切换/停止中的旧 drop-in 仍可能把查询送进来）也只跳过内核、继续用原生上游回答，绝不再把局域网打进黑洞。
@@ -411,7 +411,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.9.0`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.9.1`）。
 
 ### 密钥扫描（gitleaks）
 
