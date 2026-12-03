@@ -2211,6 +2211,29 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
 
     apply_ipv6_targets(&mut outbounds, &doc);
 
+    // A node name must be answered by the provider resolver. sing-box dials an
+    // outbound's `server` through its own `domain_resolver`, not through the
+    // DNS rules, and the bootstrap answer is a polluted address the node is
+    // unreachable on - so pin every node outbound to the provider resolver.
+    let node_domains = node_server_domains(&doc);
+    if dns.is_some() && !node_domains.is_empty() && !proxy_server_dns_endpoints(&doc).is_empty() {
+        let node_strategy = if ipv6 { "prefer_ipv4" } else { "ipv4_only" };
+        for outbound in outbounds.iter_mut() {
+            let host = outbound
+                .get("server")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let Some(host) = host else { continue };
+            if !node_domains.iter().any(|d| d == &host) {
+                continue;
+            }
+            if outbound.get("domain_resolver").is_none() {
+                outbound["domain_resolver"] =
+                    json!({"server": "dns-provider-0", "strategy": node_strategy});
+            }
+        }
+    }
+
     let mut cfg = json!({
         "log": {"level": singbox_log_level(&log_level)},
         "inbounds": inbounds,
