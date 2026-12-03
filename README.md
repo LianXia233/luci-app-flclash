@@ -57,6 +57,14 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
 
+## 版本说明（1.8.8）
+
+`1.8.8` 按 HomeProxy 的思路改造 DNS 默认策略：**不再默认 fake-IP，改为 real-IP（`redir-host`）+ 入站 sniffer**。
+
+- 新装默认 `flclash.dns.mode=redir-host`；`enforce_invariants` 以 UCI 的 DNS 模式为准覆盖订阅里的 `enhanced-mode`，并自动写入 TLS SNI / HTTP Host / QUIC 的 sniffer 块（HTTP 带 `override-destination`），所以域名分流规则在只有真实 IP 时仍然生效。
+- 分流规则：`proxy-server-nameserver` 优先使用**机场下发**的节点解析 DNS（缺失时回退到国内加密 DNS）；`geosite:cn` / `geosite:private` 走国内加密 DNS，`geosite:geolocation-!cn` 与 fallback 走国外加密 DNS（DoH/DoT），`fallback-filter.geoip=CN`。
+- real-IP 的好处：内核重启、下游路由缓存都不会造成 fake-IP 黑洞；代理停止时 DNS 仍返回真实地址，基础连通性不受影响。
+
 ## 版本说明（1.8.6）
 
 `1.8.6` 修复 LuCI「客户端设置」页两个按钮点了没反应的问题：LuCI 的 `ui.createHandlerFn()` 在调用处理函数**之前**就会给按钮加 `spinning` 并设置 `disabled=true`，而视图里的 `withBusy()` 用 `btn.disabled` 做防重入判断，因此每次都直接返回——「切换配置」和「应用（预选节点）」从未真正调用后端。现在 `withBusy()` 改用私有 `_flclashBusy` 标记；内核停止时预选、内核运行时实时切换、切换配置都已实测生效。
