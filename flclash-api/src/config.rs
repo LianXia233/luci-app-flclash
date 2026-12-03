@@ -981,6 +981,16 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
     };
     root.insert("external-controller".into(), Value::String(controller));
     root.insert("routing-mark".into(), Value::from(333));
+    // The routing mode (rule / global / direct) is the operator's UCI choice,
+    // and `rule` is the default. A mixin - or a subscription - carrying its
+    // own `mode:` must not silently flip it back to global after the operator
+    // picked rule in the UI.
+    let routing_mode = match uci_get_key("flclash.main.mode").as_str() {
+        "global" => "global",
+        "direct" => "direct",
+        _ => "rule",
+    };
+    root.insert("mode".into(), Value::String(routing_mode.to_string()));
     root.insert("allow-lan".into(), Value::Bool(mode != "off"));
     root.insert("ipv6".into(), Value::Bool(ipv6 != "off"));
     // geodata-mode: true makes mihomo read GeoIP.dat from the core's data dir.
