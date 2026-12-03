@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · sing-box 默认 + 官方 MetaCubeX/mihomo 双内核 · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.9.1-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.9.2-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -57,6 +57,21 @@ FlClash 的 OpenWrt 移植（1.6+，1.9 起默认 sing-box）：把**官方 [Sag
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
+
+## 版本说明（1.9.2）
+
+`1.9.2` 修复「规则模式下只能访问国内、国外全部不通」的自举死循环。
+
+机场为 `mptcp` 节点下发的 `proxy-server-nameserver` 是唯一知道每个端口真实 peer 的解析器，但它过去既没有被转换成 sing-box 的 DNS 服务器，其地址也按订阅规则被判成境外流量塞进隧道——于是「代理要工作 → 需要解析节点 → 解析节点要走代理 → 代理还没工作」形成闭环，节点拨号全部 `i/o timeout` / `no route to host`，退回系统 DNS 又只能拿到被污染的地址。
+
+现在转换器会把 `proxy-server-nameserver` 的 HTTPS 端点转成 **不带 `detour`、直连** 的 DNS 服务器：
+
+- 保留 URL 里的 DoH 路径（`path`），否则私有 DoH 的 `/<uuid>` 会丢失；
+- 它自身的域名用**国内加密解析器**（`nameserver` 的首个 DoH）做 `domain_resolver`，不再绕隧道；
+- DNS 规则里置于最前，且**只匹配当前订阅 `proxies[].server` 的域名**，节点名不会泄漏给公共解析器；
+- 路由规则在最前面（`sniff` 之后）插入这些端点的 `domain` / `ip_cidr` → `DIRECT`，即使订阅规则把 `GEOIP,CN` 之后的一切都丢给代理，这些端点也走直连。
+
+全部由配置推导，不含任何硬编码的机场或 IP。
 
 ## 版本说明（1.9.1）
 
@@ -411,7 +426,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.9.1`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.9.2`）。
 
 ### 密钥扫描（gitleaks）
 
