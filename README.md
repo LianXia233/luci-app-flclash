@@ -2,9 +2,9 @@
 
 # FlClash for OpenWrt / ImmortalWrt
 
-**单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
+**单包 APK/IPK · sing-box 默认 + 官方 MetaCubeX/mihomo 双内核 · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.8.9-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.9.0-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -16,9 +16,9 @@
 
 ---
 
-FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) 内核**（自 1.6 起替换原 FlClash IPC 内核，不再需要 IPC 桥接宿主）、**Rust/Tokio API 桥**、**原生 LuCI 多视图应用**与可选 **HTML5 WebUI** 装进**一个包**（OpenWrt 25.x / ImmortalWrt 为 `.apk`，23.05 / 24.10 为 `.ipk`）。
+FlClash 的 OpenWrt 移植（1.6+，1.9 起默认 sing-box）：把**官方 [SagerNet/sing-box](https://github.com/SagerNet/sing-box)（默认内核）**与**官方 [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) 内核**、**Rust/Tokio API 桥与原生规则/DNS 引擎**、**原生 LuCI 多视图应用**与可选 **HTML5 WebUI** 装进**一个包**（OpenWrt 25.x / ImmortalWrt 为 `.apk`，23.05 / 24.10 为 `.ipk`）。
 
-订阅只需导入一次。桥接将订阅归一为 mihomo `config.yaml`；切换到 sing-box 时再结构化转换为原生 JSON（节点、代理组、规则、DNS、TUN、LAN DNS 入站），混合端口与控制器端口保持不变。转换结果在切换与启动前都会经过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
+订阅只需导入一次。桥接将订阅归一为 mihomo `config.yaml`；使用 sing-box 时再结构化转换为原生 JSON（节点、代理组、规则、DNS、TUN、LAN DNS 入站），混合端口与控制器端口保持不变。转换结果在切换与启动前都会经过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
 
 ## 界面
 
@@ -51,11 +51,27 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **开关独立**：「启用代理内核」（`flclash.main.enabled`）与「启用代理」（`flclash.proxy.enabled`）互不回写，透明代理模式非 `off` 也不代开内核；关闭内核后状态由 `uci.save()` 暂存持久化，按 Save & Apply 再由 `uci.apply()` 生效。
 - **WebUI WAN 开关**：客户端设置 - 访问控制中的「Allow WebUI access from WAN」默认关闭，fw4 input 仅放行 LAN/loopback 访问面板与 API，透明代理关闭时同样生效；开启后 WAN 才可达。UCI apply 经 reload 走独立的 fw4 渲染路径（不占用收敛锁），guard 必定按保存值重建，LAN 路径不受影响。
 - **访问控制**：保存即重建 nft 规则（`reapply` 只重建 ACL 链路）。
-- **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 `proxy-rules.sh sync` 统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。开关或模式切换后经 UCI apply 自动清理旧连接并刷新 dnsmasq 缓存，下挂设备立即按新路径解析与接管。
-- **双内核**：节点 DNS 按订阅隔离，优先使用该订阅自己下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。缓存按激活订阅 ID 分键；没有下发机场 DNS 的订阅不会参与该解析，也不会复用其它订阅学到的地址。mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）；sing-box 在线安装，以 `clash_api` 模式接入。切换前 `sing-box check` 预检，失败自动回滚。
+- **透明代理状态机**：REDIRECT / TPROXY / TUN 三种接管路径由 **Rust 原生规则引擎**（`flclash-api --rules`）统一收敛；硬件流量卸载自动关闭与按原值还原；核心异常退出自动清理残留。开关或模式切换后经 UCI apply 自动清理旧连接并刷新 dnsmasq 缓存，下挂设备立即按新路径解析与接管。
+- **Rust 原生 DNS 兜底**：dnsmasq 不再直接指向内核的 `:1053`，而是指向 Rust DNS Guard（默认 `:1055`）。Guard 把查询转发给内核，内核未启动、重启中或返回 SERVFAIL/REFUSED 时自动改用保存的原生上游，局域网 DNS 不再随内核启停而中断；dnsmasq 同时保留 `strict-order` + 原生上游作为第二层兜底。
+- **双内核**：节点 DNS 按订阅隔离，优先使用该订阅自己下发的 `proxy-server-nameserver`（RFC8484 DoH）解析 AAAA，并对返回的多个地址做 TCP 探活、选真正连得上的 IPv6 写进 sing-box；机场 DoH 不可达时才回退到 mihomo 实际拨号的端点。部分机场只通过私有 DoH 下发可用 IPv6，系统解析器只有被墙的 IPv4，这一步是 sing-box 能出网的关键。缓存按激活订阅 ID 分键；没有下发机场 DNS 的订阅不会参与该解析，也不会复用其它订阅学到的地址。**sing-box（官方 SagerNet Release 静态 musl，1.9 起随包预装并作为默认内核）**；mihomo（官方 MetaCubeX Release 二进制，`amd64 compatible = GOAMD64=v1`、`arm64 = GOARM64=v8.0`，均为静态 musl）保留用于兼容订阅。切换前 `sing-box check` 预检，失败自动回滚。
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
+
+## 版本说明（1.9.0）
+
+`1.9.0` 对照 luci-app-homeproxy 重做运行时：**Shell 状态机整体迁入 Rust**，默认内核切换为 **sing-box**，DNS 增加独立兜底通道，并修复「关闭内核后陈旧规则不清理」。
+
+- **Shell 9.9% → 约 0.1%（运行时）**：`proxy-rules.sh`（1967 行）、`service-core`、`converge.sh`、`proxy-sync`、`runtime-init.sh`、`preflight.sh`、`stop-all.sh`、`singbox-convert.sh`、`core-update.sh`、`geo-update.sh`、`deploy-watchdog.sh` 全部由 `/usr/bin/flclash-api` 的 Rust 子命令实现，原路径只保留 3 行 `exec` 兼容 shim。UCI 读取改为原生解析（不再每次 sync fork 几十次 `uci get`），nft 规则按签名收敛（稳态不再每 20 秒删表重建），`nft -c` 预校验、`flock` 串行化、`/proc` 探活、`ubus` LAN 识别均无 Shell 依赖。
+- **DNS 兜底与回退（修复 DNS 不可用）**：新增 Rust **DNS Guard**（默认监听 `0.0.0.0:1055`，同时绑定 `[::]:1055`，UDP/TCP 双栈）。dnsmasq 只指向 Guard，Guard 先转发内核 DNS；内核未监听、重启中、超时或返回 SERVFAIL/REFUSED 时，自动按顺序重试保存的原生上游（AdGuard/unbound 等存活的本机解析器会保留），最后还有内置 `223.5.5.5/119.29.29.29` 兜底。dnsmasq drop-in 使用 `strict-order`，Guard 整体失效时仍能回退原生上游；即使 Guard 处于 disabled（切换/停止中的旧 drop-in 仍可能把查询送进来）也只跳过内核、继续用原生上游回答，绝不再把局域网打进黑洞。
+- **DNS 接管改为文件驱动**：不再把 `dhcp.@dnsmasq[0].server` / `noresolv` 写进 UCI（旧版本崩溃或恢复配置会留下永久死指针）。停止/回滚只需删除 `/tmp/dnsmasq.d/flclash-dns.conf` 并重启 dnsmasq；升级时自动识别并迁移 1.8.x 的 `dns_saved` 状态。
+- **修复 IPv6 wildcard 探测**：`[::]:1053` 的 wildcard 监听以前被 `netstat | grep 127.0.0.1` 判定为「内核未就绪」，IPv6 策略下 DNS 接管被静默跳过；Rust 侧按 `/proc` 的 wildcard/loopback 地址正确识别。
+- **关闭内核必清陈旧规则**：`service-core stop` 改为**同步**执行 `deactivate → ubus delete → 等待进程退出 → teardown → purge`，若 procd 的 `term_timeout` 内仍未退出，会对**本插件的** core 进程补发 TERM/KILL 后再清理，不再依赖 2 秒后的 detached sync；`sync` 也不再因为「别的代理插件的 mihomo/sing-box 在跑」而提前返回——本插件自己的 `inet flclash`、fwmark 策略路由、DNS drop-in 总是清理，`inet mihomo` / `inet sing-box` / table 2022 / Meta 设备只在确认没有其它内核运行时处理，绝不误杀。
+- **修复 IPv6 DNS/代理接管**：sing-box 的 `dns-in` 以及 redirect/tproxy 入站在 IPv6 接管时改为 `::` 双栈监听（与 HomeProxy 一致）；此前固定 `0.0.0.0` 会让 nft 重定向到 `::1` 的 AAAA 查询与 TCP 无人接收，表现为「开启 IPv6 后部分设备 DNS 卡死 / 网页打不开」。DNS Guard 同样双栈绑定，ACL 模式下被劫持的客户端也改指向 Guard，核心重启期间仍能靠原生上游解析。
+- **默认内核 sing-box**：`core_type` 新装默认 `sing-box`，CI 同时预装官方 sing-box 与 mihomo（均为 GitHub Release 静态 musl + digest/size 校验）；没有订阅时生成最小原生 sing-box 文档（mixed/redir/tproxy/dns-in + clash_api + `default_mark: 333`），内核可以直接启动，不再停在「no usable config」。已有安装保持原 `core_type` 不变，可随时在 LuCI/WebUI 切换；uci-defaults 与 Rust 规则引擎的缺省值都已对齐为 sing-box。
+- **sing-box DNS 增强**：DNS 服务器 `domain_resolver` 改为 1.12+ 的对象格式；国外解析器先 `evaluate`，返回 SERVFAIL/REFUSED 或解析出 CN 地址时自动回退国内解析器，最后 `respond` 结束（对齐 HomeProxy 的 response fallback）；补 `[::]:1053` 监听与 `route.default_domain_resolver`。同时修复最新 sing-box 1.14 的两个启动阻断：`cache_file.flush_interval` 已是未知字段、响应式 DNS 规则必须前置 `evaluate`，并用官方 `sing-box check` 实测通过。
+- **转换/更新也原生**：Clash→sing-box 的 cipher 别名修正与 urltest `idle_timeout` 约束移入 Rust；内核与 Geo/`.srs` 更新改用 reqwest + rustls 下载、进程内 gunzip/tar 解包、sha256 校验与原子替换/回滚，不再依赖 curl/gunzip/tar/find。
+- 新增 Rust 单元测试覆盖：DNS drop-in 顺序与死上游过滤、Guard 主备切换 / 双栈监听 / 关闭状态兜底、SERVFAIL 构造、redirect/tproxy/tun 规则渲染、config.yaml 幂等改写、最小 sing-box 文档与 DNS 响应回退（`cargo test --locked` 共 169 项）。
 
 ## 版本说明（1.8.9）
 
@@ -222,20 +238,23 @@ opkg install ./luci-app-flclash_*.ipk
               ├─ /etc/init.d/flclash（统一 procd 服务：core + api + converge）
               └─ curl(带 0600 secret) → 127.0.0.1:9098/flclash/api/*
                                             └─ flclash-api（Rust/Tokio）
-                                                  ├─► 127.0.0.1:9097 mihomo 官方 CLI 控制器
-                                                  └─► sing-box（clash_api；优先复用每份订阅的 .singbox.json）
+                                                  ├─► 127.0.0.1:9097 sing-box clash_api / mihomo CLI 控制器
+                                                  ├─► Rust rules engine（nft / policy routing / fw4 include）
+                                                  └─► Rust DNS Guard（:1055 → 内核 :1053 / 原生上游兜底）
 
 浏览器 ──► http://<IP>:9098/flclash/        静态 WebUI（可选高级面板，与 LuCI 共享同一后端）
 ```
 
 | 组件 | 安装路径 | 说明 |
 | --- | --- | --- |
-| Go 内核 | `/usr/bin/mihomo` | **官方 MetaCubeX/mihomo Release 二进制**，静态 musl |
-| Rust API 桥 | `/usr/bin/flclash-api` | Rust/Tokio；REST + WS + 静态 WebUI + 原生 HTTPS 出站（rustls/webpki-roots） |
+| sing-box（默认） | `/usr/bin/sing-box` | **官方 SagerNet/sing-box Release 二进制**，静态 musl，随包预装 |
+| mihomo（兼容） | `/usr/bin/mihomo` | **官方 MetaCubeX/mihomo Release 二进制**，静态 musl，随包预装 |
+| Rust 后端 | `/usr/bin/flclash-api` | Rust/Tokio；REST + WS + 静态 WebUI + 原生 HTTPS 出站（rustls/webpki-roots） |
 | procd 服务 | `/etc/init.d/flclash` | 统一服务：`core` / `api` / `converge` 三实例 |
-| 状态机 | `/usr/libexec/flclash/proxy-rules.sh` | REDIRECT / TPROXY / TUN 收敛、ACL、DNS 劫持、offload 守护 |
-| 环境预检 | `/usr/libexec/flclash/preflight.sh` | kmod 探测 / TUN / IPv6 / CA / 时钟 → `/var/run/flclash/preflight.env` |
-| 核心控制 | `/usr/libexec/flclash/service-core` | 供 flclash-api `-init` 使用：只重启 core 实例，不打断 WebUI |
+| 规则/DNS 引擎 | `flclash-api --rules` | REDIRECT / TPROXY / TUN 收敛、ACL、DNS 接管、offload 守护、残留清理（兼容 shim 仍在 `/usr/libexec/flclash/proxy-rules.sh`） |
+| DNS Guard | `flclash-api` 内置 | dnsmasq → `:1055` → 内核 `:1053`；失败自动回退原生上游 |
+| 环境预检 | `flclash-api --rules preflight` | kmod 探测 / TUN / IPv6 / CA / 时钟 → `/var/run/flclash/preflight.env` |
+| 核心控制 | `flclash-api --rules service-core` | 供 `-init` 使用：只重启 core 实例，不打断 WebUI；停止时同步清理 |
 | LuCI | `htdocs/luci-static/resources/`（JS）、`root/usr/share/luci/menu.d/`、`root/usr/share/rpcd/{acl.d,ucode}/` | 原生多视图 + ACL + ubus 对象 |
 | WebUI | `/www/flclash/` | HTML5（与 LuCI 共存的可选面板） |
 | UCI 配置 | `/etc/config/flclash` | 唯一 conffile |
@@ -248,34 +267,35 @@ opkg install ./luci-app-flclash_*.ipk
 | `7892` | `*`（接管时 `allow-lan` 强制开启） | mixed HTTP/SOCKS 代理入口 |
 | `7893` | `*` | 透明代理 TCP REDIRECT 入口 |
 | `7894` | `*` | 透明代理 UDP TPROXY 入口 |
-| `1053` | `*` | 内核 DNS 监听器（dnsmasq 与 nft 劫持目标） |
+| `1053` | `*` | 内核 DNS 监听器（nft 劫持目标） |
+| `1055` | `*` | Rust DNS Guard（dnsmasq 的唯一上游；IPv4/IPv6 双栈，失败回退原生 DNS） |
 | `9098` | `0.0.0.0` | `/flclash/api` 与 `/flclash/` WebUI |
 
-接管生效时 `allow-lan` 被强制为 `true`（REDIRECT 的目的地址是接口地址而非回环）。作为补偿，`fw4 input` 通过 `config include` 永久挂载 **FlClash WAN Proxy Guard**：非 LAN 接口访问 `7892/7893/7894/1053/9098` 直接 reject，避免在 WAN 侧变成开放代理。
+接管生效时 `allow-lan` 被强制为 `true`（REDIRECT 的目的地址是接口地址而非回环）。作为补偿，`fw4 input` 通过 `config include` 永久挂载 **FlClash WAN Proxy Guard**：非 LAN 接口访问 `7892/7893/7894/1053/1055/9098` 直接 reject，避免在 WAN 侧变成开放代理或开放 DNS 解析器。
 
 `9098` 默认对 LAN 开放，但首次安装会自动生成 API secret（0600 文件，绝不写入 UCI）。LuCI 的「Open WebUI」通过 rpcd 颁发短时跳转令牌（tmpfs 0600 文件、上限 64 条、重启即失效），长期密钥不出现在 URL/ubus/ACL 会话中。
 
 ## 透明代理状态机
 
-所有接管状态由 `proxy-rules.sh sync` **统一收敛**：
+所有接管状态由 **Rust 规则引擎**（`flclash-api --rules sync`）**统一收敛**：
 
 ```text
-            ┌─ 内核未运行 ──► 全部拆除（REDIRECT 表 / DNS 劫持 / TUN 残留工件）
-sync() ─────┼─ config.tun.enable=true 且 Meta 设备在线 ──► TUN 模式（原版 mihomo 自管，撤下 REDIRECT 表）
-            ├─ 其余 + UCI wish=1 ──► REDIRECT/TPROXY 模式（LAN 劫持表 + dnsmasq→1053 + 本机 OUTPUT）
+            ┌─ 内核未运行 ──► 全部拆除（REDIRECT 表 / DNS 接管 / 策略路由 / TUN 残留工件）
+sync() ─────┼─ config.tun.enable=true 且 TUN 设备在线 ──► TUN 模式（内核自管，撤下 REDIRECT 表）
+            ├─ 其余 + UCI wish=1 ──► REDIRECT/TPROXY 模式（LAN 劫持表 + dnsmasq→DNS Guard + 本机 OUTPUT）
             └─ 其余 ──► 全部拆除
 ```
 
 | 要点 | 说明 |
 | --- | --- |
 | **统一 procd** | 一个 `init.d/flclash` 三个实例；`reload` 只重启变更的实例（procd 实例哈希比对），改 DNS/端口不会打断 WebUI 的 WebSocket；`service-core` 通过 `ubus service delete instance=core` 实现 core 单独重启 |
-| **TUN 模式** | 官方 mihomo 自带 sing-tun：`auto-route` / `auto-detect-interface`，默认设备名 **Meta**（与残留清理的 `ip link del Meta`、table 2022、ip rule 9000-9010 完全对应）；进入 TUN 失败 15s 后自动回退 REDIRECT |
-| **本机接管** | nft `output` 链把本机非私网 TCP REDIRECT 到 `7893`；内核 socket mark（`routing-mark: 333`）豁免自身出站防环路 |
-| **kmod 探测** | 启动前动态 `modprobe nft_nat / nft_tproxy / tun`（内置模块走 sysfs 识别）；缺失时写 `preflight.env`，proxy-rules 把不可用的模式自动降级（tproxy→redirect→off）并 logger 中文提示 |
+| **TUN 模式** | sing-box 原生 TUN（`auto_route` / `auto_redirect`）或 mihomo sing-tun（默认设备 **Meta**）；进入 TUN 失败 15s 后自动回退 REDIRECT |
+| **本机接管** | nft `output` 链把本机非私网 TCP REDIRECT 到 `7893`；内核 socket mark（`routing-mark: 333` / `route.default_mark: 333`）豁免自身出站防环路 |
+| **kmod 探测** | 启动前动态 `modprobe nft_nat / nft_tproxy / tun`（内置模块走 sysfs 识别）；缺失时写 `preflight.env`，规则引擎把不可用的模式自动降级（tproxy→redirect→off）并输出中文日志 |
 | **IPv6 容错** | 内核 `disable_ipv6=1` 时：预检记录、sing-box 转换器强制 IPv4-only（读 `/proc` 降级）、DNS 劫持不发 v6 规则、`ipv6=off` 策略过滤 AAAA |
 | **硬件卸载** | `flow_offloading(_hw)` / `bridger` 接管期间禁用并快照，停止时按原值精准还原（用户中途手动改过则尊重用户） |
-| **DNS 劫持** | nft 直劫持 `:53 → 1053` + dnsmasq 转发双通道；ACL 非 all 模式不动 dnsmasq（避免未列名单客户端 DNS 泄漏） |
-| **残留清理** | 任何停止路径执行 `stop-all.sh`：UCI wish 清零 → nft/策略路由/Meta 设备清空 → 孤儿进程按 argv 归属清扫（不误杀其他代理插件的内核） |
+| **DNS 接管** | nft 直劫持 `:53 → 1055` + dnsmasq → DNS Guard 双通道（Guard 双栈监听，内核失败即回退原生上游）；ACL 非 all 模式不动 dnsmasq（避免未列名单客户端 DNS 泄漏），但被劫持客户端同样走 Guard，核心重启期间 DNS 不中断 |
+| **残留清理** | 任何停止路径都会同步拆除：UCI wish 清零 → Rust 引擎删除 `inet flclash`、fwmark/策略路由、DNS drop-in、TUN 残留 → 孤儿进程按 argv 归属清扫（不误杀其他代理插件的内核） |
 
 状态落在三处：UCI `flclash.proxy.mode`（用户期望）、`/tmp/flclash-proxy.state`（`on` / `tun` / `off`，收敛结果）、nft 规则本身。
 
@@ -289,7 +309,7 @@ sync() ─────┼─ config.tun.enable=true 且 Meta 设备在线 ──
 | 段 | 选项 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `main` | `enabled` | `0` | 代理内核总开关（开机不自启，WebUI/LuCI 控制） |
-| `main` | `core_type` | `mihomo` | `mihomo`（官方 MetaCubeX）/ `sing-box` |
+| `main` | `core_type` | `sing-box` | `sing-box`（默认，官方 SagerNet）/ `mihomo`（兼容） |
 | `main` | `core_mode` | `cli` | 1.6 起恒为 `cli`（旧 `ipc` 由 uci-defaults 迁移） |
 | `main` | `config_file` | `/etc/flclash/config.yaml` | mihomo 配置路径 |
 | `main` | `external_controller` | `127.0.0.1:9097` | 控制器监听地址 |
@@ -308,7 +328,8 @@ sync() ─────┼─ config.tun.enable=true 且 Meta 设备在线 ──
 | `proxy` | `auto_disable_offload` | `1` | 接管期间禁用硬件卸载 |
 | `proxy` | `dns_port` / `redir_port` / `tproxy_port` / `routing_mark` | 1053/7893/7894/333 | 运行时端口与 fwmark |
 | `dns` | `split` | `1` | 分流总开关（0 = 完全保留订阅/自定义 dns: 块） |
-| `dns` | `mode` | `fake-ip` | `fake-ip` / `redir-host` / `mixed` |
+| `dns` | `mode` | `redir-host` | `fake-ip` / `redir-host` / `mixed` |
+| `dns` | `guard_port` / `guard_listen` | `1055` / 空 | Rust DNS Guard 监听；空 = `0.0.0.0:<guard_port>` |
 | `dns` | `domestic_dns` / `foreign_dns` / `bootstrap_dns` | 阿里/腾讯/Cloudflare | 分流解析列表（enforce_invariants 的真源） |
 | `dns` | `direct_dns` / `proxy_dns` | 空 | 直连 / 节点域名专用解析 |
 | `api` | `listen` | `0.0.0.0:9098` | API/WebUI 监听 |
@@ -358,15 +379,15 @@ LuCI 五视图全部通过 ubus 对象 `flclash`（`root/usr/share/rpcd/ucode/lu
 ### 内核（官方二进制，不再自行编译）
 
 ```bash
-./scripts/build-core.sh [output-dir]        # 下载 MetaCubeX/mihomo latest + digest 校验 → root/usr/bin/mihomo
-./scripts/build-core.sh --build [src] [out] # 可选：从源码编译（GOAMD64=v1 / GOARM64=v8.0 / GOARM=7 / GOMIPS=softfloat、-trimpath、with_gvisor）
+./scripts/build-core.sh [output-dir]        # 下载 sing-box + mihomo latest（digest 校验）→ root/usr/bin/{sing-box,mihomo}
+./scripts/build-core.sh --build [src] [out] # 可选：从源码编译 mihomo（GOAMD64=v1 / GOARM64=v8.0 / GOARM=7 / GOMIPS=softfloat、-trimpath、with_gvisor）
 ./scripts/verify-core.sh [dir]              # 静态性 / 无 INTERP / 无 NEEDED / 架构校验
 ```
 
-### Rust 桥（官方 Rust SDK）
+### Rust 后端与原生引擎（官方 Rust SDK）
 
 ```bash
-cd flclash-api && cargo test --locked       # 116 项单元/集成测试
+cd flclash-api && cargo test --locked       # 169 项单元/集成测试（含 rules / dnsguard / singbox DNS 兜底）
 cargo build --release --locked --target aarch64-unknown-linux-musl --bins
 ```
 
@@ -378,7 +399,7 @@ cargo build --release --locked --target aarch64-unknown-linux-musl --bins
 binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
 ```
 
-- **binaries**：rustup 官方 SDK 编译 `flclash-api`（`cargo test --locked` + ELF/静态/架构闸门）；mihomo 直接取 MetaCubeX 官方 Release 资产并用 GitHub API 的 asset `digest` 校验（`amd64-compatible` = GOAMD64=v1）。
+- **binaries**：rustup 官方 SDK 编译 `flclash-api`（`cargo test --locked` + ELF/静态/架构闸门）；sing-box 与 mihomo 直接取各自官方 Release 资产并用 GitHub API 的 asset `digest` 校验（mihomo `amd64-compatible` = GOAMD64=v1），两者都随包预装。
 - **package**（10 组并行）：
 
 | 格式 | 发行版 | 架构 |
@@ -390,7 +411,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.8.9`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.9.0`）。
 
 ### 密钥扫描（gitleaks）
 
@@ -417,13 +438,13 @@ git config core.hooksPath .githooks                                  # 启用提
 | Geo 规则集 `.srs` | fastly.jsdelivr.net → gcore.jsdelivr.net → ghfast/gh-proxy(raw) → cdn.jsdelivr.net | 设备实测 2 秒下完 CN 对，`sing-box rule-set match` 校验后才替换 |
 | 自建镜像 | `uci set flclash.update.mirror=https://.../` | 前缀拼在完整 URL 前，优先级最高；Geo 另有 `flclash.update.geo_mirror` |
 
-`build-apk.yml` 里 `mihomo` 由 CI 下载并**随包预装**（`root/usr/bin/mihomo`，release 的 `digest` 校验；直连失败会自动换 ghfast / gh-proxy 重试），设备端不需要联网拉内核。
+`build-apk.yml` 里 `sing-box` 与 `mihomo` 都由 CI 下载并**随包预装**（`root/usr/bin/{sing-box,mihomo}`，release 的 `digest` 校验；直连失败会自动换 ghfast / gh-proxy 重试），设备端不需要联网拉内核。设备端的 `flclash-api --core-update` / `--geo-update` 也用同一套镜像链，但改为 Rust + rustls 原生下载。
 
 ## 兼容性与限制
 
 - **固件**：OpenWrt **23.05.x / 24.10.x**（`.ipk`）、**25.12.x / SNAPSHOT**（`.apk`）、ImmortalWrt **25.12.2 / SNAPSHOT**（`.apk`）。
 - **架构**：`aarch64_cortex-a53` 与 `x86_64`（官方内核资产：GOARM64=v8.0 / GOAMD64=v1，老旧 Atom 无 AVX2 不会 `Illegal instruction`）。
-- **静态二进制**：`mihomo`（官方）与 `flclash-api`（rustup musl）均无 `INTERP`、无 NEEDED；`flclash-api` 内置 rustls + webpki-roots，HTTPS 出站不依赖系统 CA；`flclash-core-bridge` 自 1.6 起不再随包发布（官方 CLI 内核无需 IPC 宿主）。
+- **静态二进制**：`sing-box`、`mihomo`（官方）与 `flclash-api`（rustup musl）均无 `INTERP`、无 NEEDED；`flclash-api` 内置 rustls + webpki-roots，HTTPS 出站不依赖系统 CA；`flclash-core-bridge` 自 1.6 起不再随包发布（官方 CLI 内核无需 IPC 宿主）。
 - **内核依赖**：`kmod-nft-nat` / `kmod-nft-tproxy` / `kmod-tun` 刻意不写为硬依赖（内核 ABI 哈希差异会导致 snapshot 安装失败），改为启动前动态 `modprobe` + 能力降级。
 - **Flash 保护**：Fake-IP 缓存 `cache.db` 符号链接到 `/var/run/flclash`（tmpfs），sing-box 缓存固定 `/tmp`；`/etc/flclash` 只有配置 / 订阅 / 密钥（0600/0700）。
 - **内存控制**：按 `/proc/meminfo` 自动注入 `GOMEMLIMIT`/`GOGC`，LuCI 高级页可覆盖。
@@ -435,64 +456,73 @@ git config core.hooksPath .githooks                                  # 启用提
 
 | 检查 | 方式 | 结果 |
 | --- | --- | --- |
-| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **116 通过 / 0 失败** |
+| Rust 单元测试 | `cd flclash-api && cargo test --locked`（Linux/WSL） | **169 通过 / 0 失败** |
 | LuCI JS 语法 | `node --check` 六个视图 | 全部通过 |
-| POSIX/ash 语法 | busybox ash `sh -n`（实机 ImmortalWrt SNAPSHOT） | 10 个脚本全部通过 |
+| POSIX/ash 语法 | busybox ash `sh -n`（实机 ImmortalWrt SNAPSHOT） | init / uci-defaults / hotplug / 兼容 shim 全部通过 |
 | ucode 编译 | 实机 `ucode` 编译 `luci.flclash` | 通过（含运行期 const 修复） |
 | CI workflow | YAML 解析 | 5 jobs / 10 组矩阵 |
-| 二进制闸门 | CI binaries/package | ELF / 静态 / 无 `INTERP` / 架构匹配 / 每组合恰好 1 个包 |
+| 二进制闸门 | CI binaries/package | ELF / 静态 / 无 `INTERP` / 架构匹配 / sing-box+mihomo+flclash-api 三进程文件 |
 
 ### 实机验证步骤（ImmortalWrt SNAPSHOT · mediatek/filogic · 内核 6.18.60 · aarch64_cortex-a53 实测环境）
 
 ```sh
 # 0) 安装与依赖自检
 apk add --allow-untrusted ./luci-app-flclash_*.apk
-/usr/libexec/flclash/preflight.sh && cat /var/run/flclash/preflight.env
+/usr/bin/flclash-api --rules preflight && cat /var/run/flclash/preflight.env
 
 # 1) 服务三实例就位（core 是否运行取决于 flclash.main.enabled）
 ubus call service list '{"name":"flclash"}' | jsonfilter -e '@.flclash.instances'
 
-# 2) 启动内核并确认官方 mihomo 生效
+# 2) 启动内核并确认默认 sing-box 生效
+uci get flclash.main.core_type                                  # sing-box
 uci set flclash.main.enabled='1'; uci commit flclash
 /etc/init.d/flclash reload
-netstat -lntup | grep -E ':9097|:9098'          # 控制器与 API
+netstat -lntup | grep -E ':9097|:9098|:1053|:1055'             # 控制器 / API / 内核 DNS / DNS Guard
 ubus call flclash get_status | jsonfilter -e '@.core_version'
 
 # 3) 透明代理三态（redirect / tproxy / tun 各验证一轮）
 uci set flclash.proxy.mode='redirect'; /etc/init.d/flclash reload
 nft list table inet flclash | grep -E 'iifname|redirect to'   # br-lan 53→1053、TCP→7893
 cat /tmp/flclash-proxy.state                                   # on
+dig @192.168.1.1 example.com +short                           # 经 DNS Guard 正常解析
 uci set flclash.proxy.mode='tproxy'; /etc/init.d/flclash reload
 nft list table inet flclash | grep -E 'tproxy'                 # UDP TPROXY 7894 + mark 0x162
 uci set flclash.proxy.mode='tun'; /etc/init.d/flclash reload
-ip link show Meta                                              # 官方 mihomo 默认 TUN 设备名
-cat /tmp/flclash-proxy.state                                   # tun（失败会自动回退 on 并 logger 提示）
+ip link show | grep -E 'Meta|sing-box|singtun'                 # sing-box/mihomo 各自的 TUN 设备
+cat /tmp/flclash-proxy.state                                   # tun（失败会自动回退 on 并输出日志）
 
-# 4) IPv6 三种策略（proxy / off / direct）与内核禁用 IPv6 场景
+# 4) 内核停止后的 DNS 兜底与残留清理
+/etc/init.d/flclash stop
+dig @192.168.1.1 example.com +short                           # 内核停止后仍由原生上游解析
+nft list tables | grep flclash || echo OK                     # 无 flclash 表
+ip rule | grep -c 2022                                        # 0
+
+# 5) IPv6 三种策略（proxy / off / direct）与内核禁用 IPv6 场景
 sysctl -w net.ipv6.conf.all.disable_ipv6=1   # 重启内核后 get_status.health.ipv6_disabled=true，转换器自动 IPv4-only
 
-# 5) ACL 与绕过（allow 白名单 / block 黑名单 / bypass_cidr）
+# 6) ACL 与绕过（allow 白名单 / block 黑名单 / bypass_cidr）
 uci set flclash.proxy.acl_mode='allow'; uci add_list flclash.proxy.acl_ip='192.168.1.0/24'; uci commit flclash   # 改成你的 LAN 网段
-/usr/libexec/flclash/proxy-rules.sh reapply && nft list table inet flclash | grep -c 'ip saddr'
+/usr/bin/flclash-api --rules reapply && nft list table inet flclash | grep -c 'ip saddr'
 
-# 6) 硬件卸载还原
+# 7) 硬件卸载还原
 uci get firewall.@defaults[0].flow_offloading          # 接管前值（如 1）
 # 接管期间变为 0，停止后按 saved_offload 精准还原；bridger 同理
 
-# 7) 低内存档位（LuCI 高级页或 UCI）
+# 8) 低内存档位（LuCI 高级页或 UCI）
 uci set flclash.main.mem_limit='128MiB'; uci set flclash.main.gc_percent='50'; uci commit flclash
-/etc/init.d/flclash reload && cat /proc/$(pgrep mihomo)/limits | grep Max   # 与 GOMEMLIMIT 由内核自读
+/etc/init.d/flclash reload && cat /proc/$(pgrep sing-box)/limits | grep Max   # GOMEMLIMIT 只对 Go 内核生效
 
-# 8) sing-box 切换与回滚（未安装时提示在线更新；check 失败不改 UCI）
+# 9) sing-box/mihomo 切换与回滚（check 失败不改 UCI）
+ubus call flclash switch_core '{"core":"mihomo"}'
 ubus call flclash switch_core '{"core":"sing-box"}'
 
-# 9) 异常停止零残留
-/usr/libexec/flclash/stop-all.sh
+# 10) 异常停止零残留
+/usr/bin/flclash-api --rules stop-all
 nft list tables | grep -E 'flclash|mihomo' || echo OK   # 无表
 ip rule | grep -c 2022                                   # 0
 ip link show Meta 2>&1 | grep -q 'does not exist' && echo OK
 
-# 10) sysupgrade 保留
+# 11) sysupgrade 保留
 cat /lib/upgrade/keep.d/luci-app-flclash                 # config + profiles + api.secret
 ```
 
@@ -503,21 +533,21 @@ cat /lib/upgrade/keep.d/luci-app-flclash                 # config + profiles + a
 ```text
 .
 ├── .github/workflows/build-apk.yml   # binaries → package(10) → release
-├── flclash-api/                      # Rust crate（REST/WS 桥；bridge 二进制保留源码不再发布）
+├── flclash-api/                      # Rust crate（REST/WS 桥 + 原生规则/DNS 引擎 + 更新器）
 ├── luci-app-flclash/                 # 唯一 BuildPackage（luci.mk，ipk/apk 双格式）
 │   ├── Makefile
 │   ├── htdocs/luci-static/resources/ # flclash.js 公共模块 + view/flclash/{client,profiles,node,advanced,status}.js
 │   ├── po/{templates,zh_Hans}/       # 284 条 i18n（zh_Hans 全译）
-│   └── root/                         # etc(config/init.d/uci-defaults/capabilities/hotplug) + usr(libexec/luci/rpcd/ucode) + lib/upgrade + www/flclash（HTML5 面板）
-└── scripts/                          # build-core.sh（官方内核获取）+ verify-core.sh
+│   └── root/                         # etc(config/init.d/uci-defaults/capabilities/hotplug) + usr(libexec shim/luci/rpcd/ucode) + lib/upgrade + www/flclash（HTML5 面板）
+└── scripts/                          # build-core.sh（sing-box + mihomo 官方内核获取）+ verify-core.sh
 ```
 
 ## 许可证与致谢
 
 - 本项目：**GPL-3.0-only**，见 [LICENSE](LICENSE)。
-- 内核：[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)（官方 Release 二进制）。
-- 备选内核与转换目标：[SagerNet/sing-box](https://github.com/SagerNet/sing-box)。
-- LuCI 架构参照：[luci-app-homeproxy](https://github.com/ImmortalWrt/homeproxy)。
+- 默认内核：[SagerNet/sing-box](https://github.com/SagerNet/sing-box)（官方 Release 二进制）。
+- 兼容内核：[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)（官方 Release 二进制）。
+- LuCI 架构参照：[luci-app-homeproxy](https://github.com/ImmortalWrt/homeproxy)（DNS 兜底/回退策略亦对照其 evaluate + response fallback）。
 - WebUI 参考：[Vialibrex/FlClash](https://github.com/Vialibrex/FlClash)。
 
 > 本项目不收集订阅或设备凭据。出口 IP 归属展示会向 `www.cloudflare.com` 等公共 IP 服务发起查询（暴露当前出口 IP）；其余数据仅保存在设备本地。

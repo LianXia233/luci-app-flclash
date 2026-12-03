@@ -1,33 +1,3 @@
 #!/bin/sh
-# Debounced proxy convergence called by the procd interface trigger and by
-# hotplug.d. A single flock serialises concurrent WAN/LAN events; the loser
-# exits immediately instead of queueing a burst of nft rebuilds.
-
-RULES=/usr/libexec/flclash/proxy-rules.sh
-LOCK=/var/lock/flclash-sync.lock
-
-[ -x "$RULES" ] || exit 0
-mkdir -p /var/lock 2>/dev/null
-
-if command -v flock >/dev/null 2>&1; then
-	(
-		flock -n 9 || exit 0
-		"$RULES" sync >/dev/null 2>&1
-	) 9>"$LOCK"
-else
-	# busybox without flock: `mkdir` is atomic, so it is used as the lock. The
-	# age of a stale lock is derived from the recorded pid, not from
-	# `date -r` (not every busybox build supports it) and not from the
-	# directory mtime (which a `rm -rf` + `mkdir` race can leave stale).
-	if ! mkdir "$LOCK.d" 2>/dev/null; then
-		oldpid=$(cat "$LOCK.d/pid" 2>/dev/null)
-		if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
-			exit 0
-		fi
-		rm -rf "$LOCK.d" 2>/dev/null
-		mkdir "$LOCK.d" 2>/dev/null || exit 0
-	fi
-	echo $$ > "$LOCK.d/pid" 2>/dev/null
-	"$RULES" sync >/dev/null 2>&1
-	rm -rf "$LOCK.d" 2>/dev/null
-fi
+# Compatibility shim (1.9.0+): debounced interface sync is implemented in Rust.
+exec /usr/bin/flclash-api --rules proxy-sync

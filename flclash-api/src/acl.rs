@@ -1,6 +1,6 @@
 //! LAN ACL for transparent proxy (Nikki-style client allow/block lists).
 //!
-//! Storage is UCI (`flclash.proxy`), which proxy-rules.sh reads directly when
+//! Storage is UCI (`flclash.proxy`), which the Rust rules engine reads directly when
 //! it renders nftables rules. This module owns validation so nothing
 //! invalid ever reaches the firewall scripts, and mirrors the exact same
 //! rules in shell (`valid_ip_or_cidr` / `valid_mac` / `valid_port`).

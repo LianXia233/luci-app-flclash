@@ -71,7 +71,7 @@ function serviceStrip(status, container, controller) {
 				_('Takeover: %s').format(takeoverText(takeover))),
 			E('span', { 'class': 'flclash-v', 'style': 'margin-left:4px' },
 				_('%s %s · mixed %s').format(
-					(s && s.core_type) || 'mihomo',
+					(s && s.core_type) || 'sing-box',
 					(s && s.core_version) || '—',
 					(s && s.mixed_port) || 7892)),
 			E('span', { 'class': 'flclash-fill' }),
@@ -483,10 +483,10 @@ return view.extend({
 		};
 
 		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
-			_('mihomo ships with the package; sing-box is downloaded from the status page.'));
-		o.value('mihomo', 'mihomo');
+			_('Both cores ship with the package; sing-box is the default.'));
 		o.value('sing-box', 'sing-box');
-		o.default = 'mihomo';
+		o.value('mihomo', 'mihomo');
+		o.default = 'sing-box';
 		o.rmempty = false;
 		o.write = function (section_id, value) {
 			this.super('write', [ section_id, value ]);

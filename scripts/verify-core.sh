@@ -49,6 +49,20 @@ for f in "$DIR"/mihomo "$DIR"/mihomo-*; do
   fi
 done
 
+for f in "$DIR"/sing-box; do
+  [ -e "$f" ] || continue
+  echo "-- $(basename "$f") --"
+  file "$f"
+  check "ELF executable" sh -c "file '$f' | grep -q 'ELF'"
+  check "statically linked" sh -c "! file '$f' | grep -q 'dynamically linked'"
+  check "stripped (no symbols)" sh -c "file '$f' | grep -q 'stripped'"
+  if command -v readelf >/dev/null 2>&1; then
+    check "no INTERP segment" sh -c "! readelf -l '$f' 2>/dev/null | grep -q INTERP"
+    check "no NEEDED libs" sh -c "! readelf -d '$f' 2>/dev/null | grep -q NEEDED"
+  fi
+  check "runs (version)" sh -c "'$f' version | grep -q 'sing-box version'"
+done
+
 echo
 if [ "$FAIL" -eq 0 ]; then
   echo "RESULT: all checks passed"

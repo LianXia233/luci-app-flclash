@@ -348,7 +348,7 @@ pub async fn save_config(
     if result.is_ok() {
         // enforce_invariants() re-inserts mixed-port from UCI on every save.
         // Without mirroring the WebUI value back to UCI the user's new port
-        // was silently reverted (and proxy-rules.sh's fw4 guard kept using the
+        // was silently reverted (and the rules engine's fw4 guard kept using the
         // old port). Do it before the invariant pass.
         if let Some(port) = parse_i64(patch, "mixedPort") {
             if port > 0 {
@@ -468,13 +468,9 @@ pub async fn save_config(
         }
         if let Some(mode) = &mode {
             let action = if mode == "off" { "stop" } else { "start" };
-            let output = crate::ctrl::run_command_timeout(
-                "/usr/libexec/flclash/proxy-rules.sh",
-                &[action],
-                std::time::Duration::from_secs(30),
-            )
-            .await
-            .map_err(|e| format!("proxy-rules.sh {}: {}", action, e))?;
+            let output = crate::ctrl::rules_action(action, std::time::Duration::from_secs(30))
+                .await
+                .map_err(|e| format!("rules {action}: {e}"))?;
             if !output.status.success() {
                 return Err(format!(
                     "透明代理{}失败",
@@ -484,12 +480,7 @@ pub async fn save_config(
         } else if proxy_touched && uci_get_key("flclash.proxy.mode") != "off" {
             // IPv6/QUIC change on a live proxy: rebuild rules, do not start a
             // stopped core as a side effect.
-            let _ = crate::ctrl::run_command_timeout(
-                "/usr/libexec/flclash/proxy-rules.sh",
-                &["sync"],
-                std::time::Duration::from_secs(30),
-            )
-            .await;
+            let _ = crate::ctrl::rules_action("sync", std::time::Duration::from_secs(30)).await;
         }
         // The IPv6 policy is written into config.yaml by prepare_config (top
         // level + dns.ipv6). sing-box bakes both into DNS strategy and the TUN
@@ -1034,7 +1025,17 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
         root.insert("dns".into(), Value::Object(serde_json::Map::new()));
     }
     if let Some(dns) = root.get_mut("dns").and_then(|v| v.as_object_mut()) {
-        dns.insert("listen".into(), Value::String("0.0.0.0:1053".into()));
+        // Match the listener family to the takeover policy: in IPv6 proxy mode
+        // the nft redirect also sends IPv6 :53 to this port, so a v4-only bind
+        // made every IPv6 lookup hang until the core restarted.
+        dns.insert(
+            "listen".into(),
+            Value::String(if ipv6 == "proxy" {
+                "[::]:1053".into()
+            } else {
+                "0.0.0.0:1053".into()
+            }),
+        );
         dns.insert("ipv6".into(), Value::Bool(ipv6 != "off"));
         if uci_get_key("flclash.dns.split") != "0"
             && uci_get_key("flclash.proxy.split_dns") != "0"
@@ -1094,10 +1095,14 @@ fn render_dns_block(patch: &Value, current: &CoreConfigView) -> Option<String> {
     let mut out = String::from("dns:\n");
     let enable = dns.get("enable").and_then(|v| v.as_bool()).unwrap_or(true);
     out.push_str(&format!("  enable: {}\n", yaml_bool(enable)));
-    // The LAN transparent-proxy takeover hijacks port 53 to 1053 (see
-    // proxy-rules.sh). Emit a DNS listener unconditionally so rewriting the
+    // The LAN transparent-proxy takeover hijacks port 53 to 1053 (see the
+    // Rust rules engine). Emit a DNS listener unconditionally so rewriting the
     // dns block from the WebUI never drops it and breaks DNS for LAN clients.
-    out.push_str("  listen: 0.0.0.0:1053\n");
+    if runtime_ipv6() == "proxy" {
+        out.push_str("  listen: \"[::]:1053\"\n");
+    } else {
+        out.push_str("  listen: \"0.0.0.0:1053\"\n");
+    }
     let mode = dns
         .get("enhanced-mode")
         .and_then(|v| v.as_str())
@@ -1918,7 +1923,9 @@ rules:
     fn invariants_create_dns_block_when_subscription_omits_it() {
         let out = enforce_invariants("proxies: []\nrules:\n  - MATCH,DIRECT\n").unwrap();
         let doc: Value = serde_yaml::from_str(&out).unwrap();
-        assert_eq!(doc["dns"]["listen"], "0.0.0.0:1053");
+        // The listener family follows the IPv6 policy (proxy → dual-stack).
+        let listen = doc["dns"]["listen"].as_str().unwrap();
+        assert!(listen == "0.0.0.0:1053" || listen == "[::]:1053", "{listen}");
         assert!(!doc["dns"]["nameserver"].as_array().unwrap().is_empty());
         assert!(!doc["dns"]["fallback"].as_array().unwrap().is_empty());
         assert!(doc["dns"]["nameserver-policy"]["geosite:cn"].is_array());

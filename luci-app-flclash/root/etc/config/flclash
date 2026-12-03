@@ -9,7 +9,9 @@ config flclash 'main'
 	# Master switch for the proxy core instance of /etc/init.d/flclash.
 	# 0 keeps the core stopped at boot (the LuCI/WebUI toggle starts it).
 	option enabled '0'
-	option core_type 'mihomo'
+	# sing-box is the default core since 1.9.0. Both binaries ship in the
+	# package; mihomo remains available for subscriptions that need it.
+	option core_type 'sing-box'
 	# mihomo: cli (official MetaCubeX build, always cli since 1.6). The legacy
 	# 'ipc' value is migrated to cli by uci-defaults on upgrade.
 	option core_mode 'cli'
@@ -26,7 +28,7 @@ config flclash 'main'
 	option tun_name ''
 	# TUN stack: mixed (gvisor+system) | gvisor | system
 	option tun_stack 'mixed'
-	# Empty = auto-detect from /proc/meminfo (see runtime-init.sh).
+	# Empty = auto-detect from /proc/meminfo (Rust --rules runtime-init).
 	option mem_limit ''
 	option gc_percent ''
 
@@ -62,7 +64,7 @@ config flclash 'proxy'
 	# list bypass_port '25'
 	option local_takeover '1'
 	option auto_disable_offload '1'
-	# Runtime knobs consumed by proxy-rules.sh / the core bridge.
+	# Runtime knobs consumed by the Rust rules engine (/usr/bin/flclash-api --rules).
 	option dns_port '1053'
 	option redir_port '7893'
 	option tproxy_port '7894'
@@ -92,6 +94,10 @@ config flclash 'dns'
 	# list proxy_dns 'https://223.5.5.5/dns-query'
 	option fake_ip_range '198.18.0.1/16'
 	# list fake_ip_filter '*.lan'
+	# Rust DNS failover guard: dnsmasq points here, the guard forwards to the
+	# core and falls back to the native upstreams when the core is down.
+	option guard_port '1055'
+	# option guard_listen '0.0.0.0:1055'
 
 config flclash 'api'
 	option enabled '1'

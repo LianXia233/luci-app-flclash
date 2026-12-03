@@ -4,9 +4,9 @@
 # FlClash — unified procd service (1.6+).
 #
 # One init script owns every process of the stack:
-#   core     official MetaCubeX/mihomo (CLI) or sing-box
-#   api      flclash-api (REST/WS backend + static WebUI)
-#   converge proxy-rules.sh reconciler (replaces the polling watchdog)
+#   core     official SagerNet/sing-box (default) or MetaCubeX/mihomo (CLI)
+#   api      flclash-api (REST/WS backend + static WebUI + DNS guard)
+#   converge Rust rules-engine reconciler (`flclash-api --rules converge`)
 #
 # Boot policy: flclash-api always starts (the WebUI backend is the control
 # plane); the proxy core starts only when flclash.main.enabled=1, so an
@@ -187,7 +187,7 @@ start_service() {
 
 	config_get_bool core_enabled main enabled 0
 	config_get_bool api_enabled api enabled 1
-	config_get core_type main core_type mihomo
+	config_get core_type main core_type sing-box
 	config_get core_mode main core_mode ipc
 	config_get config_file main config_file "$DATA_DIR/config.yaml"
 	config_get controller main external_controller '127.0.0.1:9097'
@@ -288,6 +288,25 @@ start_service() {
 						logger -t flclash "sing-box rejected prebuilt config: $(tail -n 3 "$sb_check" 2>/dev/null | tr '\n' ' ')"
 					fi
 				fi
+				# Fresh install without a subscription: config.yaml has no
+				# proxies. Emit the native minimal document instead of
+				# converting a bare direct YAML: it carries the LAN DNS
+				# listener, default_mark and clash_api that the takeover needs.
+				if [ "$sb_used_base" = "0" ] \
+					&& [ ! -s "$sb_base" ] \
+					&& ! grep -q '^proxies:' "$config_file" 2>/dev/null \
+					&& [ -x /usr/bin/flclash-api ]; then
+					local mport
+					mport=$(config_get_default main mixed_port 7892)
+					/usr/bin/flclash-api --singbox-minimal "$sb_candidate" \
+						"$controller" "$mport" "$(config_get_default main mode rule)" >/dev/null 2>&1
+					if [ -s "$sb_candidate" ] && ENABLE_DEPRECATED_LEGACY_RULE_SET_DOWNLOAD_DETOUR=true \
+						/usr/bin/sing-box check -c "$sb_candidate" >"$sb_check" 2>&1; then
+						sb_used_base=1
+					else
+						rm -f "$sb_candidate"
+					fi
+				fi
 				if [ "$sb_used_base" = "0" ]; then
 					if [ -x /usr/libexec/flclash/singbox-convert.sh ] \
 						&& /usr/libexec/flclash/singbox-convert.sh "$config_file" "$sb_candidate" >/dev/null 2>&1 \
@@ -312,8 +331,8 @@ start_service() {
 					return 0
 				fi
 				chmod 0600 "$sb_config" 2>/dev/null
-				# proxy-rules.sh reads the DNS listener from this path; publish
-				# it at boot too, not only after an API apply/switch.
+				# The Rust rules engine reads the DNS listener from this path;
+				# publish it at boot too, not only after an API apply/switch.
 				cp -f "$sb_config" /tmp/flclash-singbox.json 2>/dev/null || true
 				chmod 0600 /tmp/flclash-singbox.json 2>/dev/null || true
 				local quic_gso_env=""
@@ -424,7 +443,7 @@ stop_service() {
 		"$PROXY_RULES" purge >/dev/null 2>&1
 	fi
 	# The ring stays in tmpfs; no persistent snapshot is written on stop.
-	rm -f "$RUN_DIR/core.sock" "$RUN_DIR/singbox.json" "$RUN_DIR/singbox.json.new"
+	rm -f "$RUN_DIR/core.sock" "$RUN_DIR/singbox.json" "$RUN_DIR/singbox.json.new" /tmp/flclash-singbox.json
 }
 
 service_triggers() {
@@ -454,7 +473,8 @@ reload_service() {
 	FLCLASH_RELOAD=1 start
 	# `procd` keeps unchanged instances alive across a reload. When the boot
 	# switch was just turned off, delete the core instance explicitly; the
-	# service-core helper also deactivates rules and schedules the cleanup.
+	# service-core helper tears down rules/DNS synchronously and purges every
+	# owned artifact before returning.
 	if [ "$core_enabled" != "1" ] && [ -x /usr/libexec/flclash/service-core ]; then
 		/usr/libexec/flclash/service-core stop >/dev/null 2>&1
 	fi

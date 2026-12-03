@@ -167,7 +167,7 @@ pub fn validate(yaml: &str) -> (Vec<String>, Vec<String>) {
         if let Some(value) = map.get(key) {
             match value.as_i64() {
                 // 0 is legal: mihomo treats it as "listener disabled", and
-                // proxy-rules.sh itself rewrites a duplicate `port:` to 0.
+                // the rules engine itself rewrites a duplicate `port:` to 0.
                 Some(port) if (0..=65535).contains(&port) => {}
                 Some(port) => errors.push(format!("{} 端口超出范围: {}", key, port)),
                 None => errors.push(format!("{} 必须是整数", key)),

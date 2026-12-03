@@ -12,7 +12,7 @@
 //!     (ss/ssr/vmess/vless/trojan/hysteria/hysteria2/tuic/socks5/http);
 //!   - proxy-groups become selector/urltest (relay is best-effort via chain);
 //!   - Clash rules -> route rules, fake-ip DNS -> sing-box fakeip, TUN -> tun;
-//!   - the core also serves the LAN DNS listener that `proxy-rules.sh` hijacks
+//!   - the core also serves the LAN DNS listener that the Rust rules engine
 //!     to port 1053 (a `direct` inbound + `hijack-dns` route action), so DNS
 //!     and fake-ip behave the same as under mihomo;
 //!   - `route.default_mark` mirrors mihomo's `routing-mark: 333`, which lets
@@ -34,7 +34,7 @@ const GEO_DIR: &str = "/etc/flclash";
 /// mihomo `routing-mark` / nft CORE_MARK (0x14d). Emitted as `route.default_mark`.
 const ROUTE_MARK: u64 = 333;
 const DNS_PORT_DEFAULT: u16 = 1053;
-/// LAN DNS listener inside the core; `proxy-rules.sh` hijacks client :53 here.
+/// LAN DNS listener inside the core; the Rust rules engine hijacks client :53 here.
 const DNS_INBOUND_TAG: &str = "dns-in";
 
 // ------------------------------------------------------------- yaml helpers
@@ -1373,8 +1373,10 @@ fn dns_server_tagged(addr: &str, tag: &str, bootstrap: &str, detour: Option<&str
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    if !is_ip(&host) {
-        s["domain_resolver"] = json!(bootstrap);
+    if !is_ip(&host) && !bootstrap.is_empty() {
+        // sing-box 1.12+ takes a DomainResolveOptions object here; a bare
+        // string is the legacy form and emits a deprecation warning.
+        s["domain_resolver"] = json!({"server": bootstrap});
     }
     if let Some(detour) = detour {
         s["detour"] = json!(detour);
@@ -1395,16 +1397,21 @@ fn dns_enabled(y: &Y) -> bool {
     ybool_opt(dns, "enable").unwrap_or(true) && ybool_opt(dns, "enabled").unwrap_or(true)
 }
 
-fn dns_listen(y: &Y, allow_lan: bool) -> (String, u16) {
+fn dns_listen(y: &Y, allow_lan: bool, ipv6: bool) -> (String, u16) {
     let raw = y
         .get("dns")
         .and_then(|dns| ystr(dns, "listen"))
         .unwrap_or_default();
     let (host, port) = split_host_port_str(&raw);
     let port = port.filter(|p| *p > 0).unwrap_or(DNS_PORT_DEFAULT);
+    // Match the nft redirect: with IPv6 interception enabled the hijack also
+    // sends AAAA/`::1` queries here, so a v4-only bind silently black-holed
+    // every IPv6 lookup. "::" is a dual-stack wildcard on Linux and is what
+    // HomeProxy uses for the same inbound.
+    let wildcard = if ipv6 { "::" } else { "0.0.0.0" };
     let host = if host.is_empty() || host == "0.0.0.0" || host == "::" || host == "[::]" {
         if allow_lan {
-            "0.0.0.0".to_string()
+            wildcard.to_string()
         } else {
             "127.0.0.1".to_string()
         }
@@ -1647,6 +1654,39 @@ fn dns_object(
         }));
     }
 
+    // 8) Upstream fallback. sing-box requires a preceding `evaluate` action
+    //    before response-based matching, so the foreign resolver is evaluated
+    //    first and only a SERVFAIL/REFUSED (or a mainland answer) is retried
+    //    through the domestic resolver. This mirrors HomeProxy's DNS policy
+    //    while keeping the document valid for sing-box 1.14+.
+    if !fakeip {
+        if let Some(foreign) = foreign_tags.first() {
+            rules.push(json!({
+                "action": "evaluate",
+                "server": foreign,
+                "timeout": "3s",
+            }));
+            for rcode in ["SERVFAIL", "REFUSED"] {
+                rules.push(json!({
+                    "match_response": true,
+                    "response_rcode": rcode,
+                    "server": domestic,
+                }));
+            }
+            if geo.geoip_cn {
+                used_sets.insert("geoip-cn".into());
+                rules.push(json!({
+                    "rule_set": "geoip-cn",
+                    "match_response": true,
+                    "server": domestic,
+                }));
+            }
+            // Finish with the evaluated response; without this sing-box applies
+            // `final` and queries the foreign resolver a second time.
+            rules.push(json!({"match_response": true, "action": "respond"}));
+        }
+    }
+
     // Under fake-ip every answer is synthesised locally, so the domestic
     // resolver is the right default. Under redir-host the real answer matters:
     // send unmatched names through the proxied foreign upstream when present.
@@ -1694,7 +1734,7 @@ fn tun_inbound(y: &Y, ipv6: bool) -> Option<J> {
         "address": address,
         "mtu": mtu,
         "auto_route": true,
-        // Native nftables redirect for LAN traffic; `proxy-rules.sh` does not
+        // Native nftables redirect for LAN traffic; the Rust rules engine does not
         // install its own TUN rules, so this is what makes TUN mode work.
         "auto_redirect": true,
         "stack": stack,
@@ -1941,35 +1981,38 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     let mut inbounds: Vec<J> = Vec::new();
     let mut pre_rules: Vec<J> = Vec::new();
     // When allow-lan is false the core must not expose the proxy/DNS listener
-    // to the LAN; proxy-rules.sh forces allow-lan=true before a takeover
-    // start, so REDIRECT/TPROXY traffic is unaffected.
-    let mixed_listen = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
+    // to the LAN; the rules engine forces allow-lan=true before a takeover
+    // start, so REDIRECT/TPROXY traffic is unaffected. With IPv6 interception
+    // on, every listener uses the dual-stack wildcard: the IPv6 redirect and
+    // TPROXY rules deliver to ::1, which a 0.0.0.0 socket never accepts.
+    let wildcard = if ipv6 { "::" } else { "0.0.0.0" };
+    let mixed_listen = if allow_lan { wildcard } else { "127.0.0.1" };
     inbounds.push(json!({
         "type": "mixed",
         "tag": "mixed-in",
         "listen": mixed_listen,
         "listen_port": mixed_port,
     }));
-    // proxy-rules.sh redirects LAN TCP to 7893 and TPROXYs UDP to 7894.
+    // the rules engine redirects LAN TCP to 7893 and TPROXYs UDP to 7894.
     // Both must listen on the wildcard: prerouting REDIRECT delivers to the
     // incoming interface's address (192.168.x.1) and TPROXY's transparent
     // socket lookup needs to match non-loopback original destinations.
     inbounds.push(json!({
         "type": "redirect",
         "tag": "redir-in",
-        "listen": "0.0.0.0",
+        "listen": wildcard,
         "listen_port": 7893,
     }));
     inbounds.push(json!({
         "type": "tproxy",
         "tag": "tproxy-in",
-        "listen": "0.0.0.0",
+        "listen": wildcard,
         "listen_port": 7894,
     }));
     if dns.is_some() {
-        // `proxy-rules.sh` hijacks client :53 to this listener; the
+        // The Rust rules engine hijacks client :53 to this listener; the
         // `hijack-dns` action turns it into a normal sing-box DNS query.
-        let (listen, port) = dns_listen(&doc, allow_lan);
+        let (listen, port) = dns_listen(&doc, allow_lan, ipv6);
         inbounds.push(json!({
             "type": "direct",
             "tag": DNS_INBOUND_TAG,
@@ -2062,13 +2105,12 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         "enabled": true,
         "path": "/tmp/flclash-singbox-cache.db",
         // FakeIP mappings are only persisted when this is enabled. Without it
-        // sing-box 1.15 logs "missing fakeip record" for every lookup whose
-        // mapping was created before the last core restart.
+        // sing-box logs "missing fakeip record" for every lookup whose mapping
+        // was created before the last core restart.
         "store_fakeip": true,
-        // 1.15 buffers cache writes and flush_interval is disabled by default.
-        // The service restarts the core frequently, so flush periodically to
-        // keep the fake-ip table durable across restarts.
-        "flush_interval": "10s",
+        // `flush_interval` was removed in sing-box 1.14 and is rejected as an
+        // unknown field by `sing-box check`; keep the document compatible with
+        // both 1.14 and 1.15 by relying on the version default.
     });
     if !rule_sets.is_empty() {
         cfg["route"]["rule_set"] = json!(rule_sets);
@@ -2842,6 +2884,164 @@ pub fn to_clash_yaml(text: &str) -> Result<String, String> {
     Ok(header + &yaml)
 }
 
+/// A tiny, always-valid sing-box document for a fresh install that has no
+/// subscription yet. Without it the default core (sing-box) could not start
+/// until the user imported a profile, and the UI showed a dead control plane.
+/// It only carries direct egress, the LAN listeners and a working DNS module;
+/// the first profile apply replaces it with the full converter output.
+pub fn minimal_config(controller: &str, mixed_port: u16, mode: &str) -> String {
+    let mode = match mode {
+        "global" | "direct" => mode,
+        _ => "rule",
+    };
+    let bootstrap = json!({
+        "type": "udp",
+        "server": "223.5.5.5",
+        "tag": "dns-bootstrap",
+    });
+    let domestic = json!({
+        "type": "https",
+        "server": "223.5.5.5",
+        "server_port": 443,
+        "path": "/dns-query",
+        "tag": "dns-domestic",
+        "domain_resolver": {"server": "dns-bootstrap"},
+    });
+    // A fresh install has no proxy.ipv6 preference to consult; bind the
+    // dual-stack wildcard unless the kernel explicitly disabled IPv6. The nft
+    // hijack sends both families here and allow-lan forces the wildcard.
+    let wildcard = if ipv6_kernel_disabled() { "0.0.0.0" } else { "::" };
+    let document = json!({
+        "log": {"level": "info", "timestamp": true},
+        "dns": {
+            "servers": [bootstrap, domestic],
+            "rules": [],
+            "final": "dns-domestic",
+            "strategy": "prefer_ipv4",
+            "reverse_mapping": true,
+        },
+        "inbounds": [
+            // Loopback-only mixed proxy: a fresh install has no subscription
+            // and must not expose an open LAN proxy. LAN takeover uses the
+            // redirect/tproxy inbounds, and a real profile flips this to the
+            // wildcard through allow-lan.
+            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": mixed_port},
+            {"type": "redirect", "tag": "redir-in", "listen": wildcard, "listen_port": 7893},
+            {"type": "tproxy", "tag": "tproxy-in", "listen": wildcard, "listen_port": 7894},
+            {"type": "direct", "tag": "dns-in", "listen": wildcard, "listen_port": 1053},
+        ],
+        "outbounds": [{"type": "direct", "tag": "direct-out"}],
+        "route": {
+            "rules": [{"inbound": "dns-in", "action": "hijack-dns"}],
+            "final": "direct-out",
+            "auto_detect_interface": true,
+            "default_mark": 333,
+            "default_domain_resolver": {"server": "dns-bootstrap", "strategy": "prefer_ipv4"},
+        },
+        "experimental": {
+            "clash_api": {
+                "external_controller": controller,
+                "default_mode": mode,
+            }
+        }
+    });
+    serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Keeps the native profile document usable across a takeover toggle. The
+/// converter bakes `allow-lan` into the mixed/DNS listener addresses at import
+/// time; a profile imported while the proxy was off would otherwise keep
+/// `127.0.0.1` after the user enables REDIRECT/TPROXY, so dnsmasq and the nft
+/// redirect would hit a closed LAN socket.
+pub fn ensure_runtime_listeners(text: &str, allow_lan: bool, ipv6: bool) -> String {
+    let Ok(mut value) = serde_json::from_str::<J>(text) else {
+        return text.to_string();
+    };
+    let wildcard = if ipv6 && !ipv6_kernel_disabled() {
+        "::"
+    } else {
+        "0.0.0.0"
+    };
+    let listen = if allow_lan { wildcard } else { "127.0.0.1" };
+    let Some(inbounds) = value.get_mut("inbounds").and_then(J::as_array_mut) else {
+        return text.to_string();
+    };
+    let mut changed = false;
+    for inbound in inbounds {
+        let Some(obj) = inbound.as_object_mut() else {
+            continue;
+        };
+        let tag = obj.get("tag").and_then(J::as_str).unwrap_or("");
+        if !matches!(tag, "mixed-in" | "dns-in") {
+            continue;
+        }
+        if obj.get("listen").and_then(J::as_str) != Some(listen) {
+            obj.insert("listen".into(), json!(listen));
+            changed = true;
+        }
+    }
+    if !changed {
+        return text.to_string();
+    }
+    serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.to_string())
+}
+
+/// Normalises the converter output for the live sing-box build:
+///   * Clash cipher aliases that sing-box rejects (`chacha20`, `chacha20-ietf`)
+///     become the AEAD name so one placeholder node cannot abort the core;
+///   * urltest intervals above the default 30 m idle timeout get an explicit
+///     `idle_timeout`, otherwise sing-box refuses the whole config.
+pub fn normalize_converted_json(text: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<J>(text) else {
+        return text.to_string();
+    };
+    let Some(outbounds) = value.get_mut("outbounds").and_then(J::as_array_mut) else {
+        return text.to_string();
+    };
+    let mut changed = false;
+    for outbound in outbounds {
+        let Some(obj) = outbound.as_object_mut() else {
+            continue;
+        };
+        if let Some(method) = obj.get("method").and_then(J::as_str) {
+            if matches!(method, "chacha20" | "chacha20-ietf") {
+                obj.insert("method".into(), json!("chacha20-ietf-poly1305"));
+                changed = true;
+            }
+        }
+        let is_urltest = obj.get("type").and_then(J::as_str) == Some("urltest");
+        if !is_urltest {
+            continue;
+        }
+        let interval = obj.get("interval").and_then(J::as_str).unwrap_or("");
+        let seconds = interval
+            .strip_suffix('s')
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|v| v)
+            .or_else(|| {
+                interval
+                    .strip_suffix('m')
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(|v| v * 60)
+            })
+            .or_else(|| {
+                interval
+                    .strip_suffix('h')
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(|v| v * 3600)
+            })
+            .unwrap_or(0);
+        if seconds > 1800 && !obj.contains_key("idle_timeout") {
+            obj.insert("idle_timeout".into(), json!("86400s"));
+            changed = true;
+        }
+    }
+    if !changed {
+        return text.to_string();
+    }
+    serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2995,7 +3195,8 @@ rules:
         // the log with "missing fakeip record" after every restart.
         assert_eq!(v["experimental"]["cache_file"]["enabled"], json!(true));
         assert_eq!(v["experimental"]["cache_file"]["store_fakeip"], json!(true));
-        assert_eq!(v["experimental"]["cache_file"]["flush_interval"], json!("10s"));
+        // 1.14 rejects `flush_interval` as an unknown field.
+        assert!(v["experimental"]["cache_file"].get("flush_interval").is_none());
         // The fake-ip filter must use the real resolver, not the fakeip server.
         let dns_rules = v["dns"]["rules"].as_array().unwrap();
         assert!(dns_rules.iter().any(
@@ -3097,6 +3298,11 @@ rules:
 
     #[test]
     fn tun_adds_ipv6_only_when_enabled() {
+        // The converter degrades to IPv4-only when the *running* kernel has
+        // IPv6 disabled; a CI host without IPv6 must not fail this assertion.
+        if ipv6_kernel_disabled() {
+            return;
+        }
         let yaml = format!("{}\nipv6: true\ntun:\n  enable: true\n", YAML);
         let v = parse(&convert(&yaml).unwrap());
         let tun = v["inbounds"]
@@ -3172,7 +3378,7 @@ rules:
             .iter()
             .filter(|s| s["tag"] != "dns-bootstrap" && s.get("server").is_some())
         {
-            assert_eq!(s["domain_resolver"], "dns-bootstrap");
+            assert_eq!(s["domain_resolver"]["server"], "dns-bootstrap");
         }
         assert_eq!(
             v["route"]["default_domain_resolver"]["server"],
@@ -3398,5 +3604,88 @@ rules:
         assert!(!yaml.contains("name: ssh-node"));
         let (errors, _) = crate::mixin::validate(&yaml);
         assert!(errors.is_empty(), "errors={errors:?}\n{yaml}");
+    }
+
+    #[test]
+    fn runtime_listeners_follow_allow_lan() {
+        let doc = r#"{"inbounds":[
+            {"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":7892},
+            {"type":"direct","tag":"dns-in","listen":"127.0.0.1","listen_port":1053},
+            {"type":"redirect","tag":"redir-in","listen":"0.0.0.0","listen_port":7893}
+        ]}"#;
+        let on = parse(&ensure_runtime_listeners(doc, true, false));
+        assert_eq!(on["inbounds"][0]["listen"], "0.0.0.0");
+        assert_eq!(on["inbounds"][1]["listen"], "0.0.0.0");
+        assert_eq!(on["inbounds"][2]["listen"], "0.0.0.0");
+        // IPv6 interception needs the dual-stack wildcard on the mixed/DNS
+        // listeners; the redirect inbound is left as authored by the converter.
+        let on6 = parse(&ensure_runtime_listeners(doc, true, true));
+        let expected = if ipv6_kernel_disabled() { "0.0.0.0" } else { "::" };
+        assert_eq!(on6["inbounds"][0]["listen"], expected);
+        assert_eq!(on6["inbounds"][1]["listen"], expected);
+        let off = parse(&ensure_runtime_listeners(doc, false, true));
+        assert_eq!(off["inbounds"][0]["listen"], "127.0.0.1");
+        assert_eq!(off["inbounds"][1]["listen"], "127.0.0.1");
+    }
+
+    #[test]
+    fn minimal_config_is_a_valid_direct_baseline() {
+        let v = parse(&minimal_config("127.0.0.1:9097", 7892, "rule"));
+        assert_eq!(v["inbounds"][0]["listen_port"], 7892);
+        assert!(v["inbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["tag"] == "dns-in" && i["listen_port"] == 1053));
+        assert_eq!(v["route"]["default_mark"], 333);
+        assert_eq!(v["experimental"]["clash_api"]["external_controller"], "127.0.0.1:9097");
+        assert_eq!(v["dns"]["final"], "dns-domestic");
+        assert!(v["dns"]["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["tag"] == "dns-domestic" && s["type"] == "https"));
+    }
+
+    #[test]
+    fn normalize_converted_json_fixes_cipher_and_urltest() {
+        let input = r#"{
+            "outbounds": [
+                {"type": "shadowsocks", "tag": "ss", "method": "chacha20", "server": "1.2.3.4"},
+                {"type": "urltest", "tag": "auto", "interval": "1h", "outbounds": ["ss"]}
+            ]
+        }"#;
+        let value = parse(&normalize_converted_json(input));
+        assert_eq!(value["outbounds"][0]["method"], "chacha20-ietf-poly1305");
+        assert_eq!(value["outbounds"][1]["idle_timeout"], "86400s");
+    }
+
+    #[test]
+    fn dns_fallback_rules_are_emitted_for_foreign_resolvers() {
+        let yaml = r#"
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver: [223.5.5.5]
+  fallback: [https://dns.google/dns-query]
+proxies:
+  - {name: ss1, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-256-gcm, password: pass}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [ss1, DIRECT]}
+rules:
+  - MATCH,PROXY
+"#;
+        let value = parse(&convert(yaml).unwrap());
+        let rules = value["dns"]["rules"].as_array().unwrap();
+        assert!(rules.iter().any(|r| r["action"] == "evaluate" && r["server"] == "dns-foreign-0"));
+        assert!(rules.iter().any(|r| r["response_rcode"] == "SERVFAIL"));
+        assert!(rules.iter().any(|r| r["response_rcode"] == "REFUSED"));
+        assert!(rules.iter().any(|r| r["action"] == "respond"));
+        // The fallback server dials through the main group and carries an
+        // explicit resolver, so sing-box can resolve the DoH hostname itself.
+        let servers = value["dns"]["servers"].as_array().unwrap();
+        let foreign = servers.iter().find(|s| s["tag"] == "dns-foreign-0").unwrap();
+        assert_eq!(foreign["detour"], "PROXY");
+        assert!(foreign.get("domain_resolver").is_some());
     }
 }

@@ -9,10 +9,12 @@
 # luci.mk-based definition works for both.
 #
 # Binary policy (unchanged from 1.5.x):
-#   mihomo / flclash-api are staged into root/usr/bin/ by CI:
+#   mihomo / sing-box / flclash-api are staged into root/usr/bin/ by CI:
 #     * mihomo: official MetaCubeX/mihomo release binary
 #       (amd64 `compatible` = GOAMD64=v1, arm64 = GOARM64=v8.0, static musl),
 #       digest-verified against the GitHub release asset metadata.
+#     * sing-box: official SagerNet/sing-box static musl release (the default
+#       core since 1.9.0), digest-verified the same way.
 #     * flclash-api: Rust official SDK (rustup + rust-std musl, rust-lld).
 #   The OpenWrt SDK only assembles/signs the package; Build/Compile below only
 #   turns po/zh_Hans/flclash.po into an .lmo when host po2lmo is available.
@@ -24,7 +26,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.8.9
+PKG_VERSION:=1.9.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -33,15 +35,17 @@ PKG_LICENSE_FILES:=LICENSE
 LUCI_TITLE:=FlClash — official mihomo/sing-box transparent proxy (native LuCI app)
 LUCI_DESCRIPTION:=\
 	Native multi-view LuCI app (client / profiles / groups / advanced / status) \
-	for the FlClash OpenWrt stack: official MetaCubeX mihomo core, Rust/Tokio \
-	REST+WS bridge, sing-box converter, unified procd service and fw4 takeover.
+	for the FlClash OpenWrt stack: official MetaCubeX mihomo + SagerNet sing-box \
+	cores, Rust/Tokio REST+WS bridge and native rules/DNS engine, sing-box \
+	converter, unified procd service and fw4 takeover.
 # fw4 data plane. `curl` is required at runtime: the rpcd object proxies the
 # loopback REST API through it, and the traffic/log samplers stream with it.
-# `flock` serialises the proxy-rules state machine and the hotplug debounce.
-# kmod-nft-nat/-tproxy/-tun are runtime requirements but deliberately NOT hard
-# dependencies: they are pinned to the exact kernel ABI and a snapshot device
-# may run a different revision. proxy-rules.sh probes/modprobes them on start
-# and degrades the mode with a readable error instead of breaking install.
+# The Rust rules engine serializes convergence itself (`flock` via libc), so
+# the old shell state machine dependency is gone. kmod-nft-nat/-tproxy/-tun are
+# runtime requirements but deliberately NOT hard dependencies: they are pinned
+# to the exact kernel ABI and a snapshot device may run a different revision.
+# The engine probes/modprobes them on start and degrades the mode with a
+# readable error instead of breaking install.
 LUCI_DEPENDS:= \
 	+luci-base \
 	+rpcd \
@@ -50,7 +54,6 @@ LUCI_DEPENDS:= \
 	+ucode-mod-fs \
 	+ucode-mod-uci \
 	+curl \
-	+flock \
 	+ca-bundle \
 	+firewall4 \
 	+ip-full

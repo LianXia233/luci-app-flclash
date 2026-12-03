@@ -2073,7 +2073,7 @@ pub async fn service_action(
 }
 
 /// LAN transparent-proxy takeover, ShellClash-style: nft REDIRECT/TPROXY plus
-/// DNS hijack handled by /usr/libexec/flclash/proxy-rules.sh. Never touches
+/// DNS hijack handled by the Rust rules engine (`flclash-api --rules`). Never touches
 /// the router's own outbound path, so the management plane stays alive.
 pub async fn proxy_status(State(st): State<Arc<AppState>>) -> Response {
     let config_path = st.config_path();
@@ -2085,21 +2085,9 @@ pub async fn proxy_status(State(st): State<Arc<AppState>>) -> Response {
     let enabled = proxy_mode_value != "off";
     let core_running = core_reachable(&st).await;
     let (backend_out, rules_out, lan_out) = tokio::join!(
-        crate::ctrl::run_command_timeout(
-            "/usr/libexec/flclash/proxy-rules.sh",
-            &["backend"],
-            std::time::Duration::from_secs(5),
-        ),
-        crate::ctrl::run_command_timeout(
-            "/usr/libexec/flclash/proxy-rules.sh",
-            &["status"],
-            std::time::Duration::from_secs(5),
-        ),
-        crate::ctrl::run_command_timeout(
-            "/usr/libexec/flclash/proxy-rules.sh",
-            &["lan"],
-            std::time::Duration::from_secs(5),
-        ),
+        crate::ctrl::rules_action("backend", std::time::Duration::from_secs(5)),
+        crate::ctrl::rules_action("status", std::time::Duration::from_secs(5)),
+        crate::ctrl::rules_action("lan", std::time::Duration::from_secs(5)),
     );
     let backend = backend_out
         .ok()
@@ -2157,7 +2145,6 @@ pub async fn proxy_toggle(State(st): State<Arc<AppState>>, Path(action): Path<St
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
         return fail_json(StatusCode::BAD_REQUEST, "action must be start or stop");
     }
-    let script = "/usr/libexec/flclash/proxy-rules.sh";
     // The state machine has no `restart` verb; start re-reads the current mode
     // and converges, which is the same semantics for this endpoint.
     let script_action = if action == "restart" {
@@ -2165,12 +2152,7 @@ pub async fn proxy_toggle(State(st): State<Arc<AppState>>, Path(action): Path<St
     } else {
         action.as_str()
     };
-    let output = crate::ctrl::run_command_timeout(
-        script,
-        &[script_action],
-        std::time::Duration::from_secs(30),
-    )
-    .await;
+    let output = crate::ctrl::rules_action(script_action, std::time::Duration::from_secs(30)).await;
     match output {
         Ok(out) if out.status.success() => {
             // Takeover on/off has converged (dns_on/dns_off included). Now make
@@ -2234,12 +2216,7 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
     }
     crate::config::invalidate_uci_cache();
     let action = if mode == "off" { "stop" } else { "start" };
-    let output = crate::ctrl::run_command_timeout(
-        "/usr/libexec/flclash/proxy-rules.sh",
-        &[action],
-        std::time::Duration::from_secs(30),
-    )
-    .await;
+    let output = crate::ctrl::rules_action(action, std::time::Duration::from_secs(30)).await;
     match output {
         Ok(out) if out.status.success() => {
             // Mode change (including off) converged DNS + nft rules. Clear
@@ -2254,10 +2231,10 @@ pub async fn proxy_mode_set(State(st): State<Arc<AppState>>, body: Bytes) -> Res
             ok_json(json!({"ok": true, "mode": mode, "takeover": proxy_state()}))
         }
         Ok(out) => bad_gateway(&format!(
-            "proxy-rules.sh {action}: {}",
+            "rules {action}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )),
-        Err(err) => bad_gateway(&format!("proxy-rules.sh: {err}")),
+        Err(err) => bad_gateway(&format!("rules: {err}")),
     }
 }
 
@@ -2505,9 +2482,9 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
         handle.progress(5.0, "下载 CN 规则集");
         tokio::spawn(async move {
             let output = crate::ctrl::run_command_timeout(
-                "/usr/libexec/flclash/geo-update.sh",
-                &["sing-box"],
-                std::time::Duration::from_secs(120),
+                crate::ctrl::RULES_BIN,
+                &["--geo-update", "sing-box"],
+                std::time::Duration::from_secs(180),
             )
             .await;
             match output {
@@ -2551,12 +2528,12 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
                     handle.fail(if err.is_empty() {
-                        "geo-update.sh 执行失败"
+                        "geo 规则集更新失败"
                     } else {
                         &err
                     });
                 }
-                Err(err) => handle.fail(&format!("geo-update.sh: {err}")),
+                Err(err) => handle.fail(&format!("geo 更新: {err}")),
             }
         });
         return accepted(task_id);
@@ -2624,12 +2601,7 @@ pub async fn acl_put(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
     st.bus.publish("system", "acl.changed", acl.to_json());
     // Rebuild live rules so the change takes effect immediately. reapply is
     // a no-op when the proxy is off or in TUN mode.
-    let out = crate::ctrl::run_command_timeout(
-        "/usr/libexec/flclash/proxy-rules.sh",
-        &["reapply"],
-        std::time::Duration::from_secs(20),
-    )
-    .await;
+    let out = crate::ctrl::rules_action("reapply", std::time::Duration::from_secs(20)).await;
     let reapplied = matches!(&out, Ok(o) if o.status.success());
     let detail = match out {
         Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),

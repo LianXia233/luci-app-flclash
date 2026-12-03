@@ -68,8 +68,8 @@
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">内核</div>' +
         '<div class="settings-card">' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">内核类型</div><div class="row-desc">mihomo(Meta) / sing-box 智能内核</div></div>' +
-            '<select class="select" data-cfg="coreType"><option value="mihomo">mihomo (Meta)</option><option value="sing-box">sing-box</option></select></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">内核类型</div><div class="row-desc">sing-box（默认） / mihomo(Meta) 双内核</div></div>' +
+            '<select class="select" data-cfg="coreType"><option value="sing-box">sing-box</option><option value="mihomo">mihomo (Meta)</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">已安装版本</div><div class="row-desc" data-role="core-version">—</div></div>' +
             '<button class="btn btn-sm" data-act="core-update" type="button">在线更新</button></div>' +
           '<div class="update-progress" data-role="update-progress" hidden>' +
@@ -155,7 +155,7 @@
         const parts = [];
         parts.push(info.mihomo_installed ? (info.mihomo_version || 'mihomo 已安装') : 'mihomo 未安装');
         parts.push(info.singbox_installed ? (info.singbox_version || 'sing-box 已安装') : 'sing-box 未安装');
-        node.textContent = parts.join(' · ') + ' · 运行中: ' + (info.active || 'mihomo');
+        node.textContent = parts.join(' · ') + ' · 运行中: ' + (info.active || 'sing-box');
         const select = controls.coreType;
         if (select) {
           ui.$$('option', select).forEach(function (opt) {
@@ -187,7 +187,7 @@
       controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
       controls.dnsFakeRange.value = dns['fake-ip-range'] || '198.18.0.1/16';
       controls.dnsFilter.value = (dns['fake-ip-filter'] || []).join('\n');
-      controls.coreType.value = cfgNow.coreType || statusNow.coreType || 'mihomo';
+      controls.coreType.value = cfgNow.coreType || statusNow.coreType || 'sing-box';
       controls.tunStack.value = cfgNow.tunStack || statusNow.tunStack || 'mixed';
       const core = ui.$('[data-role="core-version"]', root);
       if (core) core.textContent = statusNow.coreVersion || '—';
@@ -307,7 +307,7 @@
      * It is a dedicated action, not part of the generic "save settings". */
     controls.coreType.addEventListener('change', function () {
       const next = controls.coreType.value;
-      const prev = (ctx.state.config && ctx.state.config.coreType) || status.coreType || 'mihomo';
+      const prev = (ctx.state.config && ctx.state.config.coreType) || status.coreType || 'sing-box';
       if (next === prev) return;
       /* Restore immediately: cancelling (or dismissing) the bubble leaves the
        * select on the running kernel; only a confirmed switch proceeds. */

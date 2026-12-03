@@ -306,6 +306,16 @@ pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
         std::fs::read_to_string(st.config_path()).map_err(|e| format!("read config.yaml: {e}"))?;
     let json =
         crate::singbox::convert(&config).map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
+    // A document generated while the proxy was off binds loopback only; keep
+    // the mixed/DNS listeners aligned with the current takeover wish so a
+    // later switch does not leave dnsmasq/redir pointed at a closed LAN socket.
+    let allow_lan = crate::config::uci_get_cached("flclash.proxy.mode") != "off";
+    let ipv6 = runtime_ipv6();
+    let json = crate::singbox::ensure_runtime_listeners(&json, allow_lan, ipv6);
+    // Re-apply learned peers offline. A boot-time core start uses this base
+    // directly, and some providers only publish the reachable address through
+    // their private DoH (learned during the last online switch).
+    let json = crate::peer::apply_cached_peers(&json, &st.config_path());
     let active = load_profiles(st)
         .into_iter()
         .find(|item| item.active)
@@ -323,6 +333,8 @@ pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
 /// when it is at least as new as config.yaml; otherwise converts the live
 /// config (external edits / first boot / legacy installs).
 pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
+    let allow_lan = crate::config::uci_get_cached("flclash.proxy.mode") != "off";
+    let ipv6 = runtime_ipv6();
     let config_path = st.config_path();
     let base_path = active_singbox_path(st);
     let config_time = std::fs::metadata(&config_path)
@@ -338,13 +350,27 @@ pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
     if fresh {
         if let Ok(text) = std::fs::read_to_string(&base_path) {
             if !text.trim().is_empty() {
-                return Ok(text);
+                let text = crate::singbox::ensure_runtime_listeners(&text, allow_lan, ipv6);
+                return Ok(crate::peer::apply_cached_peers(
+                    &text,
+                    &st.config_path(),
+                ));
             }
         }
     }
     let config =
         std::fs::read_to_string(&config_path).map_err(|e| format!("read config.yaml: {e}"))?;
-    crate::singbox::convert(&config).map_err(|e| format!("sing-box 配置生成失败: {e}"))
+    crate::singbox::convert(&config)
+        .map(|json| crate::singbox::ensure_runtime_listeners(&json, allow_lan, ipv6))
+        .map(|json| crate::peer::apply_cached_peers(&json, &st.config_path()))
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+}
+
+/// IPv6 interception is enabled unless the user selected off/direct. The UCI
+/// schema default is `proxy`, so a missing key also means dual-stack.
+fn runtime_ipv6() -> bool {
+    let mode = crate::config::uci_get_cached("flclash.proxy.ipv6");
+    mode.is_empty() || mode == "proxy"
 }
 
 /// Counts (proxies, groups, rules) for a stored profile, cached by mtime.
@@ -969,12 +995,7 @@ pub async fn service(st: &AppState, action: &str) -> Result<(), String> {
     // teardown so it works even while the old process is still exiting;
     // start/restart waits briefly and then rebuilds the requested mode.
     let proxy_action = if action == "stop" { "teardown" } else { "sync" };
-    let _ = crate::ctrl::run_command_timeout(
-        "/usr/libexec/flclash/proxy-rules.sh",
-        &[proxy_action],
-        std::time::Duration::from_secs(30),
-    )
-    .await;
+    let _ = crate::ctrl::rules_action(proxy_action, std::time::Duration::from_secs(30)).await;
     if !output.status.success() {
         let text = format!(
             "{} {}",

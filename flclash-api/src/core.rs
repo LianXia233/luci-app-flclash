@@ -15,12 +15,11 @@ pub fn proxy_enabled() -> bool {
 }
 
 /// Reads the configured core from UCI (`flclash.main.core_type`), defaulting
-/// to mihomo (the only binary shipped in the package).
+/// to sing-box (the 1.9+ default; both binaries ship in the package).
 pub fn configured_core() -> String {
-    if crate::config::uci_get_cached("flclash.main.core_type") == "sing-box" {
-        "sing-box".into()
-    } else {
-        "mihomo".into()
+    match crate::config::uci_get_cached("flclash.main.core_type").as_str() {
+        "mihomo" => "mihomo".into(),
+        _ => "sing-box".into(),
     }
 }
 

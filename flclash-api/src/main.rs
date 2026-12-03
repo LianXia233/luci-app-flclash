@@ -29,6 +29,7 @@ mod core;
 mod coremgmt;
 mod ctrl;
 mod diagnostics;
+mod dnsguard;
 mod events;
 mod ipinfo;
 mod logring;
@@ -38,11 +39,15 @@ mod preflight;
 mod peer;
 mod probe;
 mod profiles;
+mod rules;
 mod singbox;
 mod state;
 mod tasks;
+mod uci;
+mod update;
 mod ws;
 
+use std::io::Write;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -53,6 +58,26 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use state::AppState;
+
+/// Writes a generated config 0600 and fsyncs it before returning. Generated
+/// documents carry node credentials and must never be world-readable.
+fn write_private(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = std::path::Path::new(path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| format!("打开失败: {e}"))?;
+    file.write_all(bytes).map_err(|e| format!("写入失败: {e}"))?;
+    file.sync_all().map_err(|e| format!("同步失败: {e}"))?;
+    Ok(())
+}
 
 /// Accepts both `-flag value` and `-flag=value` (and `--flag`), matching the
 /// flag style the Go bridge accepted from /etc/init.d/flclash-api.
@@ -218,6 +243,35 @@ async fn auth(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Resp
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
 
+    // Native runtime helper modes (`flclash-api --rules …`, and the legacy
+    // `-init` contract that calls the binary with start/stop/restart).
+    // Everything that used to live in proxy-rules.sh / service-core /
+    // converge.sh / preflight.sh / runtime-init.sh / stop-all.sh is dispatched
+    // here, before the HTTP server starts.
+    if args.len() >= 2 {
+        match args[1].as_str() {
+            "--rules" => std::process::exit(rules::cli(&args[2..])),
+            "--core-update" => {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime");
+                std::process::exit(runtime.block_on(update::core_update(&args[2..])));
+            }
+            "--geo-update" => {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime");
+                std::process::exit(runtime.block_on(update::geo_update(&args[2..])));
+            }
+            "start" | "stop" | "restart" if args.len() == 2 => {
+                std::process::exit(rules::service_core_alias(&args[1]));
+            }
+            _ => {}
+        }
+    }
+
     // Offline conversion helper: `flclash-api --singbox-convert <in.yaml> <out.json>`.
     // Used by init.d and core_switch so a subscription is translated to
     // sing-box losslessly (proxies/groups/rules/DNS/TUN) at startup and on
@@ -226,6 +280,8 @@ async fn main() {
         match std::fs::read_to_string(&args[2])
             .map_err(|e| format!("读取失败: {}", e))
             .and_then(|yaml| singbox::convert(&yaml))
+            .map(|json| singbox::normalize_converted_json(&json))
+            .map(|json| peer::apply_cached_peers(&json, std::path::Path::new(&args[2])))
             .and_then(|json| std::fs::write(&args[3], json).map_err(|e| format!("写入失败: {}", e)))
         {
             Ok(()) => {
@@ -239,6 +295,32 @@ async fn main() {
         }
     }
 
+    // Minimal native document for a fresh install without a subscription:
+    // `flclash-api --singbox-minimal <out.json> [controller] [mixed_port] [mode]`.
+    if args.len() >= 3 && (args[1] == "--singbox-minimal" || args[1] == "-singbox-minimal") {
+        let controller = args
+            .get(3)
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1:9097".to_string());
+        let mixed_port = args
+            .get(4)
+            .and_then(|v| v.parse::<u16>().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(7892);
+        let mode = args.get(5).map(String::as_str).unwrap_or("rule");
+        let document = singbox::minimal_config(&controller, mixed_port, mode);
+        match write_private(&args[2], document.as_bytes()) {
+            Ok(()) => {
+                eprintln!("singbox minimal config written: {}", args[2]);
+                return;
+            }
+            Err(err) => {
+                eprintln!("singbox minimal config failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let listen = flag_value(&args, "-listen", "0.0.0.0:9098");
     let controller = flag_value(&args, "-controller", "127.0.0.1:9097")
         .trim_start_matches("http://")
@@ -246,7 +328,7 @@ async fn main() {
         .to_string();
     let ui_dir = flag_value(&args, "-ui", "/www/flclash");
     let data_dir = flag_value(&args, "-data", "/etc/flclash");
-    let init_script = flag_value(&args, "-init", "/etc/init.d/flclash-core");
+    let init_script = flag_value(&args, "-init", "/usr/libexec/flclash/service-core");
     let secret = api_secret();
     enforce_secret(&secret);
 
@@ -278,6 +360,9 @@ async fn main() {
     tokio::spawn(loops::sync_proxy(st.clone()));
     tokio::spawn(loops::auto_update(st.clone()));
     tokio::spawn(ipinfo::refresh_outbound(st.clone()));
+    // dnsmasq is pointed at this failover listener; it forwards to the core
+    // and falls back to the saved native upstreams when the core is down.
+    tokio::spawn(dnsguard::run());
 
     let protected = Router::new()
         .route("/status", get(api::status))

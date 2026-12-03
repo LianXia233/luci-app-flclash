@@ -327,12 +327,7 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
 pub async fn sync_proxy(_st: std::sync::Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(20)).await;
-        let _ = crate::ctrl::run_command_timeout(
-            "/usr/libexec/flclash/proxy-rules.sh",
-            &["sync"],
-            Duration::from_secs(30),
-        )
-        .await;
+        let _ = crate::ctrl::rules_action("sync", Duration::from_secs(30)).await;
     }
 }
 

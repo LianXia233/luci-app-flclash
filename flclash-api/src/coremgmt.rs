@@ -5,7 +5,7 @@
 //!
 //! Binary paths follow the canonical install locations; `FLCLASH_CORE_DIR`
 //! overrides the directory for development/testing, mirroring the env
-//! override convention already used by proxy-rules.sh (`CFG`, `LAN_IF`).
+//! override convention already used by the Rust rules engine (`CFG`, `LAN_IF`).
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -13,7 +13,6 @@ use std::path::PathBuf;
 pub const UPDATE_STATE: &str = "/tmp/flclash-update.state";
 pub const UPDATE_LOG: &str = "/tmp/flclash-update.log";
 pub const SINGBOX_JSON: &str = "/tmp/flclash-singbox.json";
-const UPDATE_SCRIPT: &str = "/usr/libexec/flclash/core-update.sh";
 
 pub fn valid_core(core: &str) -> bool {
     matches!(core, "mihomo" | "sing-box")
@@ -64,7 +63,7 @@ pub fn active() -> String {
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| valid_core(s))
-        .unwrap_or_else(|| "mihomo".into())
+        .unwrap_or_else(|| "sing-box".into())
 }
 
 fn uci(args: &[&str]) -> Result<(), String> {
@@ -128,9 +127,35 @@ pub async fn switch(st: &crate::state::AppState, core: &str) -> Result<Value, St
     if core == "sing-box" {
         // The active profile keeps a native JSON next to its mihomo YAML.
         // Reuse it when it matches config.yaml; conversion is only the fallback
-        // for legacy installs and externally edited configs.
-        let json_text = crate::profiles::active_singbox_json(st)?;
-        let json_text = crate::peer::patch_singbox_peers(&json_text, &st.config_path()).await;
+        // for legacy installs and externally edited configs. With no profile at
+        // all, generate the minimal native document so a fresh install can run
+        // the default core instead of failing the switch.
+        let json_text = match crate::profiles::active_singbox_json(st) {
+            Ok(text) => crate::peer::patch_singbox_peers(&text, &st.config_path()).await,
+            Err(_) => {
+                let controller = crate::config::uci_get_cached("flclash.main.external_controller");
+                let controller = if controller.trim().is_empty() {
+                    "127.0.0.1:9097".to_string()
+                } else {
+                    controller
+                };
+                let mixed = crate::config::uci_get_cached("flclash.main.mixed_port")
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .unwrap_or(7892);
+                let mode = crate::config::uci_get_cached("flclash.main.mode");
+                crate::singbox::minimal_config(&controller, mixed, &mode)
+            }
+        };
+        // A profile imported while the proxy was off carries loopback-only
+        // listeners. Rebind them to the wildcard when a takeover is requested.
+        let allow_lan = crate::config::uci_get_cached("flclash.proxy.mode") != "off";
+        let ipv6 = {
+            let mode = crate::config::uci_get_cached("flclash.proxy.ipv6");
+            mode.is_empty() || mode == "proxy"
+        };
+        let json_text = crate::singbox::ensure_runtime_listeners(&json_text, allow_lan, ipv6);
         // Validate the exact document the init script will run. Without this
         // an unsupported node/rule could be persisted as the active core and
         // leave the router without a working proxy.
@@ -178,14 +203,11 @@ pub fn update_start(core: &str) -> Result<Value, String> {
     if !valid_core(core) {
         return Err("未知内核类型".into());
     }
-    if !std::path::Path::new(UPDATE_SCRIPT).exists() {
-        return Err("更新脚本未安装".into());
-    }
     let state = std::fs::read_to_string(UPDATE_STATE).unwrap_or_default();
     if state.trim() == "running" {
         return Err("已有更新正在进行".into());
     }
-    // The shell updater owns a mkdir lock; do not write `running` when it is
+    // The Rust updater owns a mkdir lock; do not write `running` when it is
     // still held (it would exit 3 and leave the UI stuck on running forever).
     if let Ok(raw) = std::fs::read_to_string("/tmp/flclash-core-update.lock/pid") {
         if let Ok(pid) = raw.trim().parse::<u32>() {
@@ -194,7 +216,7 @@ pub fn update_start(core: &str) -> Result<Value, String> {
             }
         }
     }
-    // The shell updater owns done/failed, but somebody has to publish "running"
+    // The Rust updater owns done/failed, but somebody has to publish "running"
     // for the WebUI path (the LuCI path does it in ucode). Without this the
     // status endpoint reported "idle" for the whole download.
     let _ = std::fs::write(UPDATE_STATE, "running\n");
@@ -208,8 +230,10 @@ pub fn update_start(core: &str) -> Result<Value, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut command = std::process::Command::new("/bin/sh");
-    command.arg(UPDATE_SCRIPT).arg(core);
+    let mut command = std::process::Command::new(
+        std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/usr/bin/flclash-api")),
+    );
+    command.args(["--core-update", core]);
     match options.open(UPDATE_LOG) {
         Ok(file) => {
             let stderr = file

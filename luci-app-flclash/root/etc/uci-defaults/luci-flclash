@@ -19,7 +19,7 @@ set_default flclash.main.clash_api_port '9097'
 set_default flclash.main.mixed_port '7892'
 set_default flclash.main.mode 'rule'
 set_default flclash.main.log_level 'warning'
-set_default flclash.main.core_type 'mihomo'
+set_default flclash.main.core_type 'sing-box'
 set_default flclash.main.core_mode 'cli'
 set_default flclash.main.tun_stack 'mixed'
 set_default flclash.main.mem_limit ''
@@ -73,6 +73,8 @@ if ! uci -q get flclash.dns >/dev/null 2>&1; then
 fi
 uci -q get flclash.dns.mode >/dev/null 2>&1 || uci set flclash.dns.mode='redir-host'
 uci -q get flclash.dns.fake_ip_range >/dev/null 2>&1 || uci set flclash.dns.fake_ip_range='198.18.0.1/16'
+# Rust DNS failover guard (dnsmasq → guard → core / native upstreams).
+uci -q get flclash.dns.guard_port >/dev/null 2>&1 || uci set flclash.dns.guard_port='1055'
 
 # Mode / IPv6 schema: derive once from the 1.5.x switches.
 if ! uci -q get flclash.proxy.mode >/dev/null 2>&1; then
@@ -137,7 +139,7 @@ uci -q set flclash.api.require_secret='1'
 uci commit flclash
 chmod 0600 /etc/config/flclash 2>/dev/null
 
-# Persistent fw4 hook: proxy-rules.sh renders /var/run/flclash/fw4-input.nft
+# Persistent fw4 hook: the Rust rules engine renders /var/run/flclash/fw4-input.nft
 # and fw4 replays it on every reload, so a firewall restart cannot silently
 # drop the WAN guard or the DNAT/mark accepts.
 if [ -f /etc/config/firewall ]; then

@@ -1025,7 +1025,7 @@ msgstr ""
 msgid "mihomo"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
-msgid "mihomo ships with the package; sing-box is downloaded from the status page."
+msgid "Both cores ship with the package; sing-box is the default."
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "missing"

@@ -293,7 +293,7 @@ return view.extend({
 				chip(running, _('Core running'), _('Core stopped')),
 				chip(enabled, _('Boot enabled'), _('Boot disabled')),
 				chip(api, _('API running'), _('API stopped')),
-				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core_type) || 'mihomo')),
+				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core_type) || 'sing-box')),
 				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover))),
 				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
 			]);

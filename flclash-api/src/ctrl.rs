@@ -8,6 +8,17 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// The plugin binary itself implements the native rules/DNS state machine.
+/// Calling it directly avoids one `/bin/sh` fork per status poll / reconcile.
+pub const RULES_BIN: &str = "/usr/bin/flclash-api";
+
+pub async fn rules_action(
+    action: &str,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    run_command_timeout(RULES_BIN, &["--rules", action], timeout).await
+}
+
 pub struct CtrlReply {
     pub status: u16,
     pub body: Vec<u8>,

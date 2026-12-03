@@ -115,7 +115,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - 本地 mihomo（设备隧道）：4 节点批量成功，`SGP 71ms / HKG 105ms / TWN 145ms / USA 219ms`，总任务约 1.4s，P50 125ms、P90 196.8ms、P95 207.9ms。
 - 取消：并发 1、超时 5000，启动后立即取消，任务 `done`、`cancelled:true`，保留已完成结果。
 - 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增。首次切换时逐节点 `/delay` 返回 HTTP 503，日志为 `dial tcp 155.103.116.238:32001: connect: no route to host`。排查确认：节点带 `mptcp: true`，mihomo 实际连接的是 `172.236.139.17` 等 MPTCP peer，而系统 DNS 只返回不可达的 `155.103.116.238`；sing-box 没有 MPTCP outbound，因此仍拨死地址。引擎把 503 归一化为 `proxy_handshake_error`，没有伪造延迟。
-- 修复：切换到 sing-box 前在 mihomo 仍运行时触发组延迟，从 `/proc/net/tcp` 学习每个节点端口的真实 peer，再按 `server_port` 改写 sing-box JSON 的 `server`（`singbox-peer-map.sh`，由转换器和 `coremgmt::switch` 调用）。实测批量 4 节点得到 `SGP 239ms / HKG 292ms / TWN 380ms` 成功、`USA 503` 失败（success 3/4）；代理出口与 mihomo 一致为 `58.96.192.65`。USA 的 503 是该节点上游不可用，不是 Adapter 或 sing-box 识别错误。
+- 修复：切换到 sing-box 前在 mihomo 仍运行时触发组延迟，从 `/proc/net/tcp` 学习每个节点端口的真实 peer，再按 `server_port` 改写 sing-box JSON 的 `server`（1.9+ 由 `peer::patch_singbox_peers` 纯 Rust 实现，转换器和 `coremgmt::switch` 调用）。实测批量 4 节点得到 `SGP 239ms / HKG 292ms / TWN 380ms` 成功、`USA 503` 失败（success 3/4）；代理出口与 mihomo 一致为 `58.96.192.65`。USA 的 503 是该节点上游不可用，不是 Adapter 或 sing-box 识别错误。
 - sing-box-only 兜底实测（活动内核 sing-box、主 mihomo 未运行）：临时 mihomo 在 19097 启动，组延迟实际拨通 HKG/SGP/TWN/USA（596/636/524/829ms），从 `/proc/net/tcp` 学到 `3.0.61.224` 等真实 peer；临时进程退出后，sing-box 用这些 peer 批量得到 3/4 成功（SGP 296、HKG 356、TWN 372ms，USA 仍 503）。未写入 fake-ip。
 - 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
 

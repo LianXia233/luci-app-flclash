@@ -47,6 +47,23 @@ pub async fn patch_singbox_peers(json_text: &str, config_path: &Path) -> String 
     patch_json(json_text, &map)
 }
 
+/// Applies only the persisted peer map. Used by the offline boot-time
+/// converter, where mihomo is not running and a DoH probe for every node would
+/// delay the service by minutes.
+pub fn apply_cached_peers(json_text: &str, config_path: &Path) -> String {
+    let Ok(raw) = std::fs::read_to_string(config_path) else {
+        return json_text.to_string();
+    };
+    let Ok(doc) = serde_yaml::from_str::<Y>(&raw) else {
+        return json_text.to_string();
+    };
+    let nodes = collect_nodes(&doc);
+    if nodes.is_empty() {
+        return json_text.to_string();
+    }
+    patch_from_cache(json_text, &nodes)
+}
+
 /// Resolve every domain through the provider's `proxy-server-nameserver`.
 /// Only HTTPS DoH endpoints are used; DNS-over-TLS/UDP values are ignored
 /// because the provider's private resolver is the one that knows the MPTCP

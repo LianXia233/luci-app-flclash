@@ -17,12 +17,12 @@ window.FlClashMock = (function () {
     socksPort: 7891,
     httpPort: 7892,
     logLevel: 'info',
-    coreType: 'mihomo',
+    coreType: 'sing-box',
     dnsMode: 'fake-ip',
     tunStack: 'mixed',
     firewallBackend: 'nftables',
     updateState: 'idle',
-    updateCore: 'mihomo',
+    updateCore: 'sing-box',
     startedAt: Date.now() - 1000 * 60 * 48,
     upRate: 42 * KB,
     downRate: 1.4 * MB,
@@ -524,7 +524,7 @@ window.FlClashMock = (function () {
     diagnostics: function () {
       return Promise.resolve({
         text: 'flclash diagnostics (demo data)\n' +
-              'core: ' + (state.coreType || 'mihomo') + '\n' +
+              'core: ' + (state.coreType || 'sing-box') + '\n' +
               'running: ' + (state.running ? 'yes' : 'no') + '\n'
       });
     },
@@ -544,7 +544,7 @@ window.FlClashMock = (function () {
       });
     },
     coreUpdate: function (core) {
-      state.updateCore = core || 'mihomo';
+      state.updateCore = core || 'sing-box';
       state.updateState = 'running';
       const self = this;
       window.setTimeout(function () {

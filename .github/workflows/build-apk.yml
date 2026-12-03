@@ -1,4 +1,4 @@
-name: Build single-package APK/IPK (official mihomo core)
+name: Build single-package APK/IPK (sing-box + mihomo cores)
 
 # ---------------------------------------------------------------------------
 # Layout
@@ -63,6 +63,7 @@ jobs:
             rust_target: aarch64-unknown-linux-musl
             rust_arch: aarch64
             mihomo_asset_prefix: mihomo-linux-arm64
+            singbox_arch: arm64
             expect: 'ARM aarch64'
             # runner 已自带 build-essential/file/binutils/curl/git/zstd；
             # arm 只需交叉 C 编译器（ring 的 C 代码），不需要 g++/musl-tools。
@@ -74,6 +75,7 @@ jobs:
             # / J1900 soft-routers that crash with `Illegal instruction` on the
             # default (v3) build.
             mihomo_asset_prefix: mihomo-linux-amd64-compatible
+            singbox_arch: amd64
             expect: 'x86-64'
             # musl-gcc 来自 musl-tools；不需要 arm 交叉编译器。
             host_pkgs: musl-tools
@@ -148,7 +150,7 @@ jobs:
           musl-gcc --version | head -1 || true
           aarch64-linux-gnu-gcc --version | head -1 || true
           cargo build --release --locked --target "${{ matrix.rust_target }}" --bins
-          for b in flclash-api flclash-core-bridge; do
+          for b in flclash-api; do
             f="target/${{ matrix.rust_target }}/release/$b"
             file "$f"
             file "$f" | grep -q 'ELF' || { echo "$b: not ELF"; exit 1; }
@@ -218,6 +220,63 @@ jobs:
             echo "mihomo has an interpreter (not static)"; exit 1
           fi
           echo "MIHOMO_VERSION=$tag" >> "$GITHUB_ENV"
+          sha256sum "$f"
+
+      - name: Fetch official sing-box core (release asset + digest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SBX_ARCH: ${{ matrix.singbox_arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p luci-app-flclash/root/usr/bin
+          api="https://api.github.com/repos/SagerNet/sing-box/releases/latest"
+          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" "$api")
+          tag=$(printf '%s' "$rel" | jq -r '.tag_name')
+          test -n "$tag" -a "$tag" != "null" || { echo "cannot resolve latest sing-box release"; exit 1; }
+          ver="${tag#v}"
+          asset="sing-box-${ver}-linux-${SBX_ARCH}-musl.tar.gz"
+          url=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url')
+          digest=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.digest // "")')
+          size=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.size // 0)')
+          test -n "$url" -a "$url" != "null" || { echo "release asset $asset not found"; exit 1; }
+          echo "sing-box release: $tag asset: $asset"
+
+          dl="$RUNNER_TEMP/singbox"
+          mkdir -p "$dl"
+          dl_file="$dl/$asset"
+          fd=(--local -d "$dl" -o "$asset" -s 16)
+          if [ -n "$digest" ] && [ "$digest" != "null" ]; then
+            fd+=(--checksum "${digest/:/=}")
+          else
+            echo "warning: sing-box release asset has no digest metadata; size check only"
+          fi
+          ok=0
+          for base in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/"; do
+            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
+            rm -f "$dl_file"
+            echo "retrying sing-box asset via ${base:-direct}"
+          done
+          [ "$ok" = 1 ] || { echo "sing-box download failed (direct and mirrors)"; exit 1; }
+          got=$(stat -c%s "$dl_file")
+          if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
+            [ "$got" = "$size" ] || { echo "sing-box size mismatch: $got != $size"; exit 1; }
+          fi
+
+          mkdir -p "$RUNNER_TEMP/singbox-unpack"
+          tar -xzf "$dl_file" -C "$RUNNER_TEMP/singbox-unpack"
+          found=$(find "$RUNNER_TEMP/singbox-unpack" -type f -name 'sing-box' | head -n1)
+          test -n "$found" || { echo "sing-box binary not found in archive"; exit 1; }
+          cp "$found" luci-app-flclash/root/usr/bin/sing-box
+          chmod 0755 luci-app-flclash/root/usr/bin/sing-box
+          f=luci-app-flclash/root/usr/bin/sing-box
+          file "$f"
+          file "$f" | grep -q 'ELF' || { echo "sing-box: not ELF"; exit 1; }
+          file "$f" | grep -q '${{ matrix.expect }}' || { echo "sing-box: wrong arch"; exit 1; }
+          if readelf -l "$f" 2>/dev/null | grep -q INTERP; then
+            echo "sing-box has an interpreter (not static)"; exit 1
+          fi
+          echo "SINGBOX_VERSION=$tag" >> "$GITHUB_ENV"
           sha256sum "$f"
 
       - name: Stage Rust binaries into the single package
@@ -700,7 +759,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh luci-app-flclash/root/usr/bin/
-          for b in mihomo flclash-api; do
+          for b in sing-box mihomo flclash-api; do
             f="luci-app-flclash/root/usr/bin/$b"
             test -f "$f" || { echo "missing $b"; exit 1; }
             chmod 0755 "$f"
@@ -726,6 +785,7 @@ jobs:
           # invoking po2lmo during the package compile.
           rm -rf sdk/package/luci-app-flclash/po
           test -f sdk/package/luci-app-flclash/root/usr/bin/mihomo
+          test -f sdk/package/luci-app-flclash/root/usr/bin/sing-box
           test -f sdk/package/luci-app-flclash/root/usr/bin/flclash-api
           test -f sdk/package/luci-app-flclash/htdocs/luci-static/resources/flclash.js
           test -f sdk/package/luci-app-flclash/root/usr/share/rpcd/ucode/luci.flclash
@@ -853,7 +913,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.PKG_VERSION }}
-          name: FlClash v${{ env.PKG_VERSION }} — official mihomo core (apk + ipk)
+          name: FlClash v${{ env.PKG_VERSION }} — sing-box + mihomo cores (apk + ipk)
           body: |
             Single-package **luci-app-flclash**: official **MetaCubeX/mihomo** core + Rust bridge + native LuCI app + WebUI in ONE package.
 

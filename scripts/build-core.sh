@@ -126,3 +126,68 @@ chmod 0755 "$OUT/mihomo"
 echo "== installed =="
 ls -lh "$OUT/mihomo"
 "$OUT/mihomo" -v 2>/dev/null | head -n 2 || true
+
+# ---------------------------------------------------------------------------
+# Official SagerNet/sing-box release (the default core since 1.9.0).
+# The package ships both cores: a fresh install defaults to sing-box, and
+# mihomo remains selectable for subscriptions that need it.
+# ---------------------------------------------------------------------------
+echo "== resolving latest SagerNet/sing-box release =="
+sbrel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+	"https://api.github.com/repos/SagerNet/sing-box/releases/latest") || {
+	echo "warning: cannot resolve sing-box release; packaging mihomo only" >&2
+	exit 0
+}
+sbtag=$(printf '%s' "$sbrel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+sbver=${sbtag#v}
+case "$(uname -m)" in
+	x86_64)  SB_ARCH=amd64 ;;
+	aarch64) SB_ARCH=arm64 ;;
+	armv7l|armv6l) SB_ARCH=armv7 ;;
+	mips|mipsel) SB_ARCH=mipsle ;;
+	*) echo "warning: unsupported host arch $(uname -m) for sing-box" >&2; exit 0 ;;
+esac
+sbasset="sing-box-${sbver}-linux-${SB_ARCH}-musl.tar.gz"
+sburl=$(printf '%s' "$sbrel" | python3 -c '
+import json,sys
+rel=json.load(sys.stdin)
+name=sys.argv[1]
+for a in rel.get("assets", []):
+    if a["name"] == name:
+        print(a["browser_download_url"])
+        break
+' "$sbasset")
+sbdigest=$(printf '%s' "$sbrel" | python3 -c '
+import json,sys
+rel=json.load(sys.stdin)
+name=sys.argv[1]
+for a in rel.get("assets", []):
+    if a["name"] == name:
+        print(a.get("digest") or "")
+        break
+' "$sbasset")
+if [ -z "$sburl" ]; then
+	echo "warning: sing-box asset $sbasset not found; packaging mihomo only" >&2
+	exit 0
+fi
+echo "sing-box: $sbtag ($sbasset)"
+mkdir -p "$tmp/sb"
+curl -fL --retry 5 --retry-all-errors --max-time 600 -o "$tmp/sb.tar.gz" "$sburl"
+if [ -n "$sbdigest" ]; then
+	echo "${sbdigest#sha256:}  $tmp/sb.tar.gz" | sha256sum -c - || {
+		echo "error: sing-box digest mismatch" >&2
+		exit 1
+	}
+else
+	echo "warning: sing-box release published no digest; relying on HTTPS" >&2
+fi
+tar -xzf "$tmp/sb.tar.gz" -C "$tmp/sb"
+found=$(find "$tmp/sb" -type f -name 'sing-box' | head -n1)
+if [ -n "$found" ]; then
+	cp "$found" "$OUT/sing-box"
+	chmod 0755 "$OUT/sing-box"
+	ls -lh "$OUT/sing-box"
+	"$OUT/sing-box" version 2>/dev/null | head -n 2 || true
+else
+	echo "warning: sing-box binary missing from archive; packaging mihomo only" >&2
+fi

@@ -684,7 +684,7 @@ const methods = {
 				api_running: procs.api,
 				bridge_running: procs.bridge,
 				proxy_running: status ? status.running === true : procs.core,
-				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
 				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
 				core_version: (status && status.coreVersion) ? status.coreVersion : core_version(),
 				api_version: (status && status.apiVersion) ? status.apiVersion : '',
@@ -752,7 +752,7 @@ const methods = {
 			};
 			return {
 				api: (api_status_obj && api_status_obj.apiVersion) ? api_status_obj.apiVersion : '',
-				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
 				mihomo: mihomo_version(),
 				singbox: singbox_version(),
 				geoip: stat_size(DATA_DIR + '/geoip-cn.srs'),
@@ -941,7 +941,7 @@ const methods = {
 			const ctx = uci_cursor();
 			return {
 				enabled: uci_get(ctx, 'main', 'enabled') == '1',
-				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
 				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
 				mode: uci_get(ctx, 'main', 'mode') || 'rule',
 				log_level: uci_get(ctx, 'main', 'log_level') || 'warning',
@@ -1256,7 +1256,7 @@ const methods = {
 	update_core: {
 		args: { core: 'core' },
 		call: function (req) {
-			const core = (req != null && req.args != null) ? req.args.core : 'mihomo';
+			const core = (req != null && req.args != null) ? req.args.core : 'sing-box';
 			if (index(CORE_TYPES, '' + core) < 0)
 				return { error: 'unknown core type' };
 			return task_result(api_body('/core/update', { core: core }));
@@ -1277,7 +1277,7 @@ const methods = {
 				log: (readfile('/tmp/flclash-update.log') || ''),
 				geo_state: read_line('/tmp/flclash-geo.state') || 'idle',
 				geo_log: (readfile('/tmp/flclash-geo.log') || ''),
-				core_type: uci_get(ctx, 'main', 'core_type') || 'mihomo',
+				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
 				core_version: core_version()
 			};
 		}
