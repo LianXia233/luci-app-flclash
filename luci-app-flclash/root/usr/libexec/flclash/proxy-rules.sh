@@ -826,11 +826,37 @@ dnsmasq_restart_robust() {
 	netstat -lnu 2>/dev/null | grep -q ":53 "
 }
 
+# Is something actually listening on 127.0.0.1:<port>? TCP or UDP: a local
+# resolver may serve either.
+dns_listener_check() {
+	local port=$1
+	[ -n "$port" ] || return 1
+	netstat -lntu 2>/dev/null | grep -Eq "127\.0\.0\.1:${port}([[:space:]]|$)"
+}
+
+# A DNS hand-off is only safe when the core really serves DNS: pairing
+# `server=127.0.0.1:<port>` with no-resolv and handing that to a dead socket
+# blackholes every query on the LAN. Give a freshly started core a moment.
+dns_listener_up() {
+	local port=$1 i=0
+	while [ $i -lt 5 ]; do
+		dns_listener_check "$port" && return 0
+		i=$((i+1))
+		[ $i -lt 5 ] && sleep 1
+	done
+	return 1
+}
+
 dns_save() {
 	[ "$(uci -q get flclash.proxy.dns_saved 2>/dev/null)" = "1" ] && return 0
-	local cur noresolv filter
+	local cur noresolv filter dns_port kept=0 skipped=
+	# Compare against the port the core really uses, not the built-in default:
+	# with a sing-box core on a custom port the old check missed our own
+	# hand-off and saved it as if it were a native upstream.
+	dns_port=$(core_dns_port)
+	[ -n "$dns_port" ] || dns_port=$DNS_PORT
 	cur=$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null)
-	case " $cur " in *"127.0.0.1#$DNS_PORT"*) return 0 ;; esac
+	case " $cur " in *"127.0.0.1#$dns_port"*) return 0 ;; esac
 	noresolv=$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)
 	filter=$(uci -q get dhcp.@dnsmasq[0].filter_aaaa 2>/dev/null)
 	uci -q set flclash.proxy=proxy
@@ -838,7 +864,33 @@ dns_save() {
 	uci -q set flclash.proxy.saved_noresolv="${noresolv:-0}"
 	uci -q set flclash.proxy.saved_filter_aaaa="${filter:-0}"
 	uci -q delete flclash.proxy.saved_server 2>/dev/null
-	for cur in $cur; do uci -q add_list "flclash.proxy.saved_server=$cur"; done
+	skipped=""
+	for cur in $cur; do
+		# A loopback upstream is somebody's DNS hand-off, not usually a
+		# native one. Saving a *dead* one - typically another proxy app's
+		# leftover 127.0.0.1#5333 - made dns_off() restore a pointer to a
+		# listener that will never answer again, long after that app was
+		# gone. A live local resolver (AdGuard Home, unbound, ...) is a
+		# legitimate upstream and must survive the round trip.
+		case "$cur" in
+			127.0.0.1#*|localhost#*|::1#*|\[::1\]#*)
+				if ! dns_listener_check "${cur##*#}"; then
+					skipped="$skipped $cur"
+					continue
+				fi
+				;;
+		esac
+		uci -q add_list "flclash.proxy.saved_server=$cur"
+		kept=1
+	done
+	[ -n "$skipped" ] && logger -t flclash-proxy "not restoring dead upstream(s):$skipped"
+	if [ "$kept" = "1" ]; then
+		uci -q delete flclash.proxy.saved_server_empty 2>/dev/null
+	else
+		# Nothing native was configured: dns_off() must leave the list empty
+		# so dnsmasq falls back to resolv.conf.auto instead of to a dead port.
+		uci -q set flclash.proxy.saved_server_empty=1
+	fi
 	uci -q commit flclash
 }
 
@@ -879,6 +931,14 @@ dns_on() {
 			dnsmasq_restart_robust
 		fi
 		return 0
+	fi
+	if ! dns_listener_up "$dns_port"; then
+		# Never point dnsmasq (and no-resolv) at a port nobody serves: one
+		# dead hand-off made every lookup on the LAN fail until converge ran
+		# again. Keep the native upstreams and let the next sync retry.
+		logger -t flclash-proxy "DNS hand-off skipped: nothing listening on 127.0.0.1:$dns_port"
+		dns_off
+		return 1
 	fi
 	dns_save
 	mkdir -p "$DNSMASQ_CONF_DIR"
@@ -940,7 +1000,7 @@ dns_off() {
 		filter=$(uci -q get flclash.proxy.saved_filter_aaaa 2>/dev/null)
 		uci -q delete dhcp.@dnsmasq[0].filter_aaaa 2>/dev/null && change=1
 		[ "$filter" = "1" ] && { uci -q set dhcp.@dnsmasq[0].filter_aaaa=1 && change=1; }
-		for key in dns_saved saved_noresolv saved_filter_aaaa saved_server dns_filter_managed; do
+		for key in dns_saved saved_noresolv saved_filter_aaaa saved_server saved_server_empty dns_filter_managed; do
 			uci -q delete "flclash.proxy.$key" 2>/dev/null
 		done
 		uci -q commit flclash
