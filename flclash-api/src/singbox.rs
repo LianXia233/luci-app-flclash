@@ -1427,6 +1427,105 @@ struct DnsOut {
     strategy: String,
 }
 
+/// Provider resolvers (`proxy-server-nameserver`). Only HTTPS endpoints can
+/// carry the per-subscription DoH path, and only they know a node's live peer
+/// set, so they are the only upstreams allowed to answer node names.
+fn proxy_server_dns_endpoints(y: &Y) -> Vec<String> {
+    let Some(dns) = y.get("dns").and_then(Y::as_mapping) else {
+        return Vec::new();
+    };
+    let Some(list) = dns.get("proxy-server-nameserver").and_then(Y::as_sequence) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in list {
+        let Some(raw) = item.as_str() else { continue };
+        let raw = raw.split('#').next().unwrap_or(raw).trim();
+        if raw.starts_with("https://") && !out.iter().any(|v| v == raw) {
+            out.push(raw.to_string());
+        }
+    }
+    out
+}
+
+/// DoH path of a provider resolver URL (`https://host:port/some/path`).
+fn doh_path(url: &str) -> Option<String> {
+    let rest = url.trim().strip_prefix("https://")?;
+    let idx = rest.find('/')?;
+    let tail = &rest[idx..];
+    let path = tail.split('#').next().unwrap_or(tail);
+    if path.is_empty() {
+        None
+    } else {
+        Some(path.to_string())
+    }
+}
+
+/// Domain names of the subscription's nodes. These are the only names the
+/// provider resolver may answer; leaking them to a public resolver returns a
+/// polluted address that the tunnel can never dial.
+fn node_server_domains(y: &Y) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(Y::Sequence(nodes)) = y.get("proxies") else {
+        return out;
+    };
+    for node in nodes {
+        let Some(host) = node.get("server").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let host = host.trim();
+        if host.is_empty() || is_ip(host) {
+            continue;
+        }
+        if !out.iter().any(|d| d == host) {
+            out.push(host.to_string());
+        }
+    }
+    out
+}
+
+/// A provider resolver reached through the tunnel is a deadlock: carrying the
+/// tunnel already needs the node, and the node needs this resolver. Keep those
+/// endpoints on the direct path whatever the subscription's rules say.
+fn provider_resolver_route(y: &Y) -> Option<J> {
+    let endpoints = proxy_server_dns_endpoints(y);
+    if endpoints.is_empty() {
+        return None;
+    }
+    let mut domains: Vec<String> = Vec::new();
+    let mut cidrs: Vec<String> = Vec::new();
+    for url in endpoints {
+        let (_, host, _) = parse_dns_addr(&url);
+        if host.is_empty() {
+            continue;
+        }
+        if is_ip(&host) {
+            let cidr = if host.contains(':') {
+                format!("{host}/128")
+            } else {
+                format!("{host}/32")
+            };
+            if !cidrs.iter().any(|c| c == &cidr) {
+                cidrs.push(cidr);
+            }
+        } else if !domains.iter().any(|d| d == &host) {
+            domains.push(host);
+        }
+    }
+    if domains.is_empty() && cidrs.is_empty() {
+        return None;
+    }
+    let mut rule = serde_json::Map::new();
+    if !domains.is_empty() {
+        rule.insert("domain".to_string(), json!(domains));
+    }
+    if !cidrs.is_empty() {
+        rule.insert("ip_cidr".to_string(), json!(cidrs));
+    }
+    rule.insert("outbound".to_string(), json!("DIRECT"));
+    Some(J::Object(rule))
+}
+
 /// Build the sing-box DNS module from the Clash `dns:` block.
 ///
 /// Split DNS parity:
@@ -1532,6 +1631,33 @@ fn dns_object(
         let tag = format!("dns-foreign-{idx}");
         servers.push(dns_server_tagged(addr, &tag, &bootstrap_tag, detour));
         foreign_tags.push(tag);
+    }
+
+    // 4.5) Provider resolvers. Dialed directly (no detour): routing them
+    //      through the tunnel would make resolving a node depend on that very
+    //      node. Their hostnames are bootstrapped by the domestic encrypted
+    //      resolver, and they are wired to the node names only.
+    let mut provider_tags: Vec<String> = Vec::new();
+    for (idx, url) in proxy_server_dns_endpoints(y).iter().enumerate() {
+        let tag = format!("dns-provider-{idx}");
+        let mut srv = dns_server_tagged(url, &tag, "", None);
+        if let Some(path) = doh_path(url) {
+            srv["path"] = json!(path);
+        }
+        let (_, host, _) = parse_dns_addr(url);
+        if !host.is_empty() && !is_ip(&host) {
+            srv["domain_resolver"] = json!({"server": domestic.clone(), "strategy": strategy});
+        }
+        servers.push(srv);
+        provider_tags.push(tag);
+    }
+    let node_domains = node_server_domains(y);
+    if let Some(tag) = provider_tags.first() {
+        if !node_domains.is_empty() {
+            // First rule wins: node names must never fall through to a public
+            // or proxied resolver and come back polluted.
+            rules.insert(0, json!({"domain": node_domains, "server": tag}));
+        }
     }
 
     // 5) nameserver-policy: custom domain keys become DNS rules. geosite keys
@@ -2033,6 +2159,11 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     // Recover the real domain for redirected/TUN connections whose rules are
     // domain-based; fake-ip alone does not cover hard-coded IP traffic.
     pre_rules.push(json!({"action": "sniff"}));
+    // Provider resolvers must stay off the tunnel even when the subscription's
+    // own rules would send them through it.
+    if let Some(rule) = provider_resolver_route(&doc) {
+        pre_rules.push(rule);
+    }
     if let Some(tun) = tun_inbound(&doc, ipv6) {
         inbounds.push(tun);
     }
