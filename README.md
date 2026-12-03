@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 官方 MetaCubeX/mihomo + sing-box 双内核 · Rust/Tokio API 桥 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.8.8-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-1.8.9-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -56,6 +56,16 @@ FlClash 的 OpenWrt 移植（1.6+）：把**官方 [MetaCubeX/mihomo](https://gi
 - **OpenWrt 兼容**：启动前环境预检（kmod 动态探测 / `/dev/net/tun` / IPv6 禁用降级 / CA 证书 / NTP 时钟 / 磁盘空间），缺模块时给出明确中文提示并阻断无效代理模式，避免配置半生效导致断网。
 - **优雅降级**：内核停止时读接口回退到 `config.yaml`，仍可查看状态与保存配置；依赖内核的写操作返回明确的 `503`。
 - **`sysupgrade` 保留**：订阅、混入、`api.secret` 与 UCI 配置跨升级保留（`keep.d` + conffiles）。
+
+## 版本说明（1.8.9）
+
+`1.8.9` 修复 DNS 接管可能把整个局域网的解析彻底打死的两个缺陷。
+
+- **不再把死掉的 loopback 上游当成「用户原生 DNS」保存。** `dns_save()` 过去把 `dhcp.@dnsmasq[0].server` 原样存进 `saved_server`，于是别的代理插件遗留的 `127.0.0.1#5333` 这类早就没人监听的端口被当成本机原生上游，`dns_off()` 每次停止代理都把它还原回来——即使那个插件早已卸载。现在保存时跳过监听不到的 loopback 上游，而**仍然存活**的本地解析器（AdGuard Home / unbound 等）照常保存与还原。
+- **接管前先确认内核真的在提供 DNS。** `dns_on()` 过去直接把 dnsmasq 指向 `127.0.0.1:<dns_port>` 并同时置 `noresolv=1`，不等内核的 DNS 监听器绑定完成。内核尚未就绪时 dnsmasq 一个可用上游都没有，局域网所有查询失败，直到下一轮 converge 才恢复。现在先探测端口，探不到就保留原生上游并返回失败，交给 60 秒的 converge 重试。
+- 端口比对改用 `core_dns_port()` 而非内置默认值，sing-box 内核跑在自定义端口时也能认出是自家接管。
+
+新增 `test/dns-handooff.sh`：mock 掉 `uci` 与 `netstat`，覆盖死上游、内核未监听、正常往返、本地解析器保留、幂等五组场景。
 
 ## 版本说明（1.8.8）
 
@@ -380,7 +390,7 @@ binaries (2 arch) ──► package (10 combos) ──► release (10 assets)
   同一份 `luci.mk` 定义适配两种包管理器；SDK 下载走 FluxDown 16 分段 + sha256sums 校验 + `actions/cache`；feeds 只 `update luci`（提供 `luci.mk` 与 `po2lmo` 源码，后者缺失时自举编译，失败则回退英文界面）。
 - **release**：断言恰好 6 apk + 4 ipk，生成 `sha256sums.txt`，发布；发布后执行 `Keep only the current release`，删除除当前 `v${PKG_VERSION}` 外的所有 Release 与 git tag，仓库只保留最新版本。
 
-版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.8.8`）。
+版本号唯一来源：`luci-app-flclash/Makefile` 的 `PKG_VERSION`，CI 断言与 `flclash-api/Cargo.toml`、`flclash/compat.js` 的 UI 版本戳一致（当前 `1.8.9`）。
 
 ### 密钥扫描（gitleaks）
 
