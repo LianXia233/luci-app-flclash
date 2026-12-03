@@ -61,7 +61,7 @@ set_default flclash.update.auto_check '0'
 if ! uci -q get flclash.dns >/dev/null 2>&1; then
 	uci set flclash.dns=flclash
 	uci set flclash.dns.split='1'
-	uci set flclash.dns.mode='fake-ip'
+	uci set flclash.dns.mode='redir-host'
 	uci add_list flclash.dns.domestic_dns='https://223.5.5.5/dns-query'
 	uci add_list flclash.dns.domestic_dns='https://doh.pub/dns-query'
 	uci add_list flclash.dns.domestic_dns='tls://dot.pub'
@@ -71,7 +71,7 @@ if ! uci -q get flclash.dns >/dev/null 2>&1; then
 	uci add_list flclash.dns.bootstrap_dns='223.5.5.5'
 	uci add_list flclash.dns.bootstrap_dns='119.29.29.29'
 fi
-uci -q get flclash.dns.mode >/dev/null 2>&1 || uci set flclash.dns.mode='fake-ip'
+uci -q get flclash.dns.mode >/dev/null 2>&1 || uci set flclash.dns.mode='redir-host'
 uci -q get flclash.dns.fake_ip_range >/dev/null 2>&1 || uci set flclash.dns.fake_ip_range='198.18.0.1/16'
 
 # Mode / IPv6 schema: derive once from the 1.5.x switches.

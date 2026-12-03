@@ -963,7 +963,7 @@ const methods = {
 				},
 				dns: {
 					split: uci_get(ctx, 'dns', 'split') != '0',
-					mode: uci_get(ctx, 'dns', 'mode') || 'fake-ip',
+					mode: uci_get(ctx, 'dns', 'mode') || 'redir-host',
 					domestic_dns: uci_list(ctx, 'dns', 'domestic_dns'),
 					foreign_dns: uci_list(ctx, 'dns', 'foreign_dns'),
 					bootstrap_dns: uci_list(ctx, 'dns', 'bootstrap_dns')

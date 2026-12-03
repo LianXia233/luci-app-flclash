@@ -1042,6 +1042,41 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
             apply_split_dns(dns);
         }
     }
+    // DNS mode is owned by this plugin, not by the subscription: real-IP
+    // (redir-host) is the default because it survives core restarts and a
+    // downstream router caching answers, and because fake-IP depends on a
+    // mapping table that dies with the core. `mixed` keeps fake-IP addressing
+    // plus the sniffer; an explicit `fake-ip` choice is still honoured.
+    let uci_dns_mode = uci_get_key("flclash.dns.mode");
+    let dns_mode = match uci_dns_mode.as_str() {
+        "fake-ip" | "mixed" => "fake-ip",
+        _ => "redir-host",
+    };
+    if let Some(dns) = root.get_mut("dns").and_then(|v| v.as_object_mut()) {
+        dns.insert(
+            "enhanced-mode".into(),
+            Value::String(dns_mode.to_string()),
+        );
+    }
+    // With real IPs the core only sees the destination address, so domain
+    // rules need the inbound sniffer (TLS SNI / HTTP Host) — the same
+    // approach HomeProxy uses. fake-IP alone maps the domain at DNS time.
+    if dns_mode == "redir-host" || uci_dns_mode == "mixed" {
+        let sniffer = root
+            .entry("sniffer".to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(sn) = sniffer.as_object_mut() {
+            sn.insert("enable".into(), Value::Bool(true));
+            sn.insert(
+                "sniff".into(),
+                serde_json::json!({
+                    "HTTP": { "ports": ["80", "8080-8880"], "override-destination": true },
+                    "TLS": { "ports": ["443", "8443"] },
+                    "QUIC": { "ports": ["443", "8443"] }
+                }),
+            );
+        }
+    }
     if let Some(tun) = root.get_mut("tun").and_then(|v| v.as_object_mut()) {
         tun.insert("enable".into(), Value::Bool(mode == "tun"));
         tun.remove("enabled");
@@ -1808,6 +1843,55 @@ mod tests {
         let doc: Value = serde_yaml::from_str(&out).unwrap();
         let expects_dat = Path::new("/etc/flclash/GeoIP.dat").is_file();
         assert_eq!(doc["geodata-mode"], expects_dat);
+    }
+
+    #[test]
+    fn split_dns_keeps_airport_node_dns_and_encrypted_sets() {
+        let out = enforce_invariants(
+            "dns:
+  proxy-server-nameserver: ['tls://1.1.1.1']
+  enhanced-mode: fake-ip
+proxies: []
+rules:
+  - MATCH,DIRECT
+",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        // Airport-provided node DNS wins over every built-in default.
+        assert_eq!(doc["dns"]["proxy-server-nameserver"][0], "tls://1.1.1.1");
+        let enc = |list: &Value| {
+            list.as_array().unwrap().iter().all(|v| {
+                let s = v.as_str().unwrap_or("");
+                s.starts_with("https://") || s.starts_with("tls://")
+            })
+        };
+        // Domestic and foreign resolvers must both be encrypted.
+        assert!(enc(&doc["dns"]["nameserver"]));
+        assert!(enc(&doc["dns"]["fallback"]));
+        // Domain splits: CN/private -> domestic, everything else -> foreign.
+        assert!(doc["dns"]["nameserver-policy"]["geosite:cn"].is_array());
+        assert!(doc["dns"]["nameserver-policy"]["geosite:geolocation-!cn"].is_array());
+        assert_eq!(doc["dns"]["fallback-filter"]["geoip"], true);
+    }
+
+    #[test]
+    fn invariants_default_to_real_ip_and_sniffer() {
+        // The plugin owns the DNS mode: with no explicit UCI choice the
+        // profile's fake-ip must be replaced by real-IP + sniffing.
+        let out = enforce_invariants(
+            "dns:
+  enhanced-mode: fake-ip
+proxies: []
+rules:
+  - MATCH,DIRECT
+",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(doc["dns"]["enhanced-mode"], "redir-host");
+        assert_eq!(doc["sniffer"]["enable"], true);
+        assert!(doc["sniffer"]["sniff"]["TLS"].is_object());
     }
 
     #[test]

@@ -662,11 +662,11 @@ return view.extend({
 		so.value('redir-host', _('Redir-Host'));
 		so.value('mixed', _('Mixed'));
 		so.cfgvalue = function () {
-			return (this._current || 'fake-ip');
+			return (this._current || 'redir-host');
 		};
 		so.write = function (section_id, value) {
 			const option = this;
-			const previous = option._current || 'fake-ip';
+			const previous = option._current || 'redir-host';
 			/* Only trust the new value once the API accepted it. On failure,
 			 * restore both the stored value and the visible control instead of
 			 * swallowing the error and showing a state that was never saved. */

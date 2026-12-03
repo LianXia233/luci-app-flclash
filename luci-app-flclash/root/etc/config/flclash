@@ -78,7 +78,7 @@ config flclash 'proxy'
 config flclash 'dns'
 	option split '1'
 	# Enhanced mode of the mihomo dns block: fake-ip | redir-host | mixed.
-	option mode 'fake-ip'
+	option mode 'redir-host'
 	list domestic_dns 'https://223.5.5.5/dns-query'
 	list domestic_dns 'https://doh.pub/dns-query'
 	list domestic_dns 'tls://dot.pub'
