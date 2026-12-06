@@ -419,7 +419,6 @@ return view.extend({
 		s.anonymous = true;
 		s.tab('service', _('Service'));
 		s.tab('access', _('Access Control'));
-		s.tab('dns', _('Split DNS'));
 
 		o = s.taboption('service', form.DummyValue, '_status_strip');
 		const strip = E('div', { 'class': 'flclash-toolbar', 'style': 'margin:0' }, _('Collecting data...'));
@@ -682,84 +681,7 @@ return view.extend({
 		so.rmempty = false;
 		so.depends('enabled', '1');
 
-		/* ------------------------------------------------------------ Split DNS */
-
-		o = s.taboption('dns', form.SectionValue, '_dns', form.NamedSection, 'dns', 'flclash');
-		ss = o.subsection;
-
-		so = ss.option(form.Flag, 'split', _('Enable split DNS'),
-			_('Domestic and private domains use the domestic resolvers; the rest use the foreign list.'));
-		so.default = '1';
-		so.rmempty = false;
-
-		/* Virtual option: the enhanced mode lives in config.yaml and is applied
-		 * through the local REST API, not UCI. */
-		so = ss.option(form.ListValue, '_enhanced_mode', _('Enhanced mode'));
-		enhancedOption = so;
-		so.value('fake-ip', _('Fake-IP'));
-		so.value('redir-host', _('Redir-Host'));
-		so.value('mixed', _('Mixed'));
-		so.cfgvalue = function () {
-			return (this._current || 'redir-host');
-		};
-		so.write = function (section_id, value) {
-			const option = this;
-			const previous = option._current || 'redir-host';
-			/* Only trust the new value once the API accepted it. On failure,
-			 * restore both the stored value and the visible control instead of
-			 * swallowing the error and showing a state that was never saved. */
-			return fc.run(fc.saveDns, { dns: { 'enhanced-mode': value } }).then(() => {
-				option._current = value;
-			}).catch((error) => {
-				option._current = previous;
-				const uiEl = typeof option.getUIElement === 'function' ? option.getUIElement(section_id) : null;
-				if (uiEl && typeof uiEl.setValue === 'function')
-					uiEl.setValue(previous);
-				fc.notifyError(error);
-				return Promise.reject(error);
-			});
-		};
-		so.depends('split', '1');
-
-		so = ss.option(form.DynamicList, 'domestic_dns', _('Domestic DNS servers'));
-		so.placeholder = 'https://223.5.5.5/dns-query';
-		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DynamicList, 'foreign_dns', _('Foreign DNS servers'));
-		so.placeholder = 'https://1.1.1.1/dns-query';
-		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS (plain IPs)'));
-		so.placeholder = '223.5.5.5';
-		so.validate = function (section_id, value) {
-			return (!value || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('plain IP address'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DummyValue, '_dns_note');
-		so.cfgvalue = function () {
-			return _('Fake-IP range, fallback filters and nameserver-policy live on the Advanced page.');
-		};
-
-		/* Enhanced-mode current value comes from the API; refresh it once. */
-		return L.resolveDefault(fc.getConfig(), {}).then((cfg) => {
-			const dnsMode = (cfg && cfg.dns && cfg.dns.mode) ? cfg.dns.mode : null;
-			if (dnsMode)
-				enhancedOption._current = dnsMode;
-			return m.render();
-		}).then((node) => {
+				return m.render().then((node) => {
 			/* `form.Flag` only stages `main.enabled`; without an explicit
 			 * service action, Save & Apply left the old core instance running
 			 * (procd keeps unchanged instances) and the checkbox looked checked

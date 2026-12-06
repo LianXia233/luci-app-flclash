@@ -456,7 +456,7 @@ function renderBackupPanel() {
 
 return view.extend({
 	render: function () {
-		let m, s, o;
+		let m, s, o, so, ss, enhancedOption;
 
 		m = new form.Map('flclash', _('FlClash — Advanced Settings'));
 
@@ -482,6 +482,68 @@ return view.extend({
 		// No TUN stack selector: sing-box 1.15 replaced the gvisor/system
 		// stacks with one built-in stack and 1.17 removes the option, so the
 		// only honest UI is none.
+		/* Split DNS（从「客户端设置」迁入，统一由本页管理）：
+		 * split/domestic/foreign/bootstrap 存 UCI，由后端在生成 sing-box
+		 * 配置时注入；Enhanced mode 仍直接写入 config.yaml 的 dns 块。 */
+		o = s.taboption('dns', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Flag, 'split', _('启用分流域名解析'),
+			_('国内与私有域名使用国内 DNS，其余使用国外 DNS。'));
+		so.default = '1';
+		so.rmempty = false;
+
+		so = ss.option(form.ListValue, '_enhanced_mode', _('DNS 解析模式'));
+		enhancedOption = so;
+		so.value('fake-ip', _('Fake-IP'));
+		so.value('redir-host', _('Redir-Host'));
+		so.value('mixed', _('Mixed'));
+		so.cfgvalue = function () {
+			return (this._current || 'redir-host');
+		};
+		so.write = function (section_id, value) {
+			const option = this;
+			const previous = option._current || 'redir-host';
+			return fc.run(fc.saveDns, { dns: { 'enhanced-mode': value } }).then(() => {
+				option._current = value;
+			}).catch((error) => {
+				option._current = previous;
+				const uiEl = typeof option.getUIElement === 'function' ? option.getUIElement(section_id) : null;
+				if (uiEl && typeof uiEl.setValue === 'function')
+					uiEl.setValue(previous);
+				fc.notifyError(error);
+				return Promise.reject(error);
+			});
+		};
+		so.depends('split', '1');
+
+		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
+		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'foreign_dns', _('国外 DNS 服务器'));
+		so.placeholder = 'https://1.1.1.1/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS（纯 IP）'));
+		so.placeholder = '223.5.5.5';
+		so.validate = function (section_id, value) {
+			return (!value || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('plain IP address'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
 		o = s.taboption('dns', form.DummyValue, '_dnsadv');
 		o.render = L.bind(renderDnsPanel, this);
 
@@ -494,7 +556,13 @@ return view.extend({
 		o = s.taboption('backup', form.DummyValue, '_backup');
 		o.render = L.bind(renderBackupPanel, this);
 
-		return m.render().then((node) => E('div', {}, [
+		/* Enhanced-mode 现值来自 API，渲染前同步一次。 */
+		return L.resolveDefault(fc.getConfig(), {}).then((cfg) => {
+			const dnsMode = (cfg && cfg.dns && cfg.dns.mode) ? cfg.dns.mode : null;
+			if (dnsMode)
+				enhancedOption._current = dnsMode;
+			return m.render();
+		}).then((node) => E('div', {}, [
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			node
 		]));

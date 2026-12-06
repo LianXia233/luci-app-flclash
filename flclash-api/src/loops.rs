@@ -333,20 +333,74 @@ pub async fn sync_proxy(_st: std::sync::Arc<AppState>) {
 
 /// Subscription auto-update: refreshes URL profiles past their interval and
 /// re-applies the active one.
+///
+/// Native Rust scheduler (no cron/ucode involvement):
+///   * stable per-profile jitter (±2 min) so every router does not refresh the
+///     same airport at the same minute;
+///   * exponential back-off on failure (5 min → 6 h) instead of retrying a
+///     dead subscription every tick;
+///   * one log line per attempt into the shared log ring (visible on the
+///     status page) in addition to stderr.
 pub async fn auto_update(st: std::sync::Arc<AppState>) {
+    use std::collections::HashMap;
+
+    /// Stable offset derived from the profile id; 0..120s.
+    fn jitter(id: &str) -> i64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in id.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        (h % 120) as i64
+    }
+
+    // id -> (next_attempt, failures). Kept in memory: a restart simply resets
+    // the back-off, which is the safe direction.
+    let mut schedule: HashMap<String, (i64, u32)> = HashMap::new();
+
     loop {
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
         let list = crate::profiles::load_profiles(&st);
         let now = now_secs();
         for item in list {
             if item.url.is_empty() || item.interval < 60 {
                 continue;
             }
-            if now - item.updated_at < item.interval {
+            let due = match schedule.get(&item.id) {
+                Some((next, _)) => *next,
+                None => item
+                    .updated_at
+                    .saturating_add(item.interval)
+                    .saturating_add(jitter(&item.id)),
+            };
+            if now < due {
                 continue;
             }
-            if let Err(err) = crate::profiles::update_profile(&st, &item.id).await {
-                eprintln!("auto-update {}: {}", item.id, err);
+            match crate::profiles::update_profile(&st, &item.id).await {
+                Ok(_) => {
+                    schedule.remove(&item.id);
+                    let line = format!(
+                        "auto-update: {} refreshed (interval {}s)",
+                        item.name, item.interval
+                    );
+                    st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
+                    eprintln!("{line}");
+                }
+                Err(err) => {
+                    let entry = schedule.entry(item.id.clone()).or_insert((0, 0));
+                    entry.1 = entry.1.saturating_add(1);
+                    // 5 min, 10, 20, ... capped at 6 h.
+                    let backoff = 300i64
+                        .saturating_mul(1i64 << entry.1.min(7))
+                        .min(21_600);
+                    entry.0 = now.saturating_add(backoff);
+                    let line = format!(
+                        "auto-update: {} failed (attempt {}, retry in {}s): {}",
+                        item.name, entry.1, backoff, err
+                    );
+                    st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
+                    eprintln!("{line}");
+                }
             }
         }
     }
@@ -378,7 +432,42 @@ pub(crate) enum DnsEvent {
     },
 }
 
+/// "example.com. A" → ("example.com", "A"). sing-box appends the root dot.
+fn split_name_type(head: &str) -> Option<(String, String)> {
+    let head = head.trim();
+    let (name, qtype) = head.rsplit_once(' ')?;
+    let name = name.trim().trim_end_matches('.');
+    if name.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), qtype.trim().to_string()))
+}
+
 pub(crate) fn parse_dns_line(payload: &str) -> Option<DnsEvent> {
+    // sing-box (the only core since 2.0) logs DNS decisions at debug level as
+    //   "dns: exchange example.com. A from https://1.1.1.1/dns-query"
+    //   "dns: cached example.com. A"
+    // The clash-API /logs payload is exactly that message, so parse it before
+    // falling through to the legacy mihomo "[DNS] …" forms.
+    if let Some(rest) = payload.split_once("dns: exchange ").map(|(_, r)| r) {
+        let (head, upstream) = rest.split_once(" from ")?;
+        let (domain, qtype) = split_name_type(head)?;
+        return Some(DnsEvent::Query {
+            domain,
+            qtype,
+            upstream: upstream.trim().to_string(),
+        });
+    }
+    if let Some(rest) = payload.split_once("dns: cached ").map(|(_, r)| r) {
+        let (domain, qtype) = split_name_type(rest)?;
+        // sing-box does not log the answer IP; the row still shows the hit.
+        return Some(DnsEvent::Hit {
+            domain,
+            qtype,
+            ips: String::new(),
+        });
+    }
+
     let rest = payload.strip_prefix("[DNS] ")?;
     if let Some(rest) = rest.strip_prefix("cache hit ") {
         let (domain, ips, qtype) = parse_dns_target(rest)?;
@@ -590,7 +679,11 @@ pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
                 let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("");
-                if !payload.starts_with("[DNS] ") {
+                // mihomo legacy lines or sing-box's debug DNS lines.
+                let is_dns = payload.starts_with("[DNS] ")
+                    || payload.contains("dns: exchange ")
+                    || payload.contains("dns: cached ");
+                if !is_dns {
                     continue;
                 }
                 if let Some(event) = parse_dns_line(payload) {

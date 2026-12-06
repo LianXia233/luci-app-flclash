@@ -993,6 +993,8 @@ table.data {
 /* Column widths give the host column the remaining space and keep the
  * numeric columns stable, so a table never pushes past its card. */
 table.data .c-target { width: 32%; }
+/* 目标列首行可能带 TCP/UDP 标签：标签与域名之间留一点间距。 */
+table.data .c-target .chip { margin-right: 4px; }
 table.data .c-proto { width: 11%; }
 table.data .c-chain { width: 18%; }
 table.data .c-up, table.data .c-down { width: 15%; }

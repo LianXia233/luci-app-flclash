@@ -253,11 +253,11 @@ async fn main() {
         match args[1].as_str() {
             "--rules" => std::process::exit(rules::cli(&args[2..])),
             "--geo-update" => {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("tokio runtime");
-                std::process::exit(runtime.block_on(update::geo_update(&args[2..])));
+                // `main` already runs inside the #[tokio::main] runtime: a
+                // nested `block_on` (or a second runtime) panics with
+                // "Cannot start a runtime from within a runtime". Await the
+                // future on the existing runtime instead.
+                std::process::exit(update::geo_update(&args[2..]).await);
             }
             "start" | "stop" | "restart" if args.len() == 2 => {
                 std::process::exit(rules::service_core_alias(&args[1]));
