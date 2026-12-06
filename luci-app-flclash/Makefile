@@ -125,11 +125,13 @@ define Package/$(PKG_NAME)/postinst
 	# 对 5 个视图模块 + flclash.css 做内容哈希，最稳妥。
 	vdir=/www/luci-static/resources/view/flclash
 	sum=$$(
-		for m in client profiles node advanced status; do
-			[ -f "$$vdir/$$m.js" ] && cat "$$vdir/$$m.js"
-		done
-		[ -f /www/luci-static/resources/flclash/flclash.css ] && cat /www/luci-static/resources/flclash/flclash.css
-	) 2>/dev/null | md5sum | cut -c1-8
+		{
+			for m in client profiles node advanced status; do
+				[ -f "$$vdir/$$m.js" ] && cat "$$vdir/$$m.js"
+			done
+			[ -f /www/luci-static/resources/flclash/flclash.css ] && cat /www/luci-static/resources/flclash/flclash.css
+		} 2>/dev/null | md5sum | cut -c1-8
+	)
 	[ -n "$$sum" ] || sum=0
 	ver="$(PKG_VERSION)-r$(PKG_RELEASE)-$$sum"
 	# LuCI 把模块名里的 '.' 当路径分隔符（a.b -> a/b），所以带点号的版本号会
