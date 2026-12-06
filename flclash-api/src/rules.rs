@@ -2469,7 +2469,9 @@ fn purge_own_artifacts(ctx: &Ctx) {
 
 // ------------------------------------------------------------------- fw4
 
-fn fw4_input_render(ctx: &Ctx, on: bool) -> bool {
+/// Renders the fw4 include. Returns `(changed, ok)`: `ok` is false only when the
+/// file could not be brought to the desired content.
+fn fw4_input_render(ctx: &Ctx, on: bool) -> (bool, bool) {
     let lan = nft_if_list(&ctx.lan_ifs);
     let mut content = String::new();
     if on {
@@ -2499,7 +2501,17 @@ fn fw4_input_render(ctx: &Ctx, on: bool) -> bool {
         "iifname != {{ {lan} }} iifname != \"lo\" meta l4proto {{ tcp, udp }} th dport {{ {} }} reject comment \"FlClash WAN Proxy Guard\"\n",
         ports.join(", ")
     ));
-    write_if_changed(&ctx.fw4_include(), &content, 0o600)
+    let path = ctx.fw4_include();
+    if write_if_changed(&path, &content, 0o600) {
+        return (true, true);
+    }
+    // write_if_changed() also returns false when the file already holds this
+    // exact content — the normal steady state of the 60 s converge loop. That
+    // is success, not a failure.
+    let ok = fs::read_to_string(&path)
+        .map(|current| current == content)
+        .unwrap_or(false);
+    (false, ok)
 }
 
 fn fw4_reload() -> bool {
@@ -2523,22 +2535,78 @@ fn fw4_reload() -> bool {
     false
 }
 
+/// Marker set when the include changed but its fw4 reload did not succeed.
+/// While it exists the converge loop retries the reload: a failed reload after
+/// a port change leaves the OLD guard rule live (same comment, stale ports),
+/// so "guard comment present" alone cannot mean the latest include is applied.
+fn fw4_reload_pending(ctx: &Ctx) -> PathBuf {
+    ctx.run_dir.join(".fw4-reload-pending")
+}
+
+/// Decide whether this tick must (re)load fw4. `guard_live` is lazy so the nft
+/// probe is skipped once `changed` or `pending` already forces a reload.
+fn fw4_should_reload(changed: bool, pending: bool, guard_live: impl FnOnce() -> bool) -> bool {
+    changed || pending || !guard_live()
+}
+
+/// Reload fw4 and persist the outcome via the pending marker. The marker is
+/// cleared only after a successful reload, so a failure is retried on the next
+/// converge tick instead of degrading into a "guard is live" false positive.
+fn fw4_reload_with_pending(pending: &Path) -> bool {
+    if fw4_reload() {
+        let _ = fs::remove_file(pending);
+        true
+    } else {
+        if let Some(parent) = pending.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(pending, "");
+        false
+    }
+}
+
 /// Returns false when the fw4 include or its reload failed: the takeover still
 /// works, but the WAN-side guard (proxy/DNS/API ports) is not installed and the
 /// caller must surface that.
 fn fw4_input_on(ctx: &Ctx) -> bool {
     fw4_legacy_cleanup(ctx);
-    if !fw4_input_render(ctx, true) {
+    let (changed, ok) = fw4_input_render(ctx, true);
+    if !ok {
         return false;
     }
-    fw4_reload()
+    let pending = fw4_reload_pending(ctx);
+    if fw4_should_reload(changed, pending.exists(), || fw4_guard_live(ctx)) {
+        return fw4_reload_with_pending(&pending);
+    }
+    // Steady state: include unchanged, no failed reload pending, guard live.
+    // Skipping the reload here removes the 60 s "WAN guard is missing" false
+    // alarm without hiding a genuinely missing guard.
+    true
 }
 
 fn fw4_input_off(ctx: &Ctx) {
     fw4_legacy_cleanup(ctx);
-    if fw4_input_render(ctx, false) {
-        fw4_reload();
+    let (changed, _ok) = fw4_input_render(ctx, false);
+    let pending = fw4_reload_pending(ctx);
+    // Keep the off-state "reload only when the include changed" behaviour, but
+    // still retry a reload that failed earlier (its guard-port rules may be
+    // stale). Success clears the marker; steady state never reloads.
+    if changed || pending.exists() {
+        fw4_reload_with_pending(&pending);
     }
+}
+
+/// True when the "FlClash WAN Proxy Guard" rule is live in fw4's input chain.
+/// NOTE: this only checks the comment, not the rule's ports. It must not be
+/// used alone to conclude the latest include is applied — a failed reload
+/// leaves the stale (old-port) rule with the same comment in place.
+fn fw4_guard_live(ctx: &Ctx) -> bool {
+    run(&ctx.nft(), &["list", "chain", "inet", "fw4", "input"])
+        .map(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("FlClash WAN Proxy Guard")
+        })
+        .unwrap_or(false)
 }
 
 fn fw4_legacy_cleanup(ctx: &Ctx) {
@@ -3666,8 +3734,10 @@ pub fn cli(args: &[String]) -> i32 {
         "fw4-webui" => {
             let ctx = Ctx::load();
             let on = matches!(read_state().as_str(), "on" | "tun");
-            if fw4_input_render(&ctx, on) {
-                fw4_reload();
+            let (changed, _ok) = fw4_input_render(&ctx, on);
+            let pending = fw4_reload_pending(&ctx);
+            if changed || pending.exists() {
+                fw4_reload_with_pending(&pending);
             }
             0
         }
@@ -3918,6 +3988,45 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         ctx.acl.ips = vec!["192.168.1.50".into()];
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("ip saddr 192.168.1.50"));
+    }
+
+    #[test]
+    fn fw4_reload_decision_handles_stale_guard_and_steady_state() {
+        // Steady state: include unchanged, no pending reload, guard live —
+        // skip the reload so we do not emit the 60 s false alarm.
+        assert!(!fw4_should_reload(false, false, || true));
+
+        // Guard really gone (e.g. externally flushed) — self-heal.
+        assert!(fw4_should_reload(false, false, || false));
+
+        // Include changed — always reload.
+        assert!(fw4_should_reload(true, false, || true));
+
+        // codex P1: include unchanged but a previous reload failed and is
+        // still pending. The OLD guard rule (same comment, stale ports) is
+        // live, so the guard probe alone would wrongly report success. The
+        // pending marker must force a retry until a reload actually lands.
+        assert!(fw4_should_reload(false, true, || true));
+        assert!(fw4_should_reload(false, true, || false));
+
+        // The nft guard probe is skipped once changed/pending already decides
+        // a reload is required — no wasted `nft list chain` in those paths.
+        let mut probed = 0;
+        assert!(fw4_should_reload(true, false, || {
+            probed += 1;
+            true
+        }));
+        assert!(fw4_should_reload(false, true, || {
+            probed += 1;
+            true
+        }));
+        assert_eq!(probed, 0);
+        // Only the steady-state path actually consults the live guard.
+        assert!(fw4_should_reload(false, false, || {
+            probed += 1;
+            false
+        }));
+        assert_eq!(probed, 1);
     }
 }
 
