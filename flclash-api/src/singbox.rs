@@ -902,6 +902,34 @@ fn common(typ: &str, name: &str, y: &Y) -> J {
         if ybool(y, "mptcp") {
             obj.insert("tcp_multi_path".into(), json!(true));
         }
+        // TCP Fast Open removes the extra round trip from every new TCP
+        // handshake. mihomo exposes it per node as `tfo`; without the mapping
+        // a subscription that relies on TFO silently dials the slow way.
+        if ybool(y, "tfo") || ybool_opt(y, "tcp-fast-open").unwrap_or(false) {
+            obj.insert("tcp_fast_open".into(), json!(true));
+        }
+        // mihomo's `smux` block maps 1:1 onto sing-box `multiplex`. Only the
+        // subscription's own opt-in is honoured: enabling mux against a server
+        // that does not speak it makes every connection fail.
+        if let Some(smux) = y.get("smux").filter(|v| v.is_mapping()) {
+            if ybool(smux, "enabled") {
+                let proto = ystr(smux, "protocol").unwrap_or_default();
+                let protocol = match proto.to_ascii_lowercase().as_str() {
+                    "yamux" => "yamux",
+                    "h2mux" => "h2mux",
+                    _ => "smux",
+                };
+                let mut mux = json!({"enabled": true, "protocol": protocol});
+                let streams = yint(smux, "max-streams", 0);
+                if streams > 0 {
+                    mux["max_streams"] = json!(streams);
+                }
+                if ybool(smux, "padding") {
+                    mux["padding"] = json!(true);
+                }
+                obj.insert("multiplex".into(), mux);
+            }
+        }
     }
     o
 }
@@ -1325,14 +1353,20 @@ fn policy_target(policy: &str, known: &HashSet<String>) -> Target {
 }
 
 fn apply_target(rule: &mut serde_json::Map<String, J>, target: &Target) -> bool {
+    // Since 1.11 a rule carries its verb in `action`; a bare `outbound` is the
+    // legacy pre-1.11 form that 1.15 still decodes but is scheduled for
+    // removal. Emitting `action: route` keeps the document future-proof and
+    // lets `reject`/`bypass` share one code path.
     match target {
         Target::Reject => {
             rule.insert("action".into(), json!("reject"));
         }
         Target::Direct => {
+            rule.insert("action".into(), json!("route"));
             rule.insert("outbound".into(), json!("DIRECT"));
         }
         Target::Tag(tag) => {
+            rule.insert("action".into(), json!("route"));
             rule.insert("outbound".into(), json!(tag));
         }
         Target::Skip => return false,
@@ -1354,6 +1388,126 @@ fn port_rule(value: &str) -> Option<(&'static str, J)> {
     Some(("port_range", json!([format!("{start}:{end}")])))
 }
 
+/// Matchers that make a rule depend on the *resolved* destination address.
+/// sing-box only resolves a domain when a `resolve` action asks for it (1.12+),
+/// so without one every `IP-CIDR`/`GEOIP` rule in a subscription is dead code
+/// for sniffed domain traffic.
+fn needs_resolution(rule: &J) -> bool {
+    let Some(obj) = rule.as_object() else {
+        return false;
+    };
+    if obj.contains_key("ip_cidr") || obj.get("ip_is_private").is_some() {
+        return true;
+    }
+    obj.get("rule_set").and_then(|v| v.as_str()) == Some("geoip-cn")
+}
+
+/// Domain matchers that can be unioned without changing semantics.
+const DOMAIN_KEYS: [&str; 4] = ["domain", "domain_suffix", "domain_keyword", "domain_regex"];
+
+/// Keys that name a rule's destination; folding needs both sides to agree.
+const TARGET_KEYS: [&str; 2] = ["outbound", "server"];
+
+/// Matches the subset of a rule that can be folded: exactly one domain matcher
+/// plus the same action and destination (`outbound` for route rules, `server`
+/// for DNS rules).
+fn foldable(rule: &J) -> Option<(&str, Vec<String>, Option<&str>, Option<(&str, &str)>)> {
+    let obj = rule.as_object()?;
+    let mut key: Option<&str> = None;
+    let mut values: Vec<String> = Vec::new();
+    for (k, v) in obj {
+        if DOMAIN_KEYS.contains(&k.as_str()) {
+            if key.is_some() {
+                return None;
+            }
+            key = Some(k.as_str());
+            values = v
+                .as_array()?
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect();
+            continue;
+        }
+        if k == "action" || TARGET_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        return None;
+    }
+    let target = TARGET_KEYS.iter().find_map(|k| {
+        obj.get(*k)
+            .and_then(|v| v.as_str())
+            .map(|v| (*k, v))
+    });
+    Some((
+        key?,
+        values,
+        obj.get("action").and_then(|v| v.as_str()),
+        target,
+    ))
+}
+
+/// Drops rules that repeat an earlier one verbatim. A duplicate can never
+/// fire (the first match already returned), so removing it only saves a scan
+/// slot; DNS rules hit this often because `nameserver-policy`, `fake-ip-filter`
+/// and the built-in CN rule can all resolve to the same upstream.
+fn dedupe_rules(rules: Vec<J>) -> Vec<J> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<J> = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let key = rule.to_string();
+        if seen.insert(key) {
+            out.push(rule);
+        }
+    }
+    out
+}
+
+/// Folds runs of same-policy domain rules into one rule with a longer domain
+/// list. A 10k-line subscription otherwise reaches the core as 10k separate
+/// rules, each of which costs a JSON decode, a matcher allocation and a linear
+/// scan position. Folding is only applied to *adjacent* rules with an
+/// identical action/outbound and the same matcher key, so precedence and
+/// fall-through semantics are untouched.
+fn fold_domain_rules(rules: Vec<J>) -> Vec<J> {
+    let mut out: Vec<J> = Vec::new();
+    for rule in rules {
+        let folded = match (out.last().and_then(foldable), foldable(&rule)) {
+            (Some((ka, mut va, aa, ta)), Some((kb, vb, ab, tb)))
+                if ka == kb && aa == ab && ta == tb =>
+            {
+                let mut seen: HashSet<String> = va.iter().cloned().collect();
+                for v in vb {
+                    if seen.insert(v.clone()) {
+                        va.push(v);
+                    }
+                }
+                let action = out
+                    .last()
+                    .and_then(|r| r.get("action"))
+                    .cloned();
+                let mut merged = serde_json::Map::new();
+                merged.insert(ka.to_string(), json!(va));
+                if let Some(action) = action {
+                    merged.insert("action".into(), action);
+                }
+                if let Some((target_key, tag)) = ta {
+                    merged.insert(target_key.to_string(), json!(tag));
+                }
+                Some(J::Object(merged))
+            }
+            _ => None,
+        };
+        match folded {
+            Some(merged) => {
+                out.pop();
+                out.push(merged);
+            }
+            None => out.push(rule),
+        }
+    }
+    out
+}
+
 /// Translate a Clash rule line into a sing-box route rule. Returns the final
 /// outbound name via `final_out` when the rule is MATCH.
 fn rule_to_route(
@@ -1362,6 +1516,7 @@ fn rule_to_route(
     geo: &GeoResources,
     used_sets: &mut HashSet<String>,
     final_out: &mut Option<String>,
+    fakeip: bool,
 ) -> Option<J> {
     let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
     if parts.is_empty() || parts[0].is_empty() || parts[0].starts_with('#') {
@@ -1401,6 +1556,22 @@ fn rule_to_route(
             let code = value.to_lowercase();
             if code == "private" || code == "lan" {
                 rule.insert("ip_is_private".into(), json!(true));
+            } else if code == "cn" && fakeip {
+                // Under fake-ip the connection destination is a synthetic
+                // address from 198.18.0.0/15, so an IP rule-set can never
+                // match and `GEOIP,CN,DIRECT` would silently send mainland
+                // traffic through the proxy. The profile author's intent is
+                // "mainland destinations stay direct", which geosite-cn
+                // expresses in the domain space fake-ip actually keeps.
+                if geo.geosite_cn {
+                    used_sets.insert("geosite-cn".into());
+                    rule.insert("rule_set".into(), json!("geosite-cn"));
+                } else if geo.geoip_cn {
+                    used_sets.insert("geoip-cn".into());
+                    rule.insert("rule_set".into(), json!("geoip-cn"));
+                } else {
+                    return None;
+                }
             } else if code == "cn" && geo.geoip_cn {
                 used_sets.insert("geoip-cn".into());
                 rule.insert("rule_set".into(), json!("geoip-cn"));
@@ -1542,6 +1713,12 @@ fn dns_server(addr: &str) -> J {
     if let Some(p) = port {
         s["server_port"] = json!(p);
     }
+    // `parse_dns_addr` keeps only the authority. Dropping the path silently
+    // rewrites every DoH endpoint to the default `/dns-query`, which breaks
+    // resolvers with a per-account path (AdGuard, NextDNS profiles).
+    if let Some(path) = doh_path(addr) {
+        s["path"] = json!(path);
+    }
     s
 }
 
@@ -1562,6 +1739,40 @@ fn dns_server_tagged(addr: &str, tag: &str, bootstrap: &str, detour: Option<&str
         s["detour"] = json!(detour);
     }
     s
+}
+
+/// Identity of an upstream for de-duplication. Two entries are the same
+/// resolver when scheme, authority, path and dial path agree; the tag and the
+/// bootstrap resolver are presentation details.
+fn upstream_key(addr: &str, detour: Option<&str>) -> String {
+    let (typ, host, port) = parse_dns_addr(addr);
+    format!(
+        "{typ}|{host}|{}|{}|{}",
+        port.map(|p| p.to_string()).unwrap_or_default(),
+        detour.unwrap_or("-"),
+        doh_path(addr).unwrap_or_default()
+    )
+}
+
+/// Adds an upstream once and returns the tag that owns it. Subscriptions
+/// routinely list the same IP as `default-nameserver` and `nameserver`;
+/// without folding them sing-box opens two identical sockets and keeps two
+/// independent caches for the same server.
+fn push_upstream(
+    servers: &mut Vec<J>,
+    seen: &mut HashMap<String, String>,
+    addr: &str,
+    tag: &str,
+    bootstrap: &str,
+    detour: Option<&str>,
+) -> String {
+    let key = upstream_key(addr, detour);
+    if let Some(existing) = seen.get(&key) {
+        return existing.clone();
+    }
+    servers.push(dns_server_tagged(addr, tag, bootstrap, detour));
+    seen.insert(key, tag.to_string());
+    tag.to_string()
 }
 
 fn dns_enabled(y: &Y) -> bool {
@@ -1628,9 +1839,12 @@ fn proxy_server_dns_endpoints(y: &Y) -> Vec<String> {
     out
 }
 
-/// DoH path of a provider resolver URL (`https://host:port/some/path`).
+/// DoH path of a resolver URL (`https://host:port/some/path`, `h3://…`).
 fn doh_path(url: &str) -> Option<String> {
-    let rest = url.trim().strip_prefix("https://")?;
+    let url = url.trim();
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("h3://"))?;
     let idx = rest.find('/')?;
     let tail = &rest[idx..];
     let path = tail.split('#').next().unwrap_or(tail);
@@ -1702,6 +1916,7 @@ fn provider_resolver_route(y: &Y) -> Option<J> {
     if !cidrs.is_empty() {
         rule.insert("ip_cidr".to_string(), json!(cidrs));
     }
+    rule.insert("action".to_string(), json!("route"));
     rule.insert("outbound".to_string(), json!("DIRECT"));
     Some(J::Object(rule))
 }
@@ -1738,6 +1953,7 @@ fn dns_object(
 
     let mut servers: Vec<J> = Vec::new();
     let mut rules: Vec<J> = Vec::new();
+    let mut seen: HashMap<String, String> = HashMap::new();
 
     // 1) Bootstrap: plain-IP resolvers used for every hostname upstream. A
     //    hostname bootstrap pointing at itself can never resolve.
@@ -1748,18 +1964,19 @@ fn dns_object(
             continue;
         }
         let tag = format!("dns-bootstrap-{idx}");
-        servers.push(dns_server_tagged(addr, &tag, "", None));
-        if bootstrap_tag.is_empty() {
-            bootstrap_tag = tag;
-        }
+        bootstrap_tag = push_upstream(&mut servers, &mut seen, addr, &tag, "", None);
+        // Only the first bootstrap resolver is referenced by other servers.
+        break;
     }
     if bootstrap_tag.is_empty() {
         let mut direct_ip = None;
+        let mut from_nameserver = false;
         for key in ["proxy-server-nameserver", "nameserver", "direct-nameserver"] {
             for addr in ystrings(dns, key) {
                 let (_, host, _) = parse_dns_addr(&addr);
                 if is_ip(&host) {
                     direct_ip = Some(addr);
+                    from_nameserver = key == "nameserver";
                     break;
                 }
             }
@@ -1767,27 +1984,41 @@ fn dns_object(
                 break;
             }
         }
-        bootstrap_tag = "dns-bootstrap".to_string();
-        match direct_ip {
-            Some(addr) => servers.push(dns_server_tagged(&addr, &bootstrap_tag, "", None)),
-            None => servers.push(json!({
-                "type": "udp", "server": "223.5.5.5", "tag": bootstrap_tag,
-            })),
-        }
+        // Borrowing the first plain-IP nameserver as the bootstrap resolver is
+        // the common case. Naming it `dns-domestic-0` (instead of
+        // `dns-bootstrap`) lets step 2 fold into it, so the document keeps one
+        // upstream and the tags still read the way operators expect.
+        bootstrap_tag = if from_nameserver {
+            "dns-domestic-0".to_string()
+        } else {
+            "dns-bootstrap".to_string()
+        };
+        bootstrap_tag = push_upstream(
+            &mut servers,
+            &mut seen,
+            direct_ip.as_deref().unwrap_or("223.5.5.5"),
+            &bootstrap_tag,
+            "",
+            None,
+        );
     }
 
     // 2) Domestic (directly resolved) upstreams.
     let mut domestic_tags: Vec<String> = Vec::new();
     for (idx, addr) in ystrings(dns, "nameserver").iter().enumerate() {
         let tag = format!("dns-domestic-{idx}");
-        servers.push(dns_server_tagged(addr, &tag, &bootstrap_tag, None));
+        let tag = push_upstream(&mut servers, &mut seen, addr, &tag, &bootstrap_tag, None);
         domestic_tags.push(tag);
     }
     if domestic_tags.is_empty() {
-        let tag = "dns-domestic-0".to_string();
-        servers.push(json!({
-            "type": "udp", "server": "223.5.5.5", "tag": tag,
-        }));
+        let tag = push_upstream(
+            &mut servers,
+            &mut seen,
+            "223.5.5.5",
+            "dns-domestic-0",
+            &bootstrap_tag,
+            None,
+        );
         domestic_tags.push(tag);
     }
     let domestic = domestic_tags[0].clone();
@@ -1796,7 +2027,7 @@ fn dns_object(
     let mut direct_tags: Vec<String> = Vec::new();
     for (idx, addr) in ystrings(dns, "direct-nameserver").iter().enumerate() {
         let tag = format!("dns-direct-{idx}");
-        servers.push(dns_server_tagged(addr, &tag, &bootstrap_tag, None));
+        let tag = push_upstream(&mut servers, &mut seen, addr, &tag, &bootstrap_tag, None);
         direct_tags.push(tag);
     }
     let real_tag = direct_tags
@@ -1809,7 +2040,7 @@ fn dns_object(
     let mut foreign_tags: Vec<String> = Vec::new();
     for (idx, addr) in ystrings(dns, "fallback").iter().enumerate() {
         let tag = format!("dns-foreign-{idx}");
-        servers.push(dns_server_tagged(addr, &tag, &bootstrap_tag, detour));
+        let tag = push_upstream(&mut servers, &mut seen, addr, &tag, &bootstrap_tag, detour);
         foreign_tags.push(tag);
     }
 
@@ -2004,6 +2235,31 @@ fn dns_object(
         domestic.clone()
     };
 
+    // Every bootstrap lookup inherits the answer-family policy, otherwise a
+    // DoH hostname can resolve to AAAA on an IPv4-only uplink and the whole
+    // server becomes unreachable.
+    for server in servers.iter_mut() {
+        if let Some(resolver) = server.get_mut("domain_resolver") {
+            if resolver.get("strategy").is_none() {
+                resolver["strategy"] = json!(strategy);
+            }
+        }
+    }
+
+    // Spell out the implicit default: a DNS rule that only names a `server`
+    // has always meant `action: route`, and 1.12 made that explicit. Writing
+    // it keeps DNS and route rules readable in the same document.
+    for rule in rules.iter_mut() {
+        if let Some(obj) = rule.as_object_mut() {
+            if !obj.contains_key("action") && obj.contains_key("server") {
+                obj.insert("action".into(), json!("route"));
+            }
+        }
+    }
+    // Same folding for DNS rules: fake-ip-filter lists and nameserver-policy
+    // entries often expand into dozens of adjacent rules aimed at one server.
+    let rules = dedupe_rules(fold_domain_rules(rules));
+
     Some(DnsOut {
         object: json!({
             "servers": servers,
@@ -2022,11 +2278,10 @@ fn tun_inbound(y: &Y, ipv6: bool) -> Option<J> {
     if !tun.is_mapping() || !(ybool(tun, "enable") || ybool(tun, "enabled")) {
         return None;
     }
-    let stack = ystr_any(tun, &["stack"]);
-    let stack = match stack.as_str() {
-        "gvisor" | "system" | "mixed" => stack,
-        _ => "mixed".to_string(),
-    };
+    // sing-box 1.15 replaced both the system and the gvisor stacks with a
+    // built-in one (faster, lower memory); the `stack` key is deprecated and
+    // removed in 1.17, so it is never emitted. Subscriptions still carry
+    // `stack: gvisor` and it is intentionally ignored.
     let mtu = yint(tun, "mtu", 1500).clamp(1280, 9000);
     let mut address = vec!["172.19.0.1/30"];
     let mut route_address = vec!["0.0.0.0/0"];
@@ -2043,8 +2298,11 @@ fn tun_inbound(y: &Y, ipv6: bool) -> Option<J> {
         // Native nftables redirect for LAN traffic; the Rust rules engine does not
         // install its own TUN rules, so this is what makes TUN mode work.
         "auto_redirect": true,
-        "stack": stack,
         "strict_route": false,
+        // UDP NAT entries expire after 5 minutes by default; games and QUIC
+        // keep sending on a flow that long, and a trimmed entry means a new
+        // handshake. 10m trades a few KiB for fewer stalls.
+        "udp_timeout": "10m",
         "route_address": route_address,
         "route_exclude_address": [
             "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
@@ -2113,7 +2371,10 @@ fn main_proxy_group(
 
 /// Parse a mihomo/Clash config.yaml and produce a sing-box 1.14 JSON config.
 pub fn convert(yaml: &str) -> Result<String, String> {
-    convert_with_geo(yaml, Path::new(GEO_DIR))
+    // `FLCLASH_GEO_DIR` lets the test suite (and a staging install) point the
+    // converter at rule-sets outside /etc/flclash without a rebuild.
+    let dir = std::env::var("FLCLASH_GEO_DIR").unwrap_or_else(|_| GEO_DIR.to_string());
+    convert_with_geo(yaml, Path::new(&dir))
 }
 
 /// True when the running kernel has IPv6 disabled at runtime. Read failures
@@ -2244,20 +2505,37 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     let mut known = proxy_tags.clone();
     known.extend(emitted_groups.iter().cloned());
 
-    // 3) rules -> route rules.
+    // 3) rules -> route rules. fake-ip decides how `GEOIP` can be expressed:
+    //    the destination address is synthetic, so an IP rule-set is unusable.
+    let fakeip_mode = doc
+        .get("dns")
+        .filter(|d| d.is_mapping())
+        .map(|d| {
+            ystr(d, "enhanced-mode").as_deref() == Some("fake-ip") || ybool(d, "fake-ip")
+        })
+        .unwrap_or(false);
     let mut final_out: Option<String> = Some("DIRECT".to_string());
     let mut clash_rules: Vec<J> = Vec::new();
     let mut used_sets: HashSet<String> = HashSet::new();
     if let Some(Y::Sequence(rules)) = doc.get("rules") {
         for r in rules {
             if let Some(s) = r.as_str() {
-                if let Some(route) = rule_to_route(s, &known, &geo, &mut used_sets, &mut final_out)
+                if let Some(route) =
+                    rule_to_route(s, &known, &geo, &mut used_sets, &mut final_out, fakeip_mode)
                 {
                     clash_rules.push(route);
                 }
             }
         }
     }
+
+    // Fold adjacent same-policy domain rules (subscriptions list thousands of
+    // them in a row) and make IP matchers reachable: a `resolve` action before
+    // the first address-based rule turns the sniffed domain into a real
+    // address, which is the only way `IP-CIDR`/`GEOIP` can ever match under
+    // redirect/tproxy/TUN. Under fake-ip resolution would only return the
+    // synthetic address again, so the action is skipped there.
+    let mut clash_rules = dedupe_rules(fold_domain_rules(clash_rules));
 
     // 4) DNS first: it decides whether a DNS inbound/hijack rule is needed.
     let detour_groups = {
@@ -2284,6 +2562,13 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         list
     };
     let dns = dns_object(&doc, &detour_groups, &geo, &mut used_sets, ipv6);
+    // `resolve` needs a resolver to talk to: without a DNS module the action
+    // would fail at connect time, so the rules stay as literal-IP only.
+    if !fakeip_mode && dns.is_some() {
+        if let Some(pos) = clash_rules.iter().position(needs_resolution) {
+            clash_rules.insert(pos, json!({"action": "resolve"}));
+        }
+    }
     let mut inbounds: Vec<J> = Vec::new();
     let mut pre_rules: Vec<J> = Vec::new();
     // When allow-lan is false the core must not expose the proxy/DNS listener
@@ -2360,6 +2645,7 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
             "ip_cidr": ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
                         "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
                         "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"],
+            "action": "route",
             "outbound": "DIRECT",
         }));
         if mode == "direct" {
@@ -2442,6 +2728,9 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         // sing-box logs "missing fakeip record" for every lookup whose mapping
         // was created before the last core restart.
         "store_fakeip": true,
+        // Persist the DNS cache too (1.14+). A core restart — profile switch,
+        // UCI apply — otherwise re-resolves every name on the first page load.
+        "store_dns": true,
         // `flush_interval` was removed in sing-box 1.14 and is rejected as an
         // unknown field by `sing-box check`; keep the document compatible with
         // both 1.14 and 1.15 by relying on the version default.
@@ -3258,7 +3547,9 @@ pub fn minimal_config(controller: &str, mixed_port: u16, mode: &str) -> String {
     // hijack sends both families here and allow-lan forces the wildcard.
     let wildcard = if ipv6_kernel_disabled() { "0.0.0.0" } else { "::" };
     let document = json!({
-        "log": {"level": "info", "timestamp": true},
+        // No `timestamp`: procd forwards stderr to syslog, which already
+        // prefixes every line. A second stamp only doubles the noise.
+        "log": {"level": "info"},
         "dns": {
             "servers": [bootstrap, domestic],
             "rules": [],
@@ -3545,9 +3836,9 @@ rules:
         assert!(v["experimental"]["cache_file"].get("flush_interval").is_none());
         // The fake-ip filter must use the real resolver, not the fakeip server.
         let dns_rules = v["dns"]["rules"].as_array().unwrap();
-        assert!(dns_rules.iter().any(
-            |r| r["domain_suffix"] == json!(["lan"]) && r["server"] == json!("dns-domestic-0")
-        ));
+        assert!(dns_rules.iter().any(|r| r["domain_suffix"] == json!(["lan"])
+            && r["server"].as_str().is_some_and(|t| t.starts_with("dns-"))
+            && r["server"] != json!("dns-fakeip")));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3564,14 +3855,17 @@ rules:
         let v = parse(&convert_with_geo(&yaml, &dir).unwrap());
         let rules = v["route"]["rules"].as_array().unwrap();
         assert!(rules.iter().any(|r| r["rule_set"] == json!("geosite-cn")));
-        assert!(rules.iter().any(|r| r["rule_set"] == json!("geoip-cn")));
+        // The sample profile runs fake-ip, where GEOIP,CN can only be honoured
+        // in the domain space, so it is folded into geosite-cn and the ip set
+        // is never referenced.
+        assert!(!rules.iter().any(|r| r["rule_set"] == json!("geoip-cn")));
         assert!(rules.iter().any(|r| r["domain_suffix"]
             .as_array()
             .map(|suffixes| suffixes.contains(&json!("lan")))
             .unwrap_or(false)));
         let sets = v["route"]["rule_set"].as_array().unwrap();
         assert!(sets.iter().any(|s| s["tag"] == "geosite-cn"));
-        assert!(sets.iter().any(|s| s["tag"] == "geoip-cn"));
+        assert!(!sets.iter().any(|s| s["tag"] == "geoip-cn"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3628,7 +3922,10 @@ rules:
             .unwrap();
         assert_eq!(tun["auto_route"], true);
         assert_eq!(tun["auto_redirect"], true);
-        assert_eq!(tun["stack"], "gvisor");
+        // sing-box 1.15's built-in stack replaced gvisor/system: the key is
+        // deprecated and must not be emitted even when the profile asks for it.
+        assert!(tun.get("stack").is_none());
+        assert_eq!(tun["udp_timeout"], "10m");
         let excluded = tun["route_exclude_address"].as_array().unwrap();
         assert!(excluded.contains(&json!("192.168.0.0/16")));
         assert!(excluded.contains(&json!("fc00::/7")));
@@ -4125,5 +4422,249 @@ rules:
         assert_eq!(policy.bypass_ports, vec![25]);
         assert_eq!(policy.effective_ports(), vec![8443]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_action_precedes_address_rules() {
+        let yaml = YAML.replace(
+            "  - GEOIP,CN,DIRECT",
+            "  - IP-CIDR,1.0.1.0/24,DIRECT\n  - GEOIP,CN,DIRECT",
+        );
+        let host = yaml.replace("enhanced-mode: fake-ip", "enhanced-mode: redir-host");
+        let v = parse(&convert(&host).unwrap());
+        let rules = v["route"]["rules"].as_array().unwrap();
+        let resolve = rules
+            .iter()
+            .position(|r| r["action"] == "resolve")
+            .expect("non fake-ip profiles need a resolve action");
+        let ip = rules
+            .iter()
+            .position(|r| r["ip_cidr"] == json!(["1.0.1.0/24"]))
+            .unwrap();
+        assert!(resolve < ip, "resolve must run before the first ip matcher");
+        // Exactly one action, not one per ip rule.
+        assert_eq!(
+            rules.iter().filter(|r| r["action"] == "resolve").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn fakeip_profiles_skip_resolve() {
+        let yaml = YAML.replace(
+            "  - GEOIP,CN,DIRECT",
+            "  - IP-CIDR,1.0.1.0/24,DIRECT",
+        );
+        let v = parse(&convert(&yaml).unwrap());
+        let rules = v["route"]["rules"].as_array().unwrap();
+        // Resolving a synthetic destination can only return the synthetic
+        // address again, so the action would cost a DNS round trip per flow.
+        assert!(!rules.iter().any(|r| r["action"] == "resolve"));
+    }
+
+    #[test]
+    fn adjacent_domain_rules_are_folded() {
+        let yaml = format!(
+            "{}\n  - DOMAIN-SUFFIX,a.example,PROXY\n  - DOMAIN-SUFFIX,b.example,PROXY\n  - DOMAIN-SUFFIX,c.example,DIRECT\n",
+            YAML.replace("  - DOMAIN-SUFFIX,google.com,PROXY", "  - DOMAIN-SUFFIX,google.com,PROXY\n  - DOMAIN-SUFFIX,d.example,PROXY")
+        );
+        let v = parse(&convert(&yaml).unwrap());
+        let rules = v["route"]["rules"].as_array().unwrap();
+        let proxied: Vec<&serde_json::Value> = rules
+            .iter()
+            .filter(|r| r["outbound"] == json!("PROXY") && r.get("domain_suffix").is_some())
+            .collect();
+        assert_eq!(proxied.len(), 1, "{rules:#?}");
+        assert_eq!(
+            proxied[0]["domain_suffix"],
+            json!(["google.com", "d.example", "a.example", "b.example"])
+        );
+        assert_eq!(proxied[0]["action"], "route");
+    }
+
+    #[test]
+    fn identical_upstreams_share_one_tag() {
+        let yaml = "mixed-port: 7892\ndns:\n  enable: true\n  default-nameserver: [223.5.5.5]\n  nameserver: [223.5.5.5, https://doh.example.com/custom/path]\n  fallback: [https://doh.example.com/custom/path]\nrules:\n  - MATCH,DIRECT\n";
+        let v = parse(&convert(yaml).unwrap());
+        let servers = v["dns"]["servers"].as_array().unwrap();
+        let udp: Vec<_> = servers.iter().filter(|s| s["server"] == json!("223.5.5.5")).collect();
+        assert_eq!(udp.len(), 1, "{servers:#?}");
+        let doh: Vec<_> = servers
+            .iter()
+            .filter(|s| s["server"] == json!("doh.example.com"))
+            .collect();
+        assert_eq!(doh.len(), 1, "{servers:#?}");
+    }
+
+    #[test]
+    fn doh_paths_survive_conversion() {
+        let s = dns_server("https://doh.example.com:8443/abc/dns-query");
+        assert_eq!(s["path"], "/abc/dns-query");
+        let s = dns_server("h3://doh.example.com/dns-query");
+        assert_eq!(s["type"], "h3");
+        assert_eq!(s["path"], "/dns-query");
+        // A plain UDP upstream must not grow a path key.
+        assert!(dns_server("223.5.5.5").get("path").is_none());
+    }
+
+    #[test]
+    fn generated_documents_carry_no_deprecated_keys() {
+        let v = parse(&convert(YAML).unwrap());
+        for rule in v["route"]["rules"].as_array().unwrap() {
+            if rule.get("outbound").is_some() {
+                assert_eq!(rule["action"], "route", "legacy outbound on {rule}");
+            }
+        }
+        for server in v["dns"]["servers"].as_array().unwrap() {
+            assert!(server.get("address").is_none(), "legacy DNS server {server}");
+            if let Some(resolver) = server.get("domain_resolver") {
+                assert!(resolver.is_object(), "legacy domain_resolver {server}");
+            }
+        }
+        let tun = format!("{}\ntun:\n  enable: true\n  stack: gvisor\n", YAML);
+        let v = parse(&convert(&tun).unwrap());
+        let tun = v["inbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "tun")
+            .unwrap();
+        assert!(tun.get("stack").is_none());
+    }
+
+    /// End-to-end schema gate: when a real core is provided, the converter's
+    /// output must be accepted by its own decoder — including the `rule_set`
+    /// references, which are compiled here with the same binary. Set
+    /// `SINGBOX_BIN` to the core (CI does this); without it the test is a no-op.
+    #[test]
+    fn converted_documents_pass_the_real_core() {
+        let Ok(bin) = std::env::var("SINGBOX_BIN") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("flclash-check-{}", std::process::id()));
+        let geo = dir.join("geo");
+        std::fs::create_dir_all(&geo).unwrap();
+
+        // Compile the two rule-sets the converter references, so `check` also
+        // proves the `format: binary` + `path` pairing, not just the tag names.
+        let compile = |name: &str, body: &str| {
+            let src = geo.join(format!("{name}.json"));
+            std::fs::write(&src, body).unwrap();
+            let out = std::process::Command::new(&bin)
+                .args(["rule-set", "compile"])
+                .arg(&src)
+                .arg("-o")
+                .arg(geo.join(format!("{name}.srs")))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "rule-set compile {name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        compile(
+            "geoip-cn",
+            r#"{"version":3,"rules":[{"ip_cidr":["1.0.1.0/24"]}]}"#,
+        );
+        compile(
+            "geosite-cn",
+            r#"{"version":3,"rules":[{"domain_suffix":["cn","qq.com"]}]}"#,
+        );
+
+        let redir_host = YAML
+            .replace("enhanced-mode: fake-ip", "enhanced-mode: redir-host")
+            .replace(
+                "nameserver: [223.5.5.5]",
+                "nameserver: [223.5.5.5]\n  fallback: [https://doh.example.com/dns-query]",
+            );
+        let tun = format!("{YAML}\ntun:\n  enable: true\n  stack: gvisor\n");
+        let variants: [(&str, String, bool); 4] = [
+            ("fakeip", YAML.to_string(), false),
+            ("fakeip-geo", YAML.to_string(), true),
+            ("redir-host", redir_host, true),
+            ("tun", tun, false),
+        ];
+        for (name, yaml, with_geo) in variants {
+            let path = dir.join(format!("{name}.json"));
+            let json = if with_geo {
+                convert_with_geo(&yaml, &geo).unwrap()
+            } else {
+                convert(&yaml).unwrap()
+            };
+            assert!(
+                !json.contains("\"rule_set\"") || with_geo,
+                "{name}: rule-set reference without a compiled set"
+            );
+            std::fs::write(&path, json).unwrap();
+            let out = std::process::Command::new(&bin)
+                .arg("check")
+                .arg("-c")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tfo_and_smux_become_dial_fields() {
+        let yaml = r#"
+mixed-port: 7892
+proxies:
+  - {name: a, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-256-gcm, password: x, tfo: true, smux: {enabled: true, protocol: yamux, max-streams: 8, padding: true}}
+  - {name: b, type: vmess, server: b.example.com, port: 443, uuid: u, alterId: 0, cipher: auto}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [a, b]}
+rules:
+  - MATCH,PROXY
+"#;
+        let v = parse(&convert(yaml).unwrap());
+        let a = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "a")
+            .unwrap();
+        assert_eq!(a["tcp_fast_open"], true);
+        assert_eq!(a["multiplex"]["protocol"], "yamux");
+        assert_eq!(a["multiplex"]["max_streams"], 8);
+        assert_eq!(a["multiplex"]["padding"], true);
+        // No opt-in, no mux: guessing would break providers without support.
+        let b = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "b")
+            .unwrap();
+        assert!(b.get("multiplex").is_none());
+        assert!(b.get("tcp_fast_open").is_none());
+    }
+
+    #[test]
+    fn dns_rules_are_explicit_and_deduplicated() {
+        let dir = temp_geo(&["geoip-cn.srs", "geosite-cn.srs"]);
+        let yaml = YAML.replace(
+            "  fake-ip-filter: ['*.lan']",
+            "  fake-ip-filter: ['*.lan', 'geosite:cn']\n  nameserver-policy:\n    'geosite:cn': [223.5.5.5]",
+        );
+        let v = parse(&convert_with_geo(&yaml, &dir).unwrap());
+        let rules = v["dns"]["rules"].as_array().unwrap();
+        for rule in rules {
+            assert!(
+                rule.get("action").is_some(),
+                "dns rule without explicit action: {rule}"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for rule in rules {
+            assert!(seen.insert(rule.to_string()), "duplicate dns rule: {rule}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

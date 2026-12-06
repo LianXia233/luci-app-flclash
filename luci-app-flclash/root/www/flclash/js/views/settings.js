@@ -80,8 +80,6 @@
             '<div class="row-desc">跟随固件软件源升级：apk upgrade sing-box / opkg install sing-box</div></div></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">虚拟网卡(TUN)</div><div class="row-desc">接管全局流量,需内核支持</div></div>' +
             '<button class="switch" role="switch" aria-checked="false" aria-label="tun" data-cfg="tun" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">TUN 协议栈</div><div class="row-desc">gvisor 兼容 / system 性能 / mixed 均衡</div></div>' +
-            '<select class="select" data-cfg="tunStack"><option value="mixed">mixed</option><option value="gvisor">gvisor</option><option value="system">system</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">防火墙后端</div><div class="row-desc" data-role="firewall-backend">自动检测</div></div>' +
             '<span class="chip chip-plain" data-role="firewall-chip">—</span></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">日志级别</div><div class="row-desc">影响日志详细程度</div></div>' +
@@ -126,8 +124,7 @@
       dnsDefaults: ui.$('[data-cfg="dnsDefaults"]', root),
       dnsFakeRange: ui.$('[data-cfg="dnsFakeRange"]', root),
       dnsFilter: ui.$('[data-cfg="dnsFilter"]', root),
-      proxyLan: ui.$('[data-cfg="proxyLan"]', root),
-      tunStack: ui.$('[data-cfg="tunStack"]', root)
+      proxyLan: ui.$('[data-cfg="proxyLan"]', root)
     };
 
     /* Vendor presets are just textarea prefill; the exact servers are
@@ -198,7 +195,6 @@
       controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
       controls.dnsFakeRange.value = dns['fake-ip-range'] || '198.18.0.1/16';
       controls.dnsFilter.value = (dns['fake-ip-filter'] || []).join('\n');
-      controls.tunStack.value = cfgNow.tunStack || statusNow.tunStack || 'mixed';
       const core = ui.$('[data-role="core-version"]', root);
       if (core) core.textContent = statusNow.coreVersion || '—';
       const fw = statusNow.firewallBackend || cfgNow.firewallBackend;
@@ -411,7 +407,6 @@
         portMode: controls.portMode.value,
         portList: (controls.portList.value || '').split(/[\s,]+/).filter(Boolean),
         tun: ui.isSwitchOn(controls.tun),
-        tunStack: controls.tunStack.value,
         dns: {
           enable: ui.isSwitchOn(controls.dnsEnable),
           'enhanced-mode': controls.dnsMode.value,

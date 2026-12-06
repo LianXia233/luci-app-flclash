@@ -4,12 +4,12 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.0.0-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.1.0-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
 
-[功能](#功能) · [2.0 变更](#20-变更) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
+[功能](#功能) · [2.1 变更](#21-变更sing-box-深度优化) · [2.0 变更](#20-变更) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
 
 </div>
 
@@ -20,6 +20,23 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 **2.0 起只支持 sing-box**，且内核不再随包附带：`sing-box` 是 feed 里的软件包（`+sing-box`，`>= 1.15.0-alpha13`），由固件的包管理器安装与升级。插件只负责生成配置、接管数据面、提供界面。
 
 订阅只需导入一次。后端把订阅归一为 Clash `config.yaml`（仅作中间格式），再结构化转换为 sing-box 原生 JSON（节点、组、规则、DNS、TUN、LAN DNS 入站）。生成结果在应用与启动前都过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
+
+## 21 变更（sing-box 深度优化）
+
+2.1 不改架构，只把发给内核的那份 JSON 按 1.15 的真实语义重写了一遍。全部变化都有 `sing-box check`（真机二进制 1.15.0-alpha13）在 CI 里把关。
+
+- **TUN 改用 1.15 内置协议栈**：不再输出 `stack`。1.15 起 sing-box 自带的新栈在吞吐、功耗和内存上都优于 gvisor/system，而 `stack` 已被标记弃用、1.17 删除；订阅里残留的 `stack: gvisor` 会被忽略，保存配置时还会从 YAML 里剔除，避免每次启动打印弃用告警。UCI/WebUI 的「TUN 协议栈」选择器一并移除（留着就是个假开关）。
+- **`IP-CIDR` / `GEOIP` 真的会命中**：sing-box 1.12+ 只有遇到 `resolve` 动作才会把域名解析成地址，之前这类规则对 TPROXY/TUN 下的域名流量等于死规则。现在会在第一条地址型规则前插入一条 `{"action":"resolve"}`（全局只用一条）。fake-ip 模式下跳过：那里解析出来还是合成地址，只会白花一次 DNS 查询。
+- **fake-ip 下 `GEOIP,CN,DIRECT` 不再失效**：fake-ip 的目标地址永远是 `198.18.0.0/15`，IP 规则集永不命中，等于把大陆流量全推给代理。现在改为落到 `geosite-cn`（域名空间里 fake-ip 才保得住的那份信息），没有 `.srs` 时保持原样丢弃。
+- **规则合并与去重**：相邻、同策略、同匹配类型的域名规则会折叠成一条长数组（300 条 `DOMAIN-SUFFIX` → 1 条），随后再做整条去重。线路订阅常见上万条规则，这一步直接决定内核启动解析和每包匹配的开销。DNS 规则同样处理（`nameserver-policy`、`fake-ip-filter`、内置 CN 规则经常指向同一台服务器）。
+- **上游去重**：`default-nameserver` 与 `nameserver` 常写同一个 IP，以前会建两个 socket、两套缓存；现在按 协议|主机|端口|路径|detour 折叠成一台，并把 tag 归到 `dns-domestic-*` 这种可读名字上。
+- **DoH 路径不再被吃掉**：`https://host/custom/path` 以前只保留 `host`，Path 退回默认 `/dns-query`，AdGuard/NextDNS 这类带账号路径的解析器直接失效；现在 `path` 会原样带进 `servers[]`。
+- **DNS 规则显式化**：所有 DNS 规则补上 `action: "route"`，与路由规则同一套写法，1.16 之后不会因为隐式默认被改掉而翻车。
+- **每次重启不再重新解析全网**：`cache_file` 增加 `store_dns`（1.14+），DNS 缓存随 fake-ip 映射一起落盘，切配置/改 UCI 触发的重启不再从零冷启动。
+- **`tfo` / `smux` 映射**：订阅里的 `tfo: true` → `tcp_fast_open`，`smux.enabled` → `multiplex`（protocol / max_streams / padding 一一对应）。只在订阅显式开启时才写，避免把不支持 mux 的节点打挂。
+- **TUN UDP 保活**：`udp_timeout: 10m`（默认 5m 太短，游戏和 QUIC 的 NAT 表项会被提前清掉）。
+- **每个 bootstrap 显式 `strategy`**：DoH 主机名在纯 IPv4 线路上解析出 AAAA 会让整台上游不可达，现在所有 `domain_resolver` 都带上了与全局一致的策略。
+- **CI 增加真机校验**：`rust-tests` 会下载与依赖同版本的 sing-box，把四种形态（fake-ip、fake-ip + 规则集、redir-host 回退链、TUN）的转换结果交给 `sing-box check`，并用同一个二进制现场编译 `.srs` 来验证 `rule_set` 引用。
 
 ## 20 变更
 
@@ -38,7 +55,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。
-  - **高级设置**：`mixin.yaml` 深合并、DNS 进阶、规则列表检索、快照备份（创建/恢复/删除/上传）、运行时调优（GOMEMLIMIT / GOGC / TUN stack）。
+  - **高级设置**：`mixin.yaml` 深合并、DNS 进阶、规则列表检索、快照备份（创建/恢复/删除/上传）、运行时调优（GOMEMLIMIT / GOGC）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、结构化实时日志、免密跳转 Dashboard/WebUI。
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 两层兜底**：dnsmasq 指向上游 Guard（`:1055`），Guard 转发给核心（`:1053`），核心未启动或返回 SERVFAIL/REFUSED 时回退到原生上游；dnsmasq 另留 `strict-order` 原生上游作为第二层。
@@ -184,6 +201,8 @@ GET  /acl  POST /acl
 
 ## 构建与 CI
 
+CI 的 `rust-tests` 作业会下载与依赖同版本的 sing-box 二进制，把转换器的四种输出交给 `sing-box check`（含现场编译的 `.srs`），schema 回归在合并前就会失败，而不是在路由器上。
+
 - **`flclash-api`**：官方 Rust SDK（`rustup` + `rust-std` musl、`rust-lld`）交叉编译，`cargo test --locked` 作为发布门槛；两架构（`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`）。
 - **sing-box**：CI 不再下载内核，也不打 `MIHOMO_*`/`SINGBOX_VERSION` 产物；包只声明依赖。
 - **包组装**：OpenWrt/ImmortalWrt SDK 只做 assemble/sign（`.apk` on 25.x，`.ipk` on 23.05/24.10），`Build/Compile` 只生成 `.lmo`。
@@ -202,6 +221,8 @@ sh -n ../luci-app-flclash/root/etc/init.d/flclash
 
 - **架构**：`aarch64_cortex-a53`、`x86_64`（CI 覆盖 ImmortalWrt 25.12/SNAPSHOT、OpenWrt 25.12/24.10/23.05）。
 - **内核**：只支持 sing-box ≥ 1.15.0-alpha13（feed 包）。mihomo 配置不再能直接运行，导入的 Clash 订阅会转换为 sing-box 文档。
+- **TUN 协议栈不可选**：1.15 内置单一协议栈，`stack` 弃用、1.17 删除；插件不再输出该键，UI 也不再提供选择（`gvisor`/`system` 的差异在这个版本已无意义）。
+- **fake-ip 下 IP 规则退化为域名规则**：合成地址永不匹配 `ip_cidr`，所以 `GEOIP,CN` 会被落到 `geosite-cn`；自定义 `IP-CIDR` 规则同样无法命中，需要域名/规则集表达。
 - **`runtimeMode` 不可切换**：sing-box 的 clash_api 没有 global/direct 运行期开关，`main.mode` 在转换时烘焙；改模式需要重新应用配置。
 - **本机 UDP 未接管**：`output_tcp` 只处理路由器自身 TCP；本机发出的 QUIC/UDP 走直连。下挂设备的 UDP 由 `prerouting_udp` 接管。
 - **不提供内核在线更新**：内核由包管理器负责，插件只做版本门槛检查。

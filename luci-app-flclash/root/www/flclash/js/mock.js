@@ -18,7 +18,6 @@ window.FlClashMock = (function () {
     httpPort: 7892,
     logLevel: 'info',
     dnsMode: 'fake-ip',
-    tunStack: 'mixed',
     firewallBackend: 'nftables',
     startedAt: Date.now() - 1000 * 60 * 48,
     upRate: 42 * KB,
@@ -266,7 +265,6 @@ window.FlClashMock = (function () {
       logLevel: state.logLevel,
         coreVersion: 'v1.15.0-alpha.13',
       dnsMode: state.dnsMode,
-      tunStack: state.tunStack,
       firewallBackend: state.firewallBackend,
       traffic: traffic(),
       memory: { app: 61.4 * MB, core: 48.9 * MB },
@@ -378,7 +376,7 @@ window.FlClashMock = (function () {
         mode: state.mode, mixedPort: state.mixedPort, socksPort: state.socksPort,
         httpPort: state.httpPort, systemProxy: state.systemProxy, tun: state.tun,
         allowLan: state.allowLan, ipv6: state.ipv6, logLevel: state.logLevel,
-        dnsMode: state.dnsMode, tunStack: state.tunStack,
+        dnsMode: state.dnsMode,
         firewallBackend: state.firewallBackend,
         dns: {
           enable: true,
@@ -503,7 +501,6 @@ window.FlClashMock = (function () {
         if (typeof patch.allowLan === 'boolean') state.allowLan = patch.allowLan;
         if (typeof patch.ipv6 === 'boolean') state.ipv6 = patch.ipv6;
         if (patch.logLevel) state.logLevel = patch.logLevel;
-        if (patch.tunStack) state.tunStack = patch.tunStack;
         if (patch.dns && patch.dns['enhanced-mode']) state.dnsMode = patch.dns['enhanced-mode'];
       }
       return Promise.resolve({ ok: true });

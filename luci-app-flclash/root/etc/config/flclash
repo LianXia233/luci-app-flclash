@@ -22,8 +22,6 @@ config flclash 'main'
 	option ipv6 '0'
 	option tun_enabled '0'
 	option tun_name ''
-	# TUN stack: mixed (gvisor+system) | gvisor | system
-	option tun_stack 'mixed'
 	# Empty = auto-detect from /proc/meminfo (Rust --rules runtime-init).
 	option mem_limit ''
 	option gc_percent ''

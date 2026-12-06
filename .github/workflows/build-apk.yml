@@ -44,7 +44,12 @@ env:
   PKG_RELEASE: 1
   # Multi-threaded downloader used for the OpenWrt SDK tarballs.
   FLUXDOWN_VERSION: 0.6.8
-  # The proxy core comes from the feed, so there is no core download here.
+  # The proxy core comes from the feed, so there is no core download for the
+  # package. The test job DOES fetch one build of it: the converter's output is
+  # fed to the real `sing-box check`, which is the only way to catch a schema
+  # regression the Rust tests cannot see. Keep this equal to the floor in
+  # LUCI_EXTRA_DEPENDS.
+  SINGBOX_VER: 1.15.0-alpha.13
 
 jobs:
   # -------------------------------------------------------------------------
@@ -202,12 +207,32 @@ jobs:
           key: cargo-test-x86_64-unknown-linux-gnu-${{ hashFiles('flclash-api/Cargo.lock') }}
           restore-keys: cargo-test-x86_64-unknown-linux-gnu-
 
+      # Schema oracle: the same core the package depends on. `flclash-api
+      # --singbox-convert` output is handed to `sing-box check` for four
+      # profile shapes (fake-ip, fake-ip + rule-sets, redir-host, TUN), so a
+      # deprecated or removed field fails the build instead of the router.
+      - name: Fetch sing-box (config validation oracle)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/singbox"
+          mkdir -p "$dir"
+          url="https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --max-time 300 \
+            -o "$dir/sb.tar.gz" "$url"
+          tar -xzf "$dir/sb.tar.gz" -C "$dir" --strip-components=1
+          test -x "$dir/sing-box" || { echo "sing-box missing after extract"; exit 1; }
+          "$dir/sing-box" version
+          echo "SINGBOX_BIN=$dir/sing-box" >> "$GITHUB_ENV"
+
       - name: cargo test --locked
         working-directory: flclash-api
         run: |
           set -euo pipefail
           cargo --version
           rustc --version --verbose
+          # SINGBOX_BIN is set above, so converted_documents_pass_the_real_core
+          # runs instead of skipping.
+          test -n "${SINGBOX_BIN:-}" || { echo "SINGBOX_BIN not set"; exit 1; }
           cargo test --locked
 
   # -------------------------------------------------------------------------

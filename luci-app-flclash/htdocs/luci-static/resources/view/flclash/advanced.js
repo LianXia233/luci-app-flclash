@@ -479,14 +479,9 @@ return view.extend({
 		o.datatype = 'range(10,200)';
 		o.rmempty = true;
 
-		o = s.taboption('runtime', form.ListValue, 'tun_stack', _('TUN stack'),
-			_('mixed balances compatibility and throughput; gvisor is the safest on odd kernels.'));
-		o.value('mixed', 'mixed');
-		o.value('gvisor', 'gvisor');
-		o.value('system', 'system');
-		o.default = 'mixed';
-		o.rmempty = false;
-
+		// No TUN stack selector: sing-box 1.15 replaced the gvisor/system
+		// stacks with one built-in stack and 1.17 removes the option, so the
+		// only honest UI is none.
 		o = s.taboption('dns', form.DummyValue, '_dnsadv');
 		o.render = L.bind(renderDnsPanel, this);
 

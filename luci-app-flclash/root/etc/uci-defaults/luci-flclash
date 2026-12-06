@@ -23,7 +23,8 @@ set_default flclash.main.log_level 'warning'
 # resurrect a core that no longer exists in the package.
 uci -q delete flclash.main.core_type
 uci -q delete flclash.main.core_mode
-set_default flclash.main.tun_stack 'mixed'
+# 2.1: sing-box 1.15 uses one built-in TUN stack; the selector is gone.
+uci -q delete flclash.main.tun_stack
 set_default flclash.main.mem_limit ''
 set_default flclash.main.gc_percent ''
 

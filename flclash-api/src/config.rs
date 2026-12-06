@@ -15,7 +15,6 @@ pub struct CoreConfigView {
     pub log_level: String,
     pub ipv6: bool,
     pub tun: bool,
-    pub tun_stack: String,
     pub dns_enable: bool,
     pub dns_mode: String,
     pub dns_nameservers: Vec<String>,
@@ -130,7 +129,6 @@ pub fn file_config(path: &Path) -> CoreConfigView {
     let mut cfg = CoreConfigView {
         mode: "rule".into(),
         log_level: "warning".into(),
-        tun_stack: "mixed".into(),
         ..Default::default()
     };
     let Ok(raw) = std::fs::read_to_string(path) else {
@@ -165,11 +163,9 @@ pub fn file_config(path: &Path) -> CoreConfigView {
         cfg.tun = get_bool(tun.get("enable"))
             .or_else(|| get_bool(tun.get("enabled")))
             .unwrap_or(false);
-        if let Some(stack) = tun.get("stack").and_then(|v| v.as_str()) {
-            if matches!(stack, "gvisor" | "system" | "mixed") {
-                cfg.tun_stack = stack.to_string();
-            }
-        }
+        // `stack` is deliberately not read back: sing-box 1.15 ships a single
+        // built-in stack and ignores the key, so surfacing it would show a
+        // setting that no longer does anything.
     }
 
     if let Some(dns) = root.get("dns").and_then(|v| v.as_object()) {
@@ -421,7 +417,7 @@ pub async fn save_config(
         )
         .await;
     }
-    // dns, tun and tunStack patches only take effect from the startup config
+    // dns and tun patches only take effect from the startup config
     // file, so a stopped core is left alone but a live one is reloaded.
     // mode is included because sing-box has no runtime mode switch: its
     // global/direct/rule behaviour is baked into the generated route at
@@ -440,12 +436,11 @@ pub async fn save_config(
     if result.is_ok()
         && (patch.get("dns").is_some()
             || patch.get("tun").is_some()
-            || patch.get("tunStack").is_some()
             || patch.get("mode").is_some()
             || patch.get("externalUi").is_some()
             || singbox_startup_change)
     {
-        if tun_runtime || patch.get("tun").is_some() || patch.get("tunStack").is_some() {
+        if tun_runtime || patch.get("tun").is_some() {
             // FlClash's native IPC hub deliberately skips updateTun during a
             // controller ApplyConfig. A real process restart is required for
             // listener.start to create/remove Meta and its policy routes.
@@ -1312,26 +1307,8 @@ fn render_tun_block(patch: &Value) -> Option<String> {
     if !enable {
         return Some(out);
     }
-    let stack = match tun {
-        Value::Object(map) => map
-            .get("stack")
-            .and_then(|v| v.as_str())
-            .unwrap_or("mixed")
-            .to_string(),
-        _ => patch
-            .get("tunStack")
-            .and_then(|v| v.as_str())
-            .unwrap_or("mixed")
-            .to_string(),
-    };
-    let stack = if matches!(stack.as_str(), "gvisor" | "system" | "mixed") {
-        stack
-    } else {
-        "mixed".to_string()
-    };
-    out.push_str("  stack: ");
-    out.push_str(&stack);
-    out.push('\n');
+    // No `stack:` line: sing-box 1.15 replaced gvisor/system with one built-in
+    // stack and 1.17 removes the key entirely.
     out.push_str("  auto-route: true\n");
     out.push_str("  auto-redirect: true\n");
     out.push_str("  auto-detect-interface: true\n");
@@ -1596,6 +1573,12 @@ pub fn persist_config(path: &Path, patch: &Value) -> Result<(), String> {
                     merge_missing(new_value, old_value);
                 }
             }
+            // The unknown-key merge would resurrect `stack:` from a profile
+            // imported under 1.x. sing-box 1.15 deprecated it and 1.17 removes
+            // it, so it is dropped instead of round-tripped forever.
+            if let Some(tun) = new_doc.get_mut("tun").and_then(|v| v.as_object_mut()) {
+                tun.remove("stack");
+            }
             if let Ok(serialized) = serde_yaml::to_string(&new_doc) {
                 final_text = serialized;
             }
@@ -1716,7 +1699,7 @@ mod tests {
         assert!(text.contains("allow-lan: true"));
         // Enabling tun rewrites the whole block into the takeover shape.
         assert!(text.contains("enable: true"));
-        assert!(text.contains("stack: mixed"));
+        assert!(!text.contains("stack:"), "text=\n{text}");
         assert!(text.contains("auto-route: true"));
         assert!(text.contains("auto-redirect: true"));
         assert!(text.contains("route-exclude-address:"));
@@ -1728,15 +1711,14 @@ mod tests {
     }
 
     #[test]
-    fn test_mixed_dns_and_tun_stack() {
+    fn test_mixed_dns_mode_round_trip() {
         let dir = std::env::temp_dir().join(format!("flclash-test3-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
         std::fs::write(&path, "mixed-port: 7892\nmode: rule\ndns:\n  enhanced-mode: fake-ip\n").unwrap();
 
         let patch = serde_json::json!({
-            "dns": {"enhanced-mode": "mixed"},
-            "tunStack": "gvisor"
+            "dns": {"enhanced-mode": "mixed"}
         });
         persist_config(&path, &patch).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1756,17 +1738,18 @@ mod tests {
     }
 
     #[test]
-    fn test_tun_stack_persist() {
+    fn test_tun_patch_writes_no_stack() {
         let dir = std::env::temp_dir().join(format!("flclash-test4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
         std::fs::write(&path, "mixed-port: 7892\n").unwrap();
-        let patch = serde_json::json!({"tun": true, "tunStack": "system"});
-        persist_config(&path, &patch).unwrap();
+        persist_config(&path, &serde_json::json!({"tun": true})).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("stack: system"), "tun stack is persisted");
+        assert!(text.contains("auto-route: true"), "tun block written");
+        // 1.15 dropped the stack option; writing it would only add a warning.
+        assert!(!text.contains("stack:"), "no deprecated stack key: {text}");
         let cfg = file_config(&path);
-        assert_eq!(cfg.tun_stack, "system", "tun stack read back");
+        assert!(cfg.tun, "tun flag read back");
         std::fs::remove_dir_all(&dir).ok();
     }
 

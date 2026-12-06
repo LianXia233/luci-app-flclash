@@ -156,16 +156,14 @@ fn source_matches(line: &str, source: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     match source {
         "api" => lower.contains("flclash-api"),
-        "core" => {
-            lower.contains("mihomo") || lower.contains("sing-box") || lower.contains("flclash-core")
-        }
+        "core" => lower.contains("sing-box") || lower.contains("flclash-api"),
         _ => true,
     }
 }
 
 fn accepted(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    lower.contains("flclash") || lower.contains("mihomo") || lower.contains("sing-box")
+    lower.contains("flclash") || lower.contains("sing-box")
 }
 
 #[allow(dead_code)] // kept for the ring snapshot tests
