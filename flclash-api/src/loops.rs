@@ -434,19 +434,46 @@ pub(crate) enum DnsEvent {
     Failed { domain: String, error: String },
 }
 
+/// sing-box prefixes every debug line with `[<trace-id> <elapsed>] `. Only
+/// strip that shape; `[DNS] …` is the legacy mihomo tag and stays intact.
+fn strip_trace_prefix(payload: &str) -> &str {
+    let Some(rest) = payload.strip_prefix('[') else {
+        return payload;
+    };
+    let Some(close) = rest.find("] ") else {
+        return payload;
+    };
+    let mut parts = rest[..close].split_whitespace();
+    let id_ok = parts
+        .next()
+        .map(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or(false);
+    let elapsed_ok = parts
+        .next()
+        .map(|s| {
+            s.trim_end_matches("ms")
+                .trim_end_matches("µs")
+                .trim_end_matches('s')
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.')
+        })
+        .unwrap_or(false);
+    if id_ok && elapsed_ok {
+        &payload[close + 3..]
+    } else {
+        payload
+    }
+}
+
 pub(crate) fn parse_dns_line(payload: &str) -> Option<DnsEvent> {
     // sing-box (the only core since 2.0) debug DNS lines carry a
     // "[<trace> <elapsed>] " prefix, e.g.
     //   "[316865484 9ms] dns: lookup succeed for example.org: 1.2.3.4 5.6.7.8"
     //   "[316865484 9ms] dns: lookup failed for x: (exchange4: EOF | …)"
     //   "[316865484 9ms] dns: cached A example.org. 46 IN A 1.2.3.4"
-    let payload = match payload.strip_prefix('[') {
-        Some(_) => payload
-            .find("] ")
-            .map(|i| &payload[i + 2..])
-            .unwrap_or(payload),
-        None => payload,
-    };
+    // Strip it only when it really is that trace tag — mihomo's "[DNS] " tag
+    // must survive for the legacy branches below.
+    let payload = strip_trace_prefix(payload);
     if let Some(rest) = payload.strip_prefix("dns: lookup succeed for ") {
         let (name, ips) = rest.split_once(": ")?;
         return Some(DnsEvent::Answer {
