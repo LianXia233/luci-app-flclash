@@ -2469,7 +2469,9 @@ fn purge_own_artifacts(ctx: &Ctx) {
 
 // ------------------------------------------------------------------- fw4
 
-fn fw4_input_render(ctx: &Ctx, on: bool) -> bool {
+/// Renders the fw4 include. Returns `(changed, ok)`: `ok` is false only when the
+/// file could not be brought to the desired content.
+fn fw4_input_render(ctx: &Ctx, on: bool) -> (bool, bool) {
     let lan = nft_if_list(&ctx.lan_ifs);
     let mut content = String::new();
     if on {
@@ -2499,7 +2501,17 @@ fn fw4_input_render(ctx: &Ctx, on: bool) -> bool {
         "iifname != {{ {lan} }} iifname != \"lo\" meta l4proto {{ tcp, udp }} th dport {{ {} }} reject comment \"FlClash WAN Proxy Guard\"\n",
         ports.join(", ")
     ));
-    write_if_changed(&ctx.fw4_include(), &content, 0o600)
+    let path = ctx.fw4_include();
+    if write_if_changed(&path, &content, 0o600) {
+        return (true, true);
+    }
+    // write_if_changed() also returns false when the file already holds this
+    // exact content — the normal steady state of the 60 s converge loop. That
+    // is success, not a failure.
+    let ok = fs::read_to_string(&path)
+        .map(|current| current == content)
+        .unwrap_or(false);
+    (false, ok)
 }
 
 fn fw4_reload() -> bool {
@@ -2528,17 +2540,34 @@ fn fw4_reload() -> bool {
 /// caller must surface that.
 fn fw4_input_on(ctx: &Ctx) -> bool {
     fw4_legacy_cleanup(ctx);
-    if !fw4_input_render(ctx, true) {
+    let (changed, ok) = fw4_input_render(ctx, true);
+    if !ok {
         return false;
+    }
+    // Steady state: the include already holds the wanted rules. Skip the
+    // reload but verify the guard is really live, instead of reporting
+    // "WAN guard is missing" on every converge tick.
+    if !changed && fw4_guard_live(ctx) {
+        return true;
     }
     fw4_reload()
 }
 
 fn fw4_input_off(ctx: &Ctx) {
     fw4_legacy_cleanup(ctx);
-    if fw4_input_render(ctx, false) {
+    if fw4_input_render(ctx, false).0 {
         fw4_reload();
     }
+}
+
+/// True when the "FlClash WAN Proxy Guard" rule is live in fw4's input chain.
+fn fw4_guard_live(ctx: &Ctx) -> bool {
+    run(&ctx.nft(), &["list", "chain", "inet", "fw4", "input"])
+        .map(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("FlClash WAN Proxy Guard")
+        })
+        .unwrap_or(false)
 }
 
 fn fw4_legacy_cleanup(ctx: &Ctx) {
