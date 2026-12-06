@@ -430,42 +430,51 @@ pub(crate) enum DnsEvent {
         qtype: String,
         ips: String,
     },
-}
-
-/// "example.com. A" → ("example.com", "A"). sing-box appends the root dot.
-fn split_name_type(head: &str) -> Option<(String, String)> {
-    let head = head.trim();
-    let (name, qtype) = head.rsplit_once(' ')?;
-    let name = name.trim().trim_end_matches('.');
-    if name.is_empty() {
-        return None;
-    }
-    Some((name.to_string(), qtype.trim().to_string()))
+    /// sing-box `dns: lookup failed for <domain>: <error>`.
+    Failed { domain: String, error: String },
 }
 
 pub(crate) fn parse_dns_line(payload: &str) -> Option<DnsEvent> {
-    // sing-box (the only core since 2.0) logs DNS decisions at debug level as
-    //   "dns: exchange example.com. A from https://1.1.1.1/dns-query"
-    //   "dns: cached example.com. A"
-    // The clash-API /logs payload is exactly that message, so parse it before
-    // falling through to the legacy mihomo "[DNS] …" forms.
-    if let Some(rest) = payload.split_once("dns: exchange ").map(|(_, r)| r) {
-        let (head, upstream) = rest.split_once(" from ")?;
-        let (domain, qtype) = split_name_type(head)?;
-        return Some(DnsEvent::Query {
-            domain,
-            qtype,
-            upstream: upstream.trim().to_string(),
+    // sing-box (the only core since 2.0) debug DNS lines carry a
+    // "[<trace> <elapsed>] " prefix, e.g.
+    //   "[316865484 9ms] dns: lookup succeed for example.org: 1.2.3.4 5.6.7.8"
+    //   "[316865484 9ms] dns: lookup failed for x: (exchange4: EOF | …)"
+    //   "[316865484 9ms] dns: cached A example.org. 46 IN A 1.2.3.4"
+    let payload = match payload.strip_prefix('[') {
+        Some(_) => payload
+            .find("] ")
+            .map(|i| &payload[i + 2..])
+            .unwrap_or(payload),
+        None => payload,
+    };
+    if let Some(rest) = payload.strip_prefix("dns: lookup succeed for ") {
+        let (name, ips) = rest.split_once(": ")?;
+        return Some(DnsEvent::Answer {
+            domain: name.trim().to_string(),
+            qtype: String::new(),
+            ips: ips.trim().to_string(),
+            upstream: String::new(),
         });
     }
-    if let Some(rest) = payload.split_once("dns: cached ").map(|(_, r)| r) {
-        let (domain, qtype) = split_name_type(rest)?;
-        // sing-box does not log the answer IP; the row still shows the hit.
-        return Some(DnsEvent::Hit {
-            domain,
-            qtype,
-            ips: String::new(),
+    if let Some(rest) = payload.strip_prefix("dns: lookup failed for ") {
+        let (name, error) = rest.split_once(": ")?;
+        return Some(DnsEvent::Failed {
+            domain: name.trim().to_string(),
+            error: error.trim().to_string(),
         });
+    }
+    if let Some(rest) = payload.strip_prefix("dns: cached ") {
+        // Detail rows: "<TYPE> <name.> <ttl> IN <TYPE> <data …>". The summary
+        // row ("example.org NOERROR 46") has no answer and is skipped.
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() >= 6 && parts[3] == "IN" {
+            return Some(DnsEvent::Hit {
+                domain: parts[1].trim_end_matches('.').to_string(),
+                qtype: parts[4].to_string(),
+                ips: parts[5..].join(" "),
+            });
+        }
+        return None;
     }
 
     let rest = payload.strip_prefix("[DNS] ")?;
@@ -581,6 +590,24 @@ fn apply_dns_event(st: &AppState, event: DnsEvent, pending: &mut std::collection
             };
             record_dns_entry(st, entry);
         }
+        DnsEvent::Failed { domain, error } => {
+            let entry = DnsQueryEntry {
+                time: now_secs(),
+                domain,
+                qtype: String::new(),
+                origin: "其他".to_string(),
+                // Keep the row short: sing-box embeds the whole exchange error.
+                result: if error.len() > 160 {
+                    format!("…{}", &error[error.len() - 159..])
+                } else {
+                    error
+                },
+                source: String::new(),
+                elapsed: 0,
+                cached: false,
+            };
+            record_dns_entry(st, entry);
+        }
     }
 }
 
@@ -681,7 +708,8 @@ pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
                 let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("");
                 // mihomo legacy lines or sing-box's debug DNS lines.
                 let is_dns = payload.starts_with("[DNS] ")
-                    || payload.contains("dns: exchange ")
+                    || payload.contains("dns: lookup succeed for ")
+                    || payload.contains("dns: lookup failed for ")
                     || payload.contains("dns: cached ");
                 if !is_dns {
                     continue;
