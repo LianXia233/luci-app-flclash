@@ -27,6 +27,8 @@ uci -q delete flclash.main.core_mode
 uci -q delete flclash.main.tun_stack
 set_default flclash.main.mem_limit ''
 set_default flclash.main.gc_percent ''
+# 2.2: 切换节点/分组时是否中断已有连接（对照 homeproxy 同名选项），默认开。
+set_default flclash.main.interrupt_connections '1'
 
 set_default flclash.proxy flclash
 set_default flclash.proxy.enabled '0'

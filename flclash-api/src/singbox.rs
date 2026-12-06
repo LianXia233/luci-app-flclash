@@ -1248,7 +1248,18 @@ fn group_reaches(
         .unwrap_or(false)
 }
 
+/// 切换节点/组时是否中断已有连接（UCI `main.interrupt_connections`，默认开）。
+/// 对照 homeproxy 的「Interrupt existing connections」。
+fn interrupt_exist_connections() -> bool {
+    let flclash = crate::uci::Uci::load(Path::new("/etc/config/flclash"));
+    let value = flclash
+        .get("main", "interrupt_connections")
+        .unwrap_or_default();
+    !matches!(value.trim(), "0" | "false" | "no" | "off")
+}
+
 fn group_to_outbound(def: &GroupDef, members: Vec<String>) -> Option<J> {
+    let interrupt = interrupt_exist_connections();
     if members.is_empty() {
         return None;
     }
@@ -1283,7 +1294,7 @@ fn group_to_outbound(def: &GroupDef, members: Vec<String>) -> Option<J> {
             "default": default_out,
             // Without this, connections opened before a switch keep using the
             // old outbound until they close themselves.
-            "interrupt_exist_connections": true,
+            "interrupt_exist_connections": interrupt,
         })),
         "url-test" | "fallback" | "load-balance" => {
             // sing-box has a single `urltest` outbound (no distinct fallback).
@@ -1304,6 +1315,7 @@ fn group_to_outbound(def: &GroupDef, members: Vec<String>) -> Option<J> {
                 "url": url,
                 "interval": format!("{}s", interval),
                 "idle_timeout": format!("{}s", idle),
+                "interrupt_exist_connections": interrupt,
             });
             if def.tolerance > 0 {
                 o["tolerance"] = json!(def.tolerance);

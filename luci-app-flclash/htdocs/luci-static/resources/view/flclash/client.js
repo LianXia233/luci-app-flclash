@@ -510,6 +510,12 @@ return view.extend({
 		o.default = '7892';
 		o.rmempty = false;
 
+		/* 对照 homeproxy 的「Interrupt existing connections」：默认切换即断开。 */
+		o = s.taboption('service', form.Flag, 'interrupt_connections', _('切换节点时中断已有连接'),
+			_('默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。'));
+		o.default = '1';
+		o.rmempty = false;
+
 		/* Proxy section: transparent takeover lives in its own UCI section,
 		 * rendered inside this tab through a SectionValue. */
 		o = s.taboption('service', form.SectionValue, '_proxy', form.NamedSection, 'proxy', 'flclash');
@@ -529,6 +535,21 @@ return view.extend({
 			/* 透明代理模式与内核启停解耦：非 off 只表示允许接管，不代替用户
 			 * 打开内核。main.enabled 仅由 'enabled' 表单项写入。 */
 		};
+
+		/* 对照 homeproxy 的 routing_port：把后端已支持的监听端口暴露给用户。 */
+		so = ss.option(form.Value, 'tproxy_port', _('TProxy 端口'),
+			_('仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。'));
+		so.datatype = 'port';
+		so.placeholder = '7894';
+		so.rmempty = true;
+		so.depends('mode', 'tproxy');
+
+		so = ss.option(form.Value, 'redir_port', _('Redirect 端口'),
+			_('仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。'));
+		so.datatype = 'port';
+		so.placeholder = '7893';
+		so.rmempty = true;
+		so.depends('mode', 'redirect');
 
 		so = ss.option(form.ListValue, 'ipv6', _('IPv6 policy'),
 			_('off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover.'));
