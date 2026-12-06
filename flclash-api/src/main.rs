@@ -326,6 +326,12 @@ async fn main() {
     let secret = api_secret();
     enforce_secret(&secret);
 
+    // `-ui off` (or an empty value) keeps the REST/WS control plane alive but
+    // disables the static WebUI. The LuCI page can toggle this through UCI
+    // `flclash.webui.enabled`; the API itself must stay reachable from
+    // 127.0.0.1 so LuCI keeps controlling the service.
+    let ui_enabled = !matches!(ui_dir.trim(), "" | "off" | "none" | "0");
+
     let st = AppState::new(controller, ui_dir, data_dir, init_script, secret);
     // Legacy installs (and profiles imported before dual-config storage) may
     // only have config.yaml / p<id>.yaml. Build the sing-box document once at
@@ -333,7 +339,7 @@ async fn main() {
     let _ = profiles::refresh_active_singbox(&st);
 
     eprintln!(
-        "flclash-api listening on {}, controller {}, ui {} (auth: {})",
+        "flclash-api listening on {}, controller {}, ui {} (auth: {}, webui: {})",
         listen,
         st.controller,
         st.ui_dir,
@@ -341,7 +347,8 @@ async fn main() {
             "secret"
         } else {
             "disabled"
-        }
+        },
+        if ui_enabled { "enabled" } else { "disabled" }
     );
 
     tokio::spawn(loops::sample_status(st.clone()));
@@ -449,12 +456,15 @@ async fn main() {
     // not sensitive. Everything else stays behind the secret.
     let public = Router::new().route("/version", get(api::version));
 
-    let app: Router<()> = Router::new()
-        .nest("/flclash/api", public.merge(protected).merge(realtime))
-        .route("/", get(api::static_index))
-        .route("/flclash", get(api::static_index))
-        .route("/flclash/", get(api::static_root))
-        .route("/flclash/{*path}", get(api::static_file))
+    let mut app = Router::new().nest("/flclash/api", public.merge(protected).merge(realtime));
+    if ui_enabled {
+        app = app
+            .route("/", get(api::static_index))
+            .route("/flclash", get(api::static_index))
+            .route("/flclash/", get(api::static_root))
+            .route("/flclash/{*path}", get(api::static_file));
+    }
+    let app: Router<()> = app
         .layer(axum::extract::DefaultBodyLimit::max(crate::state::MAX_BODY))
         .with_state(st.clone());
 

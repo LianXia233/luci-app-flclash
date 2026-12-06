@@ -75,11 +75,14 @@ function serviceStrip(status, container, controller) {
 					(s && s.core_version) || '—',
 					(s && s.mixed_port) || 7892)),
 			E('span', { 'class': 'flclash-fill' }),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-action',
-				'click': ui.createHandlerFn(controller, () => fc.openWebui())
-			}, [ _('Open WebUI') ])
+			/* 对照 homeproxy 的「Open dashboard」：WebUI 关闭时不再展示入口。 */
+			...(uci.get('flclash', 'webui', 'enabled') === '0' ? [] : [
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(controller, () => fc.openWebui())
+				}, [ _('Open WebUI') ])
+			])
 		]));
 	};
 	render(status);
@@ -647,10 +650,16 @@ return view.extend({
 		o = s.taboption('access', form.SectionValue, '_webui', form.NamedSection, 'webui', 'flclash');
 		ss = o.subsection;
 
+		so = ss.option(form.Flag, 'enabled', _('启用 WebUI 面板'),
+			_('关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。'));
+		so.default = '1';
+		so.rmempty = false;
+
 		so = ss.option(form.Flag, 'wan_access', _('允许从 WAN 访问 WebUI'),
 			_('默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。'));
 		so.default = '0';
 		so.rmempty = false;
+		so.depends('enabled', '1');
 
 		/* ------------------------------------------------------------ Split DNS */
 

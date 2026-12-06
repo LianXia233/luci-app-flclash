@@ -705,7 +705,7 @@ const methods = {
 				quic: uci_get(ctx, 'proxy', 'quic') || 'proxy',
 				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
 				api_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
-				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				webui_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
 				webui_path: uci_get(ctx, 'webui', 'webui_path') || '/flclash/',
 				profile: (status && status.profile) ? status.profile : active_profile(),
 				outbound: status ? {
@@ -995,7 +995,7 @@ const methods = {
 				backend: 'flclash',
 				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
 				clash_api_port: int(uci_get(ctx, 'main', 'clash_api_port')) || 9097,
-				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				webui_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
 				running: procs.core,
 				proxy_mode: uci_get(ctx, 'proxy', 'mode') || 'off',
 				takeover: takeover_state(read_line('/tmp/flclash-proxy.state')),
@@ -1007,6 +1007,9 @@ const methods = {
 	webui_token: {
 		call: function () {
 			const ctx = uci_cursor();
+			/* WebUI 面板开关：关闭后不再签发跳转 token，前端按钮也会隐藏。 */
+			if (uci_get(ctx, 'webui', 'enabled') === '0')
+				return { code: 1, error: 'WebUI 已关闭：请在「客户端设置 → 访问」中启用后重试' };
 			const secret = read_line(SECRET_FILE);
 			if (length(secret) < 16)
 				return { code: 1, error: 'API secret is missing; restart the service or reinstall' };
@@ -1021,7 +1024,7 @@ const methods = {
 			return {
 				code: 0,
 				token: token,
-				webui_port: int(uci_get(ctx, 'webui', 'webui_port')) || 9098,
+				webui_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
 				webui_path: path,
 				api_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098)
 			};

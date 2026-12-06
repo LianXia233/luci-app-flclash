@@ -1093,3 +1093,397 @@ msgstr "已加载 %s（%s）。"
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "Failed to read the selected file."
 msgstr "读取所选文件失败。"
+
+#: # htdocs/luci-static/resources/view/flclash
+msgid "%d nodes in this profile"
+msgstr "此配置包含 %d 个节点"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "A key is configured"
+msgstr "已配置密钥"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "All ports"
+msgstr "全部端口"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Cloudflare"
+msgstr "Cloudflare"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Core (sing-box)"
+msgstr "内核（sing-box）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Core stopped — choices are pre-selected and applied on start. "
+msgstr "内核已停止 — 选项会预选，并在启动时应用。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Custom list"
+msgstr "自定义列表"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Custom proxy ports"
+msgstr "自定义代理端口"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Enter a subscription URL or share link first."
+msgstr "请先输入订阅地址或分享链接。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Everything outside the scope is left to normal routing, in both nft and the TUN route table."
+msgstr "范围之外的流量在 nft 和 TUN 路由表中都按正常路由处理。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Imports are normalised to Clash YAML once; the native sing-box JSON is regenerated from the active profile on every apply."
+msgstr "导入时统一转换为 Clash YAML；每次应用都会根据当前配置重新生成 sing-box 原生 JSON。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Navigation cancelled the task."
+msgstr "页面跳转已取消该任务。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "No nodes in this group."
+msgstr "该分组中没有节点。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "No nodes parsed from this profile."
+msgstr "未能从该配置中解析出节点。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Notifications"
+msgstr "通知"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Only used when the scope is \"Custom list\"."
+msgstr "仅在范围为「自定义列表」时使用。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Pick a file or paste the profile content first."
+msgstr "请先选择文件或粘贴配置内容。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Pre-selected %s; it applies when the core starts."
+msgstr "已预选 %s；内核启动时生效。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Pre-selected: %s. It applies when the core starts."
+msgstr "已预选：%s。内核启动时生效。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Pre-selected: %s; it applies when the core starts."
+msgstr "已预选：%s；内核启动时生效。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Proxy port scope"
+msgstr "代理端口范围"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "RTT"
+msgstr "RTT"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Real connection"
+msgstr "真实连接"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Running config (live)"
+msgstr "运行中的配置（实时）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "The active profile has no selectable group."
+msgstr "当前配置没有可选分组。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "The active profile has no selectable groups or nodes."
+msgstr "当前配置没有可选分组或节点。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "The core is stopped; choose a node to pre-select."
+msgstr "内核已停止；请选择要预选的节点。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "The native sing-box config is generated on import; the core can stay stopped."
+msgstr "sing-box 原生配置在导入时生成；内核可以保持停止。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Unknown"
+msgstr "未知"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Use this profile"
+msgstr "使用此配置"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Web only (80/443/8080/8443)"
+msgstr "仅网页（80/443/8080/8443）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Working…"
+msgstr "处理中…"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "X"
+msgstr "X"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "sing-box from the feed package (>= 1.15.0-alpha13). There is no bundled second core and no switch; upgrade it with the firmware package manager."
+msgstr "sing-box 来自软件源包（>= 1.15.0-alpha13）。不再内置第二个内核、也没有切换开关；请通过固件的包管理器升级。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "sing-box ready"
+msgstr "sing-box 就绪"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "— none —"
+msgstr "— 无 —"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "CF 节点"
+msgstr "CF 节点"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Chrome 浏览器客户端发起的探测"
+msgstr "Chrome 浏览器客户端发起的探测"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Cloudflare trace 原始字段"
+msgstr "Cloudflare trace 原始字段"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Cloudflare trace 详情与解析"
+msgstr "Cloudflare trace 详情与解析"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Cloudflare 内部请求标记（十六进制），用于排障追踪"
+msgstr "Cloudflare 内部请求标记（十六进制），用于排障追踪"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Cloudflare 边缘节点 %s（%s）"
+msgstr "Cloudflare 边缘节点 %s（%s）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Firefox 浏览器客户端发起的探测"
+msgstr "Firefox 浏览器客户端发起的探测"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "HTTP 协议：%s"
+msgstr "HTTP 协议：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "HTTP 版本"
+msgstr "HTTP 版本"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "HTTP/1.1：逐请求连接"
+msgstr "HTTP/1.1：逐请求连接"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "HTTP/2：多路复用，默认优先"
+msgstr "HTTP/2：多路复用，默认优先"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "IPv4 出口地址：Cloudflare 看到的源 IPv4"
+msgstr "IPv4 出口地址：Cloudflare 看到的源 IPv4"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "IPv6 出口地址：Cloudflare 看到的源 IPv6"
+msgstr "IPv6 出口地址：Cloudflare 看到的源 IPv6"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "SNI 明文传输（未启用 ESNI/ECH）"
+msgstr "SNI 明文传输（未启用 ESNI/ECH）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "SNI 状态"
+msgstr "SNI 状态"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "SNI 状态：%s"
+msgstr "SNI 状态：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "TLS 1.3：当前主流安全版本，1-RTT 握手"
+msgstr "TLS 1.3：当前主流安全版本，1-RTT 握手"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "TLS 协议版本：%s"
+msgstr "TLS 协议版本：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "TLS 密钥交换算法：%s"
+msgstr "TLS 密钥交换算法：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "TLS 版本"
+msgstr "TLS 版本"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "Unix 时间戳（秒），对应本地时间 %s"
+msgstr "Unix 时间戳（秒），对应本地时间 %s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "WARP 状态"
+msgstr "WARP 状态"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "WARP 状态：%s"
+msgstr "WARP 状态：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "东京"
+msgstr "东京"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "中国"
+msgstr "中国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "中国台湾"
+msgstr "中国台湾"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "中国澳门"
+msgstr "中国澳门"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "中国香港"
+msgstr "中国香港"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "京东"
+msgstr "京东"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "伦敦"
+msgstr "伦敦"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "允许从 WAN 访问 WebUI"
+msgstr "允许从 WAN 访问 WebUI"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "出口 IP"
+msgstr "出口 IP"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "出口 IP 归属地区：%s"
+msgstr "出口 IP 归属地区：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "切换"
+msgstr "切换"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "刷新 IP 信息"
+msgstr "刷新 IP 信息"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "刷新中…"
+msgstr "刷新中…"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "加拿大"
+msgstr "加拿大"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "区域封锁检查：%s"
+msgstr "区域封锁检查：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "区域限制"
+msgstr "区域限制"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "原始数据源："
+msgstr "原始数据源："
+#: # htdocs/luci-static/resources/view/flclash
+msgid "后量子混合密钥交换：X25519 + MLKEM"
+msgstr "后量子混合密钥交换：X25519 + MLKEM"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "启用代理"
+msgstr "启用代理"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "命令行 curl 探测，出口 IP 由代理接管路径决定"
+msgstr "命令行 curl 探测，出口 IP 由代理接管路径决定"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "哔哩哔哩"
+msgstr "哔哩哔哩"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "地区代码"
+msgstr "地区代码"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "完美世界"
+msgstr "完美世界"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "客户端 User-Agent 标识"
+msgstr "客户端 User-Agent 标识"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "客户端标识"
+msgstr "客户端标识"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "客户端通过 HTTPS 访问 Cloudflare"
+msgstr "客户端通过 HTTPS 访问 Cloudflare"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "密钥交换"
+msgstr "密钥交换"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "巴黎"
+msgstr "巴黎"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "应用"
+msgstr "应用"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。"
+msgstr "开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "当前配置"
+msgstr "当前配置"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "德国"
+msgstr "德国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "探测时间"
+msgstr "探测时间"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "探测请求的目标域名"
+msgstr "探测请求的目标域名"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "新加坡"
+msgstr "新加坡"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "日本"
+msgstr "日本"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "旧金山"
+msgstr "旧金山"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "暂无 trace 数据"
+msgstr "暂无 trace 数据"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "更新于 %s"
+msgstr "更新于 %s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "未使用 Cloudflare Gateway 网关"
+msgstr "未使用 Cloudflare Gateway 网关"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "未启用 Cloudflare WARP：出口为普通直连或代理地址"
+msgstr "未启用 Cloudflare WARP：出口为普通直连或代理地址"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "未启用区域封锁检查（RBI）"
+msgstr "未启用区域封锁检查（RBI）"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "机场代码"
+msgstr "机场代码"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "正在切换到配置 %s…"
+msgstr "正在切换到配置 %s…"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "每行依次为：字段 / Cloudflare 原始值 / 具体解析。"
+msgstr "每行依次为：字段 / Cloudflare 原始值 / 具体解析。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "法兰克福"
+msgstr "法兰克福"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "法国"
+msgstr "法国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "洛杉矶"
+msgstr "洛杉矶"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "澳大利亚"
+msgstr "澳大利亚"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "百度"
+msgstr "百度"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "目标主机"
+msgstr "目标主机"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "米哈游"
+msgstr "米哈游"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "网关模式"
+msgstr "网关模式"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "网关状态：%s"
+msgstr "网关状态：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "美国"
+msgstr "美国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "腾讯"
+msgstr "腾讯"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "节点细分"
+msgstr "节点细分"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "英国"
+msgstr "英国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "访问协议"
+msgstr "访问协议"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "访问协议：%s"
+msgstr "访问协议：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "该配置已在运行。"
+msgstr "该配置已在运行。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "请先选择一个配置。"
+msgstr "请先选择一个配置。"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "请求标志"
+msgstr "请求标志"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "边缘位置"
+msgstr "边缘位置"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "边缘节点"
+msgstr "边缘节点"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "边缘节点所在城市"
+msgstr "边缘节点所在城市"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "边缘节点的服务器分组标识：%s"
+msgstr "边缘节点的服务器分组标识：%s"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "运行中的配置"
+msgstr "运行中的配置"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "配置"
+msgstr "配置"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "韩国"
+msgstr "韩国"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "首尔"
+msgstr "首尔"
+#: # htdocs/luci-static/resources/view/flclash
+msgid "默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。"
+msgstr "默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。"

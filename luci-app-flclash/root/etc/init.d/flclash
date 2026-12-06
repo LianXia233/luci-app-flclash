@@ -180,7 +180,7 @@ start_service() {
 	config_load "$CONF"
 
 	local core_enabled api_enabled config_file controller
-	local listen ui data secret_file require_secret legacy secret gen
+	local listen ui data secret_file require_secret legacy secret gen webui_enabled
 
 	config_get_bool core_enabled main enabled 0
 	config_get_bool api_enabled api enabled 1
@@ -188,6 +188,11 @@ start_service() {
 	config_get controller main external_controller '127.0.0.1:9097'
 	config_get listen api listen '0.0.0.0:9098'
 	config_get ui api ui_dir '/www/flclash'
+	# WebUI toggle (LuCI → 客户端设置 → 访问). The REST/WS control plane stays
+	# up either way; `-ui off` only removes the static panel, so LuCI can still
+	# drive the service from 127.0.0.1 while the 9098 page stops serving files.
+	config_get_bool webui_enabled webui enabled 1
+	[ "$webui_enabled" = "1" ] || ui="off"
 	config_get data api data_dir "$DATA_DIR"
 	config_get secret_file api secret_file "$DATA_DIR/api.secret"
 	config_get_bool require_secret api require_secret 1

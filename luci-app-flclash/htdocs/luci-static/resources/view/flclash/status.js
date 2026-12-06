@@ -10,6 +10,7 @@
 'require poll';
 'require ui';
 'require dom';
+'require uci';
 'require flclash.compat';
 'require flclash as fc';
 
@@ -271,10 +272,12 @@ return view.extend({
 					'disabled': disabled,
 					'click': ui.createHandlerFn(controller, () => runServiceAction('restart'))
 				}, [ _('Restart service') ]),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(controller, () => fc.openWebui())
-				}, [ _('Open WebUI') ]),
+				...(uci.get('flclash', 'webui', 'enabled') === '0' ? [] : [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-action',
+						'click': ui.createHandlerFn(controller, () => fc.openWebui())
+					}, [ _('Open WebUI') ])
+				]),
 				E('button', {
 					'class': 'btn cbi-button',
 					'disabled': disabled,
