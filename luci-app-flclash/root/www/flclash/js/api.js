@@ -250,6 +250,12 @@ window.FlClashAPI = (function () {
     },
     flushDns: function () { return live('flushDns', { path: '/dns/flush', method: 'POST' }); },
     saveConfig: function (patch) { return live('saveConfig', { path: '/config', method: 'PUT' }, patch); },
+    /* 全局「允许不安全连接」（UCI main.allow_insecure），独立于 config.yaml。 */
+    allowInsecure: function () { return live('allowInsecure', '/client/allow-insecure'); },
+    setAllowInsecure: function (on) {
+      return live('setAllowInsecure', { path: '/client/allow-insecure', method: 'PUT' },
+        { allow_insecure: !!on });
+    },
     service: function (action) {
       return live('service', { path: '/service/' + encodeURIComponent(action), method: 'POST' });
     },

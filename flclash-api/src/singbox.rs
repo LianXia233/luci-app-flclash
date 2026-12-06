@@ -3640,6 +3640,19 @@ pub fn ensure_runtime_listeners(text: &str, allow_lan: bool, ipv6: bool) -> Stri
 ///     become the AEAD name so one placeholder node cannot abort the core;
 ///   * urltest intervals above the default 30 m idle timeout get an explicit
 ///     `idle_timeout`, otherwise sing-box refuses the whole config.
+/// UCI `main.allow_insecure`：机场节点使用自签/伪装证书时，为所有 TLS
+/// outbound 强制 `insecure: true`。节点自带的 skip-cert-verify 仍按节点生效。
+fn allow_insecure_from_uci() -> bool {
+    let flclash = crate::uci::Uci::load(Path::new("/etc/config/flclash"));
+    matches!(
+        flclash
+            .get("main", "allow_insecure")
+            .unwrap_or_default()
+            .trim(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
 pub fn normalize_converted_json(text: &str) -> String {
     let Ok(mut value) = serde_json::from_str::<J>(text) else {
         return text.to_string();
@@ -3648,10 +3661,22 @@ pub fn normalize_converted_json(text: &str) -> String {
         return text.to_string();
     };
     let mut changed = false;
+    let global_insecure = allow_insecure_from_uci();
     for outbound in outbounds {
         let Some(obj) = outbound.as_object_mut() else {
             continue;
         };
+        // 全局「允许不安全连接」。REALITY 自带证书校验语义，跳过。
+        if global_insecure {
+            if let Some(tls) = obj.get_mut("tls").and_then(|t| t.as_object_mut()) {
+                let enabled = tls.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                let reality = tls.contains_key("reality");
+                if enabled && !reality && tls.get("insecure").and_then(|v| v.as_bool()) != Some(true) {
+                    tls.insert("insecure".into(), json!(true));
+                    changed = true;
+                }
+            }
+        }
         if let Some(method) = obj.get("method").and_then(J::as_str) {
             if matches!(method, "chacha20" | "chacha20-ietf") {
                 obj.insert("method".into(), json!("chacha20-ietf-poly1305"));

@@ -515,6 +515,13 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
+		/* 机场节点常用自签/伪装证书：全局跳过 TLS 校验。
+		 * 未显式设置时，导入带 skip-cert-verify 的订阅会自动置 1。 */
+		o = s.taboption('service', form.Flag, 'allow_insecure', _('允许不安全连接'),
+			_('机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。'));
+		o.default = '0';
+		o.rmempty = true;
+
 		/* Proxy section: transparent takeover lives in its own UCI section,
 		 * rendered inside this tab through a SectionValue. */
 		o = s.taboption('service', form.SectionValue, '_proxy', form.NamedSection, 'proxy', 'flclash');

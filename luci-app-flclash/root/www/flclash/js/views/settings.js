@@ -31,6 +31,8 @@
             '<select class="select" data-cfg="mode"><option value="rule">规则</option><option value="global">全局</option><option value="direct">直连</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">透明代理模式</div><div class="row-desc">REDIRECT(兼容) / TPROXY / TUN(三层接管)</div></div>' +
             '<select class="select" data-cfg="proxyMode"><option value="off">关闭</option><option value="redirect">REDIRECT + TPROXY UDP</option><option value="tproxy">TPROXY (TCP+UDP)</option><option value="tun">TUN</option></select></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许不安全连接</div><div class="row-desc">机场节点使用自签/伪装证书时跳过 TLS 校验；导入带 skip-cert-verify 的订阅会自动开启</div></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="allowInsecure" data-cfg="allowInsecure" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">IPv6 策略</div><div class="row-desc">proxy 双栈代理 / off 阻断防泄漏 / direct 直连</div></div>' +
             '<select class="select" data-cfg="ipv6Mode"><option value="proxy">proxy</option><option value="off">off</option><option value="direct">direct</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">QUIC / UDP 443</div><div class="row-desc">proxy 代理 / reject 强制回落 TCP / bypass 直连</div></div>' +
@@ -108,6 +110,7 @@
     const controls = {
       mode: ui.$('[data-cfg="mode"]', root),
       proxyMode: ui.$('[data-cfg="proxyMode"]', root),
+      allowInsecure: ui.$('[data-cfg="allowInsecure"]', root),
       ipv6Mode: ui.$('[data-cfg="ipv6Mode"]', root),
       quic: ui.$('[data-cfg="quic"]', root),
       portMode: ui.$('[data-cfg="portMode"]', root),
@@ -190,6 +193,11 @@
         const value = cfgNow[key] != null ? cfgNow[key] : statusNow[key];
         ui.setSwitch(controls[key], !!value);
       });
+      /* 「允许不安全连接」在 UCI 里，不走 config.yaml：单独读取。 */
+      ctx.api.allowInsecure().then(function (data) {
+        if (controls.allowInsecure)
+          ui.setSwitch(controls.allowInsecure, !!(data && data.allow_insecure));
+      }).catch(function () { /* backend not available: leave switch untouched */ });
       controls.dnsMode.value = cfgNow.dnsMode || dns['enhanced-mode'] || 'fake-ip';
       controls.dnsNameservers.value = (dns.nameserver || []).join('\n');
       controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
@@ -271,6 +279,27 @@
         paintSaveDirty();
       });
     });
+
+    /* 「允许不安全连接」存在 UCI（不是 config.yaml），即时保存，
+     * 不参与「保存设置」的批处理。 */
+    if (controls.allowInsecure) {
+      controls.allowInsecure.addEventListener('click', function () {
+        if (controls.allowInsecure.dataset.busy === '1') return;
+        const next = !ui.isSwitchOn(controls.allowInsecure);
+        controls.allowInsecure.dataset.busy = '1';
+        controls.allowInsecure.disabled = true;
+        ctx.api.setAllowInsecure(next)
+          .then(function () {
+            ui.setSwitch(controls.allowInsecure, next);
+            ui.toast(next ? '已允许不安全连接（重启内核后生效）' : '已关闭允许不安全连接（重启内核后生效）', 'ok');
+          })
+          .catch(function (error) { ui.toast('保存失败: ' + error.message, 'error'); })
+          .then(function () {
+            controls.allowInsecure.disabled = false;
+            delete controls.allowInsecure.dataset.busy;
+          });
+      });
+    }
 
     controls.dnsPreset.addEventListener('change', function () {
       const preset = DNS_PRESETS[controls.dnsPreset.value];

@@ -120,10 +120,25 @@ define Package/$(PKG_NAME)/postinst
 	#   a) 静态 WebUI 的 2 张样式表 + 全部 JS：替换 __FLCLASH_VER__ 占位符；
 	#   b) LuCI 的 5 个视图模块：拷成带版本的文件名，并改写菜单 path；
 	#   c) 第三张样式表 flclash.css：在版本化副本里给 link 追加 ?v=。
-	ver='$(PKG_VERSION)-r$(PKG_RELEASE)'
+	# 缓存戳必须随「内容」变化，不能只跟包版本号：同版本号的重装/热修
+	# （PKG_VERSION-rPKG_RELEASE 未变）也要让浏览器丢弃旧 JS/CSS。
+	# 对 5 个视图模块 + flclash.css 做内容哈希，最稳妥。
+	vdir=/www/luci-static/resources/view/flclash
+	sum=$$(
+		for m in client profiles node advanced status; do
+			[ -f "$$vdir/$$m.js" ] && cat "$$vdir/$$m.js"
+		done
+		[ -f /www/luci-static/resources/flclash/flclash.css ] && cat /www/luci-static/resources/flclash/flclash.css
+	) 2>/dev/null | md5sum | cut -c1-8
+	[ -n "$$sum" ] || sum=0
+	ver="$(PKG_VERSION)-r$(PKG_RELEASE)-$$sum"
 	# LuCI 把模块名里的 '.' 当路径分隔符（a.b -> a/b），所以带点号的版本号会
 	# 变成 client_1/6/31-r1.js 而 404；文件名/菜单路径统一用下划线版标签。
 	tag=$$(echo "$$ver" | tr '.' '_')
+	# LuCI 的 compat.js 把 FLCLASH_UI_VERSION 拼进 flclash.css 的 ?v=，
+	# 同样替换成内容戳，否则样式表仍会命中旧缓存。
+	cc=/www/luci-static/resources/flclash/compat.js
+	[ -f "$$cc" ] && sed -i "s/FLCLASH_UI_VERSION = '[^']*'/FLCLASH_UI_VERSION = '$$tag'/" "$$cc"
 	if [ -f /www/flclash/index.html ]; then
 		sed -i "s/__FLCLASH_VER__/$$ver/g" /www/flclash/index.html
 	fi

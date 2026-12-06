@@ -436,6 +436,10 @@ async fn main() {
         .route("/proxy/mode", axum::routing::put(api::proxy_mode_set))
         .route("/proxy/{action}", post(api::proxy_toggle))
         .route("/proxy/acl", get(api::acl_get).put(api::acl_put))
+        .route(
+            "/client/allow-insecure",
+            get(api::get_allow_insecure).put(api::put_allow_insecure),
+        )
         .route("/dns/config", get(api::dns_config))
         .route("/providers/rules", get(api::rule_providers))
         .route(

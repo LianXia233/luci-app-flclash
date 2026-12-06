@@ -17,6 +17,10 @@ config flclash 'main'
 	option external_controller '127.0.0.1:9097'
 	# Kept for API/UI compatibility; mirrors external_controller's port.
 	option clash_api_port '9097'
+	# 允许不安全连接：机场节点使用自签/伪装证书时跳过 TLS 证书校验。
+	# 未设置时，导入带 skip-cert-verify / tls.insecure 的订阅会自动置 1；
+	# 用户手动设为 0 后不再自动覆盖。
+	# option allow_insecure '1'
 	option config_file '/etc/flclash/config.yaml'
 	# Legacy listener IPv6 hint, kept for older WebUI bundles.
 	option ipv6 '0'

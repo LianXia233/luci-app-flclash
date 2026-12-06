@@ -485,6 +485,37 @@ fn name_from_url(url: &str) -> String {
     }
 }
 
+/// 订阅里带 `skip-cert-verify` / `tls.insecure` 的节点需要「允许不安全连接」。
+/// 若用户从未显式设置过 `main.allow_insecure`（UCI 里为空），导入/更新后
+/// 自动置 1，并写一条日志；显式设过 0 的用户不会被覆盖。
+fn maybe_enable_insecure(st: &AppState, singbox_json: &str) {
+    let needs_insecure =
+        singbox_json.contains("\"insecure\": true") || singbox_json.contains("\"insecure\":true");
+    if !needs_insecure {
+        return;
+    }
+    let current = crate::uci::Uci::load(std::path::Path::new("/etc/config/flclash"))
+        .get("main", "allow_insecure")
+        .unwrap_or_default();
+    if !current.trim().is_empty() {
+        return;
+    }
+    let set_ok = std::process::Command::new("uci")
+        .args(["set", "flclash.main.allow_insecure=1"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !set_ok {
+        return;
+    }
+    let _ = std::process::Command::new("uci")
+        .args(["commit", "flclash"])
+        .status();
+    st.log_ring.lock().unwrap().push(
+        "[flclash-api] 订阅节点要求跳过证书校验，已自动开启「允许不安全连接」".to_string(),
+    );
+}
+
 /// Downloads (via curl) and stores a new profile. The stored file is always
 /// converted YAML, never the raw subscription body.
 pub async fn import_profile(
@@ -505,6 +536,7 @@ pub async fn import_profile(
     );
 
     write_profile_files(st, &id, &yaml, &singbox_json)?;
+    maybe_enable_insecure(st, &singbox_json);
 
     let item = Profile {
         id: id.clone(),
@@ -588,6 +620,7 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
         }
     };
     write_profile_files(st, id, &yaml, &singbox_json)?;
+    maybe_enable_insecure(st, &singbox_json);
 
     let mut was_active = false;
     update_profiles(st, |list| {

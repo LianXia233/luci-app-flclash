@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::Json;
 use serde_json::{json, Value};
 
 use crate::config::{file_config, save_config};
@@ -3295,5 +3296,47 @@ pub async fn probe_direct(body: Bytes) -> Response {
     match serde_json::to_value(crate::probe::net::direct(request).await) {
         Ok(value) => ok_json(value),
         Err(err) => fail_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+// ------------------------------------------------------ client: allow_insecure
+
+/// 全局「允许不安全连接」（UCI `main.allow_insecure`）。
+/// YAML 题目/机场节点的 skip-cert-verify 仍按节点生效，这里只是全局兜底。
+#[derive(serde::Deserialize)]
+pub struct AllowInsecureBody {
+    #[serde(default)]
+    pub allow_insecure: bool,
+}
+
+fn allow_insecure_raw() -> String {
+    crate::uci::Uci::load(std::path::Path::new("/etc/config/flclash"))
+        .get("main", "allow_insecure")
+        .unwrap_or_default()
+}
+
+pub async fn get_allow_insecure() -> Response {
+    let raw = allow_insecure_raw();
+    let enabled = matches!(raw.trim(), "1" | "true" | "yes" | "on");
+    ok_json(json!({"allow_insecure": enabled, "raw": raw}))
+}
+
+pub async fn put_allow_insecure(Json(body): Json<AllowInsecureBody>) -> Response {
+    let value = if body.allow_insecure { "1" } else { "0" };
+    let set = std::process::Command::new("uci")
+        .args(["set", &format!("flclash.main.allow_insecure={value}")])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let committed = set
+        && std::process::Command::new("uci")
+            .args(["commit", "flclash"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    if committed {
+        ok_json(json!({"allow_insecure": body.allow_insecure}))
+    } else {
+        fail_json(StatusCode::INTERNAL_SERVER_ERROR, "写入 UCI 失败")
     }
 }
