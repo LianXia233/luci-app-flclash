@@ -595,10 +595,6 @@ return view.extend({
 
 		/* ------------------------------------------------- versions & updates */
 		const versionNode = E('div', {});
-		const updateLog = E('pre', {
-			'class': 'flclash-mono',
-			'style': 'background:rgba(0,0,0,.06);border-radius:8px;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;margin:0'
-		});
 		/* -------------------------------------------------------------- health */
 		const healthNode = E('div', {});
 
@@ -1203,7 +1199,6 @@ return view.extend({
 				E('div', { 'class': 'flclash-toolbar' }, [
 					svcBadges, E('span', { 'class': 'flclash-fill' }), svcButtons
 				]),
-				updateSection
 			])),
 
 			E('div', { 'class': 'cbi-section' }, [
