@@ -19,8 +19,10 @@ set_default flclash.main.clash_api_port '9097'
 set_default flclash.main.mixed_port '7892'
 set_default flclash.main.mode 'rule'
 set_default flclash.main.log_level 'warning'
-set_default flclash.main.core_type 'sing-box'
-set_default flclash.main.core_mode 'cli'
+# 2.0: sing-box only. Drop the stale switch so an upgraded config cannot
+# resurrect a core that no longer exists in the package.
+uci -q delete flclash.main.core_type
+uci -q delete flclash.main.core_mode
 set_default flclash.main.tun_stack 'mixed'
 set_default flclash.main.mem_limit ''
 set_default flclash.main.gc_percent ''
@@ -29,6 +31,7 @@ set_default flclash.proxy flclash
 set_default flclash.proxy.enabled '0'
 set_default flclash.proxy.mode 'off'
 set_default flclash.proxy.acl_mode 'all'
+set_default flclash.proxy.port_mode 'all'
 set_default flclash.proxy.local_takeover '1'
 set_default flclash.proxy.auto_disable_offload '1'
 set_default flclash.proxy.dns_port '1053'
@@ -109,13 +112,6 @@ if [ "$(uci -q get flclash.main.migrated_1_6)" != "1" ]; then
 		uci set flclash.main.enabled='0'
 	fi
 	uci set flclash.main.migrated_1_6='1'
-fi
-
-# 1.6 replaces the bundled FlClash IPC core with the official MetaCubeX
-# mihomo CLI build. The package upgrade swaps /usr/bin/mihomo in place, so
-# flipping the runtime mode once is safe here.
-if [ "$(uci -q get flclash.main.core_mode)" = "ipc" ]; then
-	uci set flclash.main.core_mode='cli'
 fi
 
 # API secret: 0600 file, never UCI.

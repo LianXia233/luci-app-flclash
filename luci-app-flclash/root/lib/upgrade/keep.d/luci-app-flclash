@@ -1,9 +1,14 @@
-# Preserve user profiles, the active config, the mixin and the API secret
-# across sysupgrade. Generated Geo databases / rule sets are deliberately
-# excluded: they are large and can be downloaded again.
+# Preserve user profiles, the active config, the mixin, the API secret and the
+# downloaded CN rule-sets across sysupgrade. The rule-sets are 20 MB+ each on a
+# constrained flash and re-downloading them after every firmware upgrade was a
+# measurable data cost, so they are kept with the rest of the state.
 /etc/flclash/config.yaml
 /etc/flclash/index.json
 /etc/flclash/profiles.json
 /etc/flclash/mixin.yaml
 /etc/flclash/profiles/
 /etc/flclash/api.secret
+/etc/flclash/geoip-cn.srs
+/etc/flclash/geosite-cn.srs
+/etc/flclash/geoip-cn.srs.ver
+/etc/flclash/geosite-cn.srs.ver

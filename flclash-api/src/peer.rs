@@ -27,19 +27,31 @@ struct Node {
     port: u16,
 }
 
+/// Entry point for the in-memory pipeline: the caller already has the
+/// normalized subscription YAML, so no temp file is written just to parse it.
+pub async fn patch_singbox_peers_for(json_text: &str, yaml: &str) -> String {
+    let Ok(doc) = serde_yaml::from_str::<Y>(yaml) else {
+        return json_text.to_string();
+    };
+    patch_with_doc(json_text, &doc).await
+}
+
+/// Path-based variant used by the offline/boot paths and by tests.
+#[allow(dead_code)] // kept for the path-based tests; the live path passes YAML directly
 pub async fn patch_singbox_peers(json_text: &str, config_path: &Path) -> String {
     let Ok(raw) = std::fs::read_to_string(config_path) else {
         return json_text.to_string();
     };
-    let Ok(doc) = serde_yaml::from_str::<Y>(&raw) else {
-        return json_text.to_string();
-    };
-    let nodes = collect_nodes(&doc);
+    patch_singbox_peers_for(json_text, &raw).await
+}
+
+async fn patch_with_doc(json_text: &str, doc: &Y) -> String {
+    let nodes = collect_nodes(doc);
     if nodes.is_empty() {
         return json_text.to_string();
     }
 
-    let map = resolve_peer_map(&doc, &nodes).await;
+    let map = resolve_peer_map(doc, &nodes).await;
     if map.is_empty() {
         return patch_from_cache(json_text, &nodes);
     }

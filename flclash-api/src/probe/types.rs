@@ -1,4 +1,4 @@
-//! Unified probe model shared by both kernels and both transports.
+//! Unified probe model shared by the probe transports.
 //!
 //! A result always carries: which kernel produced it, which node identity it
 //! belongs to, which real test ran, the measured stages and a structured
@@ -7,26 +7,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Only one kernel remains, but the enum keeps the probe model explicit and
+/// leaves room for a future second backend without touching the scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum KernelKind {
-    Mihomo,
     SingBox,
 }
 
 impl KernelKind {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Mihomo => "mihomo",
-            Self::SingBox => "sing-box",
-        }
-    }
-    pub fn from_config(value: &str) -> Self {
-        if value == "sing-box" {
-            Self::SingBox
-        } else {
-            Self::Mihomo
-        }
+        "sing-box"
     }
 }
 
@@ -57,44 +48,6 @@ pub struct KernelCapabilities {
     pub cancel: bool,
     pub batch: bool,
     pub notes: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProbeMode {
-    Native,
-    Http,
-    Https,
-    Tcp,
-    Tls,
-    Dns,
-    Icmp,
-}
-
-impl ProbeMode {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "" | "native" | "proxy" | "proxy-http" => Some(Self::Native),
-            "http" => Some(Self::Http),
-            "https" => Some(Self::Https),
-            "tcp" => Some(Self::Tcp),
-            "tls" => Some(Self::Tls),
-            "dns" => Some(Self::Dns),
-            "icmp" | "ping" => Some(Self::Icmp),
-            _ => None,
-        }
-    }
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Native => "native",
-            Self::Http => "http",
-            Self::Https => "https",
-            Self::Tcp => "tcp",
-            Self::Tls => "tls",
-            Self::Dns => "dns",
-            Self::Icmp => "icmp",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

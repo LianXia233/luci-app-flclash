@@ -88,8 +88,6 @@ const callers = {
 	saveClient: decl('save_client', [ 'options' ]),
 	saveDns: decl('save_dns', [ 'dns' ]),
 	apply: decl('apply'),
-	switchCore: decl('switch_core', [ 'core' ]),
-	updateCore: decl('update_core', [ 'core' ]),
 	updateGeo: decl('update_geo'),
 	importProfile: decl('import_profile', [ 'url', 'user_agent' ]),
 	importLocalProfile: decl('import_local_profile', [ 'name', 'text' ]),
@@ -123,7 +121,6 @@ const MODES = {
 	acl: [ 'all', 'allow', 'block' ],
 	dns: [ 'fake-ip', 'redir-host', 'mixed' ],
 	run: [ 'rule', 'global', 'direct' ],
-	core: [ 'mihomo', 'sing-box' ],
 	log: [ 'silent', 'error', 'warning', 'info', 'debug' ]
 };
 
@@ -500,8 +497,6 @@ return baseclass.extend({
 	saveClient: callers.saveClient,
 	saveDns: callers.saveDns,
 	apply: callers.apply,
-	switchCore: callers.switchCore,
-	updateCore: callers.updateCore,
 	updateGeo: callers.updateGeo,
 	importProfile: callers.importProfile,
 	importLocalProfile: callers.importLocalProfile,

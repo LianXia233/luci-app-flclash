@@ -117,6 +117,7 @@ pub(crate) fn secret_eq(a: &[u8], b: &[u8]) -> bool {
 /// ubus/URLs; the tokens are revoked on reboot and capped by the writer.
 /// Returns false for an empty/missing token file, so a vanished file cannot
 /// turn into "any token is valid".
+#[allow(dead_code)] // covered by the jump-token unit tests
 pub(crate) fn token_in_text(data: &str, provided: &str) -> bool {
     if provided.is_empty() {
         return false;
@@ -251,13 +252,6 @@ async fn main() {
     if args.len() >= 2 {
         match args[1].as_str() {
             "--rules" => std::process::exit(rules::cli(&args[2..])),
-            "--core-update" => {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("tokio runtime");
-                std::process::exit(runtime.block_on(update::core_update(&args[2..])));
-            }
             "--geo-update" => {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -443,9 +437,6 @@ async fn main() {
         )
         .route("/system/geo", post(api::geo_update))
         .route("/core", get(api::core_info))
-        .route("/core/switch", post(api::core_switch))
-        .route("/core/update", post(api::core_update))
-        .route("/core/update/status", get(api::core_update_status))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));
 
     // The WebSocket route authenticates itself: browsers cannot set headers on

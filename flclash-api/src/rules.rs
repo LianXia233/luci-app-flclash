@@ -91,6 +91,11 @@ fn dryrun() -> bool {
     std::env::var("FLCLASH_DRYRUN").map(|v| v == "1").unwrap_or(false)
 }
 
+/// Public wrapper so the converter can emit the same tagged log lines.
+pub fn log_line(message: &str) {
+    log(message);
+}
+
 fn log(message: &str) {
     // procd captures stderr into syslog; direct CLI calls show it on the
     // terminal. Avoid forking `logger` on the hot path.
@@ -138,7 +143,10 @@ pub struct Ctx {
     pub mode: String,
     pub ipv6_mode: String,
     pub quic: String,
-    pub core_type: String,
+    /// `all` proxies every port; `common` only the well-known web/IM set;
+    /// `custom` only `port_list`. Everything else is left to normal routing.
+    pub port_mode: String,
+    pub port_list: Vec<u16>,
     pub controller: String,
     pub mixed_port: u16,
     pub redir_port: u16,
@@ -170,10 +178,16 @@ impl Ctx {
             Some("proxy" | "reject" | "bypass") => flclash.get("proxy", "quic").unwrap_or_default(),
             _ => "proxy".to_string(),
         };
-        let core_type = match flclash.get("main", "core_type").as_deref() {
-            Some("mihomo") => "mihomo".to_string(),
-            _ => "sing-box".to_string(),
+        let port_mode = match flclash.get("proxy", "port_mode").as_deref() {
+            Some("common" | "custom") => flclash.get("proxy", "port_mode").unwrap_or_default(),
+            _ => "all".to_string(),
         };
+        let port_list: Vec<u16> = flclash
+            .list("proxy", "port_list")
+            .iter()
+            .filter_map(|v| v.trim().parse::<u16>().ok())
+            .filter(|p| *p > 0)
+            .collect();
         let controller = flclash
             .get("main", "external_controller")
             .filter(|v| !v.trim().is_empty())
@@ -240,7 +254,8 @@ impl Ctx {
             mode,
             ipv6_mode,
             quic,
-            core_type,
+            port_mode,
+            port_list,
             controller,
             mixed_port,
             redir_port,
@@ -698,6 +713,8 @@ fn our_core_markers(ctx: &Ctx) -> [String; 5] {
 fn core_proc_ours(ctx: &Ctx) -> bool {
     let markers = our_core_markers(ctx);
     proc_entries().iter().any(|entry| {
+        // `mihomo` is legacy residue from 1.x: it can still hold TUN/routes, so
+        // it counts as "a core is running" and blocks destructive cleanup.
         matches!(entry.comm.as_str(), "mihomo" | "sing-box")
             && markers
                 .iter()
@@ -708,6 +725,8 @@ fn core_proc_ours(ctx: &Ctx) -> bool {
 fn core_other_running(ctx: &Ctx) -> bool {
     let markers = our_core_markers(ctx);
     proc_entries().iter().any(|entry| {
+        // `mihomo` is legacy residue from 1.x: it can still hold TUN/routes, so
+        // it counts as "a core is running" and blocks destructive cleanup.
         matches!(entry.comm.as_str(), "mihomo" | "sing-box")
             && !markers
                 .iter()
@@ -1701,47 +1720,39 @@ fn migrate_legacy_dns(ctx: &Ctx) -> bool {
 /// read from the generated JSON (tag `dns-in`), never guessed from a neighbour
 /// `listen_port`; for mihomo it comes from `dns.listen`.
 fn core_dns_target(ctx: &Ctx) -> Option<String> {
-    if ctx.core_type == "sing-box" {
-        for path in [PathBuf::from("/tmp/flclash-singbox.json"), ctx.run_dir.join("singbox.json")] {
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            let Some(inbounds) = value.get("inbounds").and_then(Value::as_array) else {
-                continue;
-            };
-            for inbound in inbounds {
-                if inbound.get("tag").and_then(Value::as_str) != Some("dns-in") {
-                    continue;
-                }
-                let port = inbound
-                    .get("listen_port")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u16::try_from(v).ok())?;
-                if port == 0 {
-                    continue;
-                }
-                return Some(format!("127.0.0.1:{port}"));
-            }
-            // Parsed but no DNS inbound: try the other copy instead of
-            // returning early (the /tmp copy can lag the run-dir document).
+    for path in [PathBuf::from("/tmp/flclash-singbox.json"), ctx.run_dir.join("singbox.json")] {
+        let Ok(text) = fs::read_to_string(&path) else {
             continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(inbounds) = value.get("inbounds").and_then(Value::as_array) else {
+            continue;
+        };
+        for inbound in inbounds {
+            if inbound.get("tag").and_then(Value::as_str) != Some("dns-in") {
+                continue;
+            }
+            let port = inbound
+                .get("listen_port")
+                .and_then(Value::as_u64)
+                .and_then(|v| u16::try_from(v).ok())?;
+            if port == 0 {
+                continue;
+            }
+            return Some(format!("127.0.0.1:{port}"));
         }
-        None
-    } else {
-        let enabled = read_top_scalar(&ctx.config_path, "dns", "enable")
-            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off"))
-            .unwrap_or(true);
-        if !enabled {
-            return None;
-        }
-        let port = read_top_scalar(&ctx.config_path, "dns", "listen")
-            .and_then(|v| split_host_port(&v).map(|(_, port)| port))
-            .unwrap_or(ctx.dns_port);
-        Some(format!("127.0.0.1:{port}"))
+        // Parsed but no DNS inbound: try the other copy instead of returning
+        // early (the /tmp copy can lag the run-dir document).
     }
+    // No document yet: the core always listens on `dns_port` (the converter and
+    // the init script share the same default), so hijacking there is correct
+    // for the first start and for a core started without a JSON on disk.
+    if ctx.dns_port > 0 {
+        return Some(format!("127.0.0.1:{}", ctx.dns_port));
+    }
+    None
 }
 
 fn dns_on(ctx: &Ctx) -> Result<(), String> {
@@ -1846,24 +1857,68 @@ fn local_takeover_ready(ctx: &Ctx) -> bool {
     if !ctx.local_takeover {
         return false;
     }
-    if ctx.core_type != "sing-box" {
-        return true;
-    }
+    // The redirect loop only exists when the core routes its own packets back
+    // into the OUTPUT chain, i.e. when `default_mark` differs from our mark.
+    // If the document cannot be read (first start, core not running yet) keep
+    // the previous behaviour and install the chain: the converter always pins
+    // `default_mark` to 333, so the pessimistic choice would only disable the
+    // feature for a document we generated ourselves.
+    let mut readable = false;
     for path in [PathBuf::from("/tmp/flclash-singbox.json"), ctx.run_dir.join("singbox.json")] {
         if let Ok(text) = fs::read_to_string(&path) {
             if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                if value
+                readable = true;
+                let mark = value
                     .get("route")
                     .and_then(|route| route.get("default_mark"))
-                    .and_then(Value::as_u64)
-                    == Some(333)
-                {
+                    .and_then(Value::as_u64);
+                if mark == Some(333) {
                     return true;
                 }
             }
         }
     }
+    if !readable {
+        return true;
+    }
+    log("core default_mark is not 333; local takeover disabled to avoid a redirect loop");
     false
+}
+
+/// Ports the `common` policy proxies. Deliberately web-only: 53 belongs to the
+/// DNS guard (a tproxy rule at filter/mangle priority would beat the nat
+/// hijack), 22 is already an explicit SSH bypass, and mail/VoIP/P2P ports are
+/// left to the kernel because tunnelling them breaks more than it fixes.
+pub const COMMON_PORTS: [u16; 4] = [80, 443, 8080, 8443];
+
+/// Effective proxy port set. An empty vector means "all ports".
+fn proxy_ports(ctx: &Ctx) -> Vec<u16> {
+    match ctx.port_mode.as_str() {
+        "common" => COMMON_PORTS.to_vec(),
+        "custom" => {
+            let mut ports = ctx.port_list.clone();
+            ports.sort_unstable();
+            ports.dedup();
+            if ports.is_empty() {
+                log("port_mode=custom without port_list; falling back to all ports");
+            }
+            ports
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// nft `th dport` payload: a single range for "all", otherwise an inline set.
+fn port_match(ports: &[u16]) -> String {
+    if ports.is_empty() {
+        return "1-65535".to_string();
+    }
+    let list = ports
+        .iter()
+        .map(|port| port.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{{ {list} }}")
 }
 
 fn acl_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
@@ -1987,21 +2042,22 @@ fn dns_hijack_rules(ctx: &Ctx) -> Vec<String> {
 
 fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
     let lan = nft_if_list(&ctx.lan_ifs);
+    let ports = port_match(&proxy_ports(ctx));
     let tail = if proto == "tcp" {
         if ctx.mode == "tproxy" {
             format!(
-                "ip daddr != @private_v4 tcp dport 1-65535 meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
+                "ip daddr != @private_v4 tcp dport {ports} meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
                 ctx.tproxy_port
             )
         } else {
             format!(
-                "ip daddr != @private_v4 tcp dport 1-65535 redirect to :{}",
+                "ip daddr != @private_v4 tcp dport {ports} redirect to :{}",
                 ctx.redir_port
             )
         }
     } else {
         format!(
-            "ip daddr != @private_v4 meta l4proto udp udp dport 1-65535 meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
+            "ip daddr != @private_v4 meta l4proto udp udp dport {ports} meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
             ctx.tproxy_port
         )
     };
@@ -2027,21 +2083,22 @@ fn intercept_rules6(ctx: &Ctx, proto: &str) -> Vec<String> {
         return Vec::new();
     }
     let lan = nft_if_list(&ctx.lan_ifs);
+    let ports = port_match(&proxy_ports(ctx));
     let tail = if proto == "tcp" {
         if ctx.mode == "tproxy" {
             format!(
-                "ip6 daddr != @private_v6 tcp dport 1-65535 meta mark set {FWMARK} tproxy ip6 to [::1]:{} accept",
+                "ip6 daddr != @private_v6 tcp dport {ports} meta mark set {FWMARK} tproxy ip6 to [::1]:{} accept",
                 ctx.tproxy_port
             )
         } else {
             format!(
-                "ip6 daddr != @private_v6 tcp dport 1-65535 redirect to :{}",
+                "ip6 daddr != @private_v6 tcp dport {ports} redirect to :{}",
                 ctx.redir_port
             )
         }
     } else {
         format!(
-            "ip6 daddr != @private_v6 meta l4proto udp udp dport 1-65535 meta mark set {FWMARK} tproxy ip6 to [::1]:{} accept",
+            "ip6 daddr != @private_v6 meta l4proto udp udp dport {ports} meta mark set {FWMARK} tproxy ip6 to [::1]:{} accept",
             ctx.tproxy_port
         )
     };
@@ -2063,6 +2120,12 @@ fn intercept_rules6(ctx: &Ctx, proto: &str) -> Vec<String> {
 
 fn quic_rules(ctx: &Ctx) -> Vec<String> {
     let lan = nft_if_list(&ctx.lan_ifs);
+    // QUIC policy only matters when 443 is actually proxied; otherwise
+    // rejecting UDP/443 would break the site without giving it a proxy path.
+    let ports = proxy_ports(ctx);
+    if !ports.is_empty() && !ports.contains(&443) {
+        return Vec::new();
+    }
     match ctx.quic.as_str() {
         "reject" => vec![format!(
             "iifname {{ {lan} }} meta l4proto udp udp dport 443 reject"
@@ -2303,9 +2366,14 @@ fn clear_fwmark_rules() {
     }
 }
 
-fn setup_policy_routing(ctx: &Ctx) {
+/// Installs the fwmark policy route TPROXY needs. Returns false when the rule
+/// could not be added (an existing rule is cleared first, so this is a real
+/// failure and not a duplicate).
+fn setup_policy_routing(ctx: &Ctx) -> bool {
     clear_fwmark_rules();
-    let _ = run("ip", &["rule", "add", "fwmark", FWMARK, "table", "100"]);
+    let ok = run("ip", &["rule", "add", "fwmark", FWMARK, "table", "100"])
+        .map(|out| out.status.success())
+        .unwrap_or(false);
     let _ = run(
         "ip",
         &["route", "replace", "local", "default", "dev", "lo", "table", "100"],
@@ -2322,6 +2390,10 @@ fn setup_policy_routing(ctx: &Ctx) {
             ],
         );
     }
+    if !ok {
+        log("failed to add the TPROXY fwmark rule; refusing to half-apply the takeover");
+    }
+    ok
 }
 
 fn rules_off(ctx: &Ctx) {
@@ -2377,6 +2449,8 @@ fn purge_own_artifacts(ctx: &Ctx) {
         }
         let _ = run("ip", &["route", "flush", "table", "2022"]);
         let _ = run("ip", &["-6", "route", "flush", "table", "2022"]);
+        // 1.x could have installed `inet mihomo`; removing it here is a
+        // migration step, not a supported code path.
         let _ = run(&ctx.nft(), &["delete", "table", "inet", "mihomo"]);
         // sing-box's auto_redirect table. Only removed when no core at all is
         // running (the guard above), so another addon's sing-box is safe.
@@ -2449,11 +2523,15 @@ fn fw4_reload() -> bool {
     false
 }
 
-fn fw4_input_on(ctx: &Ctx) {
+/// Returns false when the fw4 include or its reload failed: the takeover still
+/// works, but the WAN-side guard (proxy/DNS/API ports) is not installed and the
+/// caller must surface that.
+fn fw4_input_on(ctx: &Ctx) -> bool {
     fw4_legacy_cleanup(ctx);
-    if fw4_input_render(ctx, true) {
-        fw4_reload();
+    if !fw4_input_render(ctx, true) {
+        return false;
     }
+    fw4_reload()
 }
 
 fn fw4_input_off(ctx: &Ctx) {
@@ -2625,45 +2703,37 @@ fn tun_enabled(ctx: &Ctx) -> bool {
 }
 
 fn tun_active(ctx: &Ctx) -> bool {
-    if Path::new("/sys/class/net/Meta").exists() {
-        return true;
-    }
-    if ctx.core_type == "sing-box" && (core_proc_ours(ctx) || core_alive(ctx)) {
-        // The exact interface name is configurable; honour it before falling
-        // back to the two sing-box defaults.
-        let mut names = vec!["sing-box".to_string(), "singtun0".to_string()];
-        for path in [PathBuf::from("/tmp/flclash-singbox.json"), ctx.run_dir.join("singbox.json")] {
-            if let Ok(text) = fs::read_to_string(&path) {
-                if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                    if let Some(inbounds) = value.get("inbounds").and_then(Value::as_array) {
-                        for inbound in inbounds {
-                            if inbound.get("type").and_then(Value::as_str) != Some("tun") {
-                                continue;
-                            }
-                            if let Some(name) = inbound.get("interface_name").and_then(Value::as_str) {
-                                if valid_ifname(name) {
-                                    names.push(name.to_string());
-                                }
-                            }
-                        }
+    // The interface name is configurable, so honour the generated document
+    // before falling back to the two sing-box defaults.
+    let mut names = vec!["sing-box".to_string(), "singtun0".to_string()];
+    for path in [PathBuf::from("/tmp/flclash-singbox.json"), ctx.run_dir.join("singbox.json")] {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if let Some(inbounds) = value.get("inbounds").and_then(Value::as_array) {
+            for inbound in inbounds {
+                if inbound.get("type").and_then(Value::as_str) != Some("tun") {
+                    continue;
+                }
+                if let Some(name) = inbound.get("interface_name").and_then(Value::as_str) {
+                    if valid_ifname(name) {
+                        names.push(name.to_string());
                     }
                 }
             }
         }
-        for name in names {
-            if Path::new(&format!("/sys/class/net/{name}")).exists() {
-                return true;
-            }
-        }
-        // sing-box auto_redirect installs its own nftables table.
-        if run_ok(&ctx.nft(), &["list", "table", "inet", "sing-box"]) {
+    }
+    for name in names {
+        if Path::new(&format!("/sys/class/net/{name}")).exists() {
             return true;
         }
     }
-    if ctx.core_type == "mihomo" {
-        return run_ok(&ctx.nft(), &["list", "table", "inet", "mihomo"]);
-    }
-    false
+    // `auto_redirect` installs its own nftables table; if the device exists but
+    // sysfs is slow, the table is the second witness.
+    run_ok(&ctx.nft(), &["list", "table", "inet", "sing-box"])
 }
 
 fn tun_fallback_path(ctx: &Ctx) -> PathBuf {
@@ -2718,8 +2788,13 @@ fn redirect_on(ctx: &Ctx) -> i32 {
         set_state("off");
         return 1;
     }
-    if ctx.mode == "tproxy" {
-        setup_policy_routing(ctx);
+    if ctx.mode == "tproxy" && !setup_policy_routing(ctx) {
+        // Without the fwmark rule TPROXY silently drops the intercepted flow,
+        // which looks like a total outage. Roll back instead of half-applying.
+        dns_off(ctx);
+        rules_off(ctx);
+        set_state("off");
+        return 1;
     }
     let kind = if ctx.mode == "tproxy" {
         NftKind::Tproxy
@@ -2727,7 +2802,9 @@ fn redirect_on(ctx: &Ctx) -> i32 {
         NftKind::Redirect
     };
     if apply_plan(ctx, kind) {
-        fw4_input_on(ctx);
+        if !fw4_input_on(ctx) {
+            log("takeover is up but the WAN guard is missing (fw4 include/reload failed)");
+        }
         set_state("on");
         0
     } else {
@@ -3633,9 +3710,9 @@ pub fn service_core_alias(action: &str) -> i32 {
 mod tests {
     use super::*;
 
-    fn ctx_for_test(core: &str) -> Ctx {
+    fn ctx_for_test() -> Ctx {
         let flclash = Uci::parse(&format!(
-            "config flclash 'main'\n\toption mixed_port '7892'\n\toption external_controller '127.0.0.1:9097'\n\toption core_type '{core}'\n\
+            "config flclash 'main'\n\toption mixed_port '7892'\n\toption external_controller '127.0.0.1:9097'\n\
 config flclash 'proxy'\n\toption mode 'redirect'\n\toption ipv6 'proxy'\n\toption quic 'proxy'\n\toption acl_mode 'all'\n\
 config flclash 'dns'\n\toption mode 'redir-host'\n\toption guard_port '1055'\n\
 config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
@@ -3654,7 +3731,8 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             mode: "redirect".into(),
             ipv6_mode: "proxy".into(),
             quic: "proxy".into(),
-            core_type: core.into(),
+            port_mode: "all".into(),
+            port_list: Vec::new(),
             controller: "127.0.0.1:9097".into(),
             mixed_port: 7892,
             redir_port: 7893,
@@ -3729,7 +3807,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         let path = dir.join("config.yaml");
         let original = "mixed-port: 7892\nallow-lan: false\nipv6: false\ndns:\n  enable: true\n  listen: 0.0.0.0:1053\n  enhanced-mode: fake-ip\n";
         fs::write(&path, original).unwrap();
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.config_path = path.clone();
 
         assert!(prepare_config(&ctx));
@@ -3752,7 +3830,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         let path = dir.join("config.yaml");
         let original = "mixed-port: 7892\ndns: {enable: true, nameserver: [1.1.1.1]}\n";
         fs::write(&path, original).unwrap();
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.config_path = path.clone();
         prepare_config(&ctx);
         let text = fs::read_to_string(&path).unwrap();
@@ -3771,7 +3849,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             "tun:\n  enable: false\n  stack: mixed\ndns:\n  listen: 0.0.0.0:1053\n",
         )
         .unwrap();
-        let mut ctx = ctx_for_test("sing-box");
+        let mut ctx = ctx_for_test();
         ctx.config_path = path.clone();
         ctx.mode = "tun".into();
         assert!(prepare_config(&ctx));
@@ -3783,7 +3861,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
     #[test]
     fn redirect_plan_contains_hijack_and_lan_acl() {
-        let ctx = ctx_for_test("mihomo");
+        let ctx = ctx_for_test();
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("table inet flclash"));
         assert!(plan.contains("chain prerouting_dns"));
@@ -3795,7 +3873,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
     #[test]
     fn tproxy_plan_uses_mangle_and_marks_packets() {
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.mode = "tproxy".into();
         let plan = render_nft(&ctx, NftKind::Tproxy);
         assert!(plan.contains("chain prerouting_tcp_tproxy"));
@@ -3805,7 +3883,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
     #[test]
     fn ipv6_off_emits_leak_guards() {
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.ipv6_mode = "off".into();
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("chain v6_block"));
@@ -3815,7 +3893,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
     #[test]
     fn tun_plan_has_only_output_chain() {
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.mode = "tun".into();
         let plan = render_nft(&ctx, NftKind::Tun);
         assert!(plan.contains("chain output_tcp"));
@@ -3835,7 +3913,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
     #[test]
     fn all_acl_plan_has_no_client_match() {
-        let mut ctx = ctx_for_test("mihomo");
+        let mut ctx = ctx_for_test();
         ctx.acl.mode = "allow".into();
         ctx.acl.ips = vec!["192.168.1.50".into()];
         let plan = render_nft(&ctx, NftKind::Redirect);

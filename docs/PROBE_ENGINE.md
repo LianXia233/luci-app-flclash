@@ -1,5 +1,8 @@
 # Rust Native Async Probe Engine — 源码审计与实现说明
 
+> **2.0 状态**：mihomo 内核已从本仓库移除，探针只服务 sing-box。下文保留的是当时的实测记录（含与 mihomo 的对比），作为"为什么选 sing-box"的论据，不代表现存代码路径。
+
+
 版本：`1.7.5`
 审计时间：2026-12-02  
 项目：`luci-app-flclash`

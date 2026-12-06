@@ -1,17 +1,16 @@
-//! Kernel detection and dual adapters.
+//! Kernel detection and the sing-box adapter.
 //!
-//! mihomo and sing-box share the Clash controller surface but differ in what
-//! `/group/{name}/delay` means and whether proxy objects carry a stable id.
-//! Both adapters own those differences; the scheduler above them only sees
-//! `UnifiedNode` and `ProbeResult`.
+//! The Clash controller surface is shared with other cores, so the adapter
+//! still normalises what `/group/{name}/delay` means and how node identity is
+//! derived; the scheduler above it only sees `UnifiedNode` and `ProbeResult`.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::ctrl::{ctrl_req, CtrlReply};
-use crate::probe::node::{fallback_id, mihomo_fingerprints, singbox_fingerprints};
+use crate::probe::node::{fallback_id, singbox_fingerprints};
 use crate::probe::types::{
     KernelCapabilities, KernelInfo, KernelKind, ProbeError, ProbeOptions, ProbeResult, UnifiedNode,
 };
@@ -74,8 +73,7 @@ fn parse_api_version(body: &[u8]) -> String {
 }
 
 pub async fn detect(st: &crate::state::AppState) -> KernelInfo {
-    let configured = crate::coremgmt::active();
-    let kind = KernelKind::from_config(&configured);
+    let kind = KernelKind::SingBox;
     let epoch = st.probe.epoch();
     let reply = ctrl_req(
         &st.controller,
@@ -90,18 +88,10 @@ pub async fn detect(st: &crate::state::AppState) -> KernelInfo {
         Ok(value) => (value.status < 500, parse_api_version(&value.body)),
         Err(_) => (false, String::new()),
     };
-    // UCI is authoritative on the router. As a defence for development
-    // setups (and for a controller started manually), the live banner wins
-    // when it clearly names the other kernel.
-    let kind = if api_version.to_ascii_lowercase().contains("sing-box") {
-        KernelKind::SingBox
-    } else if api_version.to_ascii_lowercase().contains("mihomo")
-        || api_version.to_ascii_lowercase().starts_with('v')
-    {
-        KernelKind::Mihomo
-    } else {
-        kind
-    };
+    // The banner is only used for diagnostics; the configured core is always
+    // sing-box, so a controller started by something else must not relabel the
+    // probe results.
+    let _ = &api_version;
     KernelInfo {
         kind: kind.as_str().into(),
         configured: true,
@@ -112,20 +102,18 @@ pub async fn detect(st: &crate::state::AppState) -> KernelInfo {
     }
 }
 
-pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
-    let mihomo = kind == KernelKind::Mihomo;
-    let mut notes = Vec::new();
-    if mihomo {
-        notes.push("mihomo exposes per-node and per-group delay natively; the engine still probes each node individually so progress is uniform.".into());
-    } else {
-        notes.push("sing-box Clash API health-checks the selected member of a selector/urltest group; the engine therefore probes each member explicitly.".into());
-        notes.push("sing-box proxy objects may omit a stable id; identity falls back to a config fingerprint.".into());
-    }
+pub fn capabilities() -> KernelCapabilities {
+    let notes = vec![
+        "sing-box Clash API health-checks the selected member of a selector/urltest group; the engine therefore probes each member explicitly.".to_string(),
+        "sing-box proxy objects may omit a stable id; identity falls back to a config fingerprint.".to_string(),
+    ];
     KernelCapabilities {
-        kernel: kind.as_str().into(),
+        kernel: KernelKind::SingBox.as_str().into(),
         node_list: true,
         native_node_delay: true,
-        native_group_delay: mihomo,
+        // `/group/{name}/delay` on sing-box only health-checks the selected
+        // member, so the engine probes every member explicitly.
+        native_group_delay: false,
         proxy_http: true,
         proxy_https: true,
         tcp: true,
@@ -152,20 +140,7 @@ impl Adapter {
                 "当前内核 API 不可达，无法启动测速",
             ));
         }
-        let kind = if info.kind == "sing-box" {
-            KernelKind::SingBox
-        } else {
-            KernelKind::Mihomo
-        };
-        Ok((Self { kind }, info))
-    }
-
-    pub fn capabilities(&self) -> KernelCapabilities {
-        capabilities_for(self.kind)
-    }
-
-    pub fn kind(&self) -> KernelKind {
-        self.kind
+        Ok((Self { kind: KernelKind::SingBox }, info))
     }
 
     async fn get(
@@ -221,7 +196,7 @@ impl Adapter {
         }
 
         let fingerprints = match self.kind {
-            KernelKind::Mihomo => mihomo_fingerprints(&ctx.data_dir),
+    
             KernelKind::SingBox => {
                 singbox_fingerprints(&crate::profiles::active_singbox_path_for(&ctx.data_dir))
             }
@@ -399,11 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_are_not_identical() {
-        let m = capabilities_for(KernelKind::Mihomo);
-        let s = capabilities_for(KernelKind::SingBox);
-        assert!(m.native_group_delay);
-        assert!(!s.native_group_delay);
-        assert!(s.native_node_delay);
+    fn capabilities_are_singbox_shaped() {
+        let caps = capabilities();
+        assert_eq!(caps.kernel, "sing-box");
+        assert!(!caps.native_group_delay);
+        assert!(caps.native_node_delay);
     }
 }

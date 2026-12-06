@@ -119,6 +119,7 @@ impl LogRing {
         (self.path.clone(), self.lines.iter().cloned().collect())
     }
 
+    #[allow(dead_code)] // kept for the ring snapshot tests
     pub fn persist(&self) -> std::io::Result<()> {
         let lines: Vec<String> = self.lines.iter().cloned().collect();
         write_snapshot(&self.path, &lines)
@@ -167,6 +168,7 @@ fn accepted(line: &str) -> bool {
     lower.contains("flclash") || lower.contains("mihomo") || lower.contains("sing-box")
 }
 
+#[allow(dead_code)] // kept for the ring snapshot tests
 fn ring_path() -> PathBuf {
     std::env::var("FLCLASH_LOG_RING")
         .ok()

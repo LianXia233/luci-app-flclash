@@ -286,6 +286,19 @@ pub(crate) fn validate_patch(patch: &Value) -> Result<(), String> {    fn scan(v
             return Err(format!("quic 非法: {}", mode));
         }
     }
+    if let Some(mode) = patch.get("portMode").and_then(|v| v.as_str()) {
+        if !matches!(mode, "all" | "common" | "custom") {
+            return Err(format!("portMode 非法: {}", mode));
+        }
+    }
+    if let Some(value) = patch.get("portList") {
+        for port in patch_list(value) {
+            match port.trim().parse::<u16>() {
+                Ok(0) | Err(_) => return Err(format!("portList 含非法端口: {}", port)),
+                Ok(_) => {}
+            }
+        }
+    }
     for key in ["mixedPort", "socksPort", "httpPort", "redirPort", "tproxyPort"] {
         if let Some(value) = patch.get(key) {
             let Some(port) = value.as_i64() else {
@@ -453,6 +466,14 @@ pub async fn save_config(
         }
         if let Some(quic) = parse_str(patch, "quic") {
             uci_set_key("flclash.proxy.quic", quic)?;
+            proxy_touched = true;
+        }
+        if let Some(port_mode) = parse_str(patch, "portMode") {
+            uci_set_key("flclash.proxy.port_mode", port_mode)?;
+            proxy_touched = true;
+        }
+        if let Some(list) = patch.get("portList") {
+            uci_set_list_key("flclash.proxy.port_list", &patch_list(list))?;
             proxy_touched = true;
         }
         if let Some(mode) = &mode {
@@ -784,6 +805,12 @@ fn dns_list_present(dns: &serde_json::Map<String, Value>, key: &str) -> bool {
         .and_then(|v| v.as_array())
         .map(|items| !items.is_empty())
         .unwrap_or(false)
+}
+
+/// Public list read (one `uci get`, whitespace-split) for modules that build
+/// their own view instead of going through the patch path.
+pub fn uci_list(key: &str) -> Vec<String> {
+    uci_list_key(key)
 }
 
 fn uci_list_key(key: &str) -> Vec<String> {

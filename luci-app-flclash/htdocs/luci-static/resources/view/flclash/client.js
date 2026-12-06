@@ -71,7 +71,7 @@ function serviceStrip(status, container, controller) {
 				_('Takeover: %s').format(takeoverText(takeover))),
 			E('span', { 'class': 'flclash-v', 'style': 'margin-left:4px' },
 				_('%s %s · mixed %s').format(
-					(s && s.core_type) || 'sing-box',
+					(s && s.core) || 'sing-box',
 					(s && s.core_version) || '—',
 					(s && s.mixed_port) || 7892)),
 			E('span', { 'class': 'flclash-fill' }),
@@ -482,17 +482,10 @@ return view.extend({
 			return secretBox.element;
 		};
 
-		o = s.taboption('service', form.ListValue, 'core_type', _('Core'),
-			_('Both cores ship with the package; sing-box is the default.'));
-		o.value('sing-box', 'sing-box');
-		o.value('mihomo', 'mihomo');
-		o.default = 'sing-box';
-		o.rmempty = false;
-		o.write = function (section_id, value) {
-			this.super('write', [ section_id, value ]);
-			/* 1.6 dropped the IPC core host: the official mihomo CLI and
-			 * sing-box both run in `cli` mode, so never write the legacy value. */
-			uci.set('flclash', 'main', 'core_mode', 'cli');
+		o = s.taboption('service', form.DummyValue, '_core', _('Core'),
+			_('sing-box from the feed package (>= 1.15.0-alpha13). There is no bundled second core and no switch; upgrade it with the firmware package manager.'));
+		o.cfgvalue = function () {
+			return 'sing-box';
 		};
 
 		o = s.taboption('service', form.ListValue, 'mode', _('Routing mode'));
@@ -552,6 +545,21 @@ return view.extend({
 		so.value('bypass', _('Bypass'));
 		so.default = 'proxy';
 		so.rmempty = false;
+
+		so = ss.option(form.ListValue, 'port_mode', _('Proxy port scope'),
+			_('Everything outside the scope is left to normal routing, in both nft and the TUN route table.'));
+		so.value('all', _('All ports'));
+		so.value('common', _('Web only (80/443/8080/8443)'));
+		so.value('custom', _('Custom list'));
+		so.default = 'all';
+		so.rmempty = false;
+
+		so = ss.option(form.DynamicList, 'port_list', _('Custom proxy ports'),
+			_('Only used when the scope is "Custom list".'));
+		so.datatype = 'port';
+		so.placeholder = '8080';
+		so.depends('port_mode', 'custom');
+		so.rmempty = true;
 
 		so = ss.option(form.Flag, 'local_takeover', _('Take over router traffic'),
 			_('Send the router’s own outbound TCP through the core.'));

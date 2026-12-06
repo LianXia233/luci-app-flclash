@@ -17,12 +17,9 @@ window.FlClashMock = (function () {
     socksPort: 7891,
     httpPort: 7892,
     logLevel: 'info',
-    coreType: 'sing-box',
     dnsMode: 'fake-ip',
     tunStack: 'mixed',
     firewallBackend: 'nftables',
-    updateState: 'idle',
-    updateCore: 'sing-box',
     startedAt: Date.now() - 1000 * 60 * 48,
     upRate: 42 * KB,
     downRate: 1.4 * MB,
@@ -267,8 +264,7 @@ window.FlClashMock = (function () {
       allowLan: state.allowLan,
       ipv6Enabled: state.ipv6,
       logLevel: state.logLevel,
-      coreType: state.coreType,
-      coreVersion: state.coreType === 'sing-box' ? 'v1.11.0' : 'v1.19.33',
+        coreVersion: 'v1.15.0-alpha.13',
       dnsMode: state.dnsMode,
       tunStack: state.tunStack,
       firewallBackend: state.firewallBackend,
@@ -382,7 +378,7 @@ window.FlClashMock = (function () {
         mode: state.mode, mixedPort: state.mixedPort, socksPort: state.socksPort,
         httpPort: state.httpPort, systemProxy: state.systemProxy, tun: state.tun,
         allowLan: state.allowLan, ipv6: state.ipv6, logLevel: state.logLevel,
-        coreType: state.coreType, dnsMode: state.dnsMode, tunStack: state.tunStack,
+        dnsMode: state.dnsMode, tunStack: state.tunStack,
         firewallBackend: state.firewallBackend,
         dns: {
           enable: true,
@@ -524,7 +520,7 @@ window.FlClashMock = (function () {
     diagnostics: function () {
       return Promise.resolve({
         text: 'flclash diagnostics (demo data)\n' +
-              'core: ' + (state.coreType || 'sing-box') + '\n' +
+              'core: sing-box (feed)\n' +
               'running: ' + (state.running ? 'yes' : 'no') + '\n'
       });
     },
@@ -536,39 +532,14 @@ window.FlClashMock = (function () {
     },
     coreInfo: function () {
       return Promise.resolve({
-        active: state.coreType,
-        mihomo_installed: true,
+        active: 'sing-box',
+        source: 'feed',
         singbox_installed: true,
-        mihomo_version: 'v1.19.33',
-        singbox_version: 'v1.11.0'
+        singbox_version: 'sing-box version 1.15.0-alpha.13',
+        min_version: '1.15.0-alpha.13',
+        version_ok: true,
+        version_note: ''
       });
-    },
-    coreUpdate: function (core) {
-      state.updateCore = core || 'sing-box';
-      state.updateState = 'running';
-      const self = this;
-      window.setTimeout(function () {
-        state.updateState = 'done';
-        if (self && state.coreType === state.updateCore) { /* no-op */ }
-      }, 2600);
-      return Promise.resolve({ code: 0, state: 'running', core: state.updateCore });
-    },
-    coreUpdateStatus: function () {
-      return Promise.resolve({
-        state: state.updateState,
-        core_type: state.coreType,
-        core_version: state.coreType === 'sing-box' ? 'v1.11.0' : 'v1.19.33',
-        log: state.updateState === 'done'
-          ? '[update] installed: ' + (state.updateCore === 'sing-box' ? 'sing-box 1.11.0' : 'mihomo 1.19.33') + '\n[update] done'
-          : '[update] downloading…'
-      });
-    },
-    coreSwitch: function (core) {
-      if (core !== 'mihomo' && core !== 'sing-box') {
-        return Promise.reject(new Error('未知内核类型'));
-      }
-      state.coreType = core;
-      return Promise.resolve({ code: 0, core: core, running: state.running });
     }
   };
 })();

@@ -190,24 +190,13 @@ window.FlClashAPI = (function () {
       return live('systemProxy', '/system/proxy');
     },
 
-    /* Core management lives on the same origin as the WebUI (flclash-api).
-     * The rpcd ubus object remains for LuCI-side callers, but the WebUI must
-     * not depend on a cross-origin /ubus that this origin does not serve. */
+    /* Core info lives on the same origin as the WebUI (flclash-api). The
+     * rpcd ubus object remains for LuCI-side callers, but the WebUI must not
+     * depend on a cross-origin /ubus that this origin does not serve. The core
+     * itself is a feed package now, so there is no switch and no updater. */
     coreInfo: function () {
       if (cfg.mock && mock && typeof mock.coreInfo === 'function') return mock.coreInfo();
       return live('coreInfo', '/core');
-    },
-    coreUpdate: function (core) {
-      if (cfg.mock && mock && typeof mock.coreUpdate === 'function') return mock.coreUpdate(core);
-      return live('coreUpdate', { path: '/core/update', method: 'POST' }, { core: core });
-    },
-    coreUpdateStatus: function () {
-      if (cfg.mock && mock && typeof mock.coreUpdateStatus === 'function') return mock.coreUpdateStatus();
-      return live('coreUpdateStatus', '/core/update/status');
-    },
-    coreSwitch: function (core) {
-      if (cfg.mock && mock && typeof mock.coreSwitch === 'function') return mock.coreSwitch(core);
-      return live('coreSwitch', { path: '/core/switch', method: 'POST' }, { core: core });
     },
 
     importProfile: function (profileUrl, userAgent) {

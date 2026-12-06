@@ -1,12 +1,12 @@
-name: Build single-package APK/IPK (sing-box + mihomo cores)
+name: Build single-package APK/IPK (sing-box from feed)
 
 # ---------------------------------------------------------------------------
 # Layout
-#   binaries : flclash-api (Rust) is built ONCE per arch with its OWN official
-#              SDK (rustup + rust-std musl). mihomo is NOT compiled here: the
-#              official MetaCubeX/mihomo release asset is downloaded and
-#              digest-verified (amd64 `compatible` = GOAMD64=v1, arm64 =
-#              GOARM64=v8.0). No OpenWrt SDK is involved in this job.
+#   binaries : only flclash-api (Rust) is built here, ONCE per arch with its
+#              own official SDK (rustup + rust-std musl). The proxy core is
+#              NOT shipped: sing-box is a package dependency (`+sing-box`,
+#              >= 1.15.0-alpha13) provided by the OpenWrt/ImmortalWrt feed, so
+#              it follows the firmware's own version and ABI.
 #   package  : the OpenWrt/ImmortalWrt SDK only assembles/signs ONE package
 #              per (distro, arch) — .apk on 25.x/SNAPSHOT, .ipk on 23.05/24.10.
 #              Build/Compile only turns the zh_Hans po into an .lmo, so the SDK
@@ -44,12 +44,11 @@ env:
   PKG_RELEASE: 1
   # Multi-threaded downloader used for the OpenWrt SDK tarballs.
   FLUXDOWN_VERSION: 0.6.8
-  # Proxy core upstream. The package always ships the official release binary.
-  MIHOMO_REPO: MetaCubeX/mihomo
+  # The proxy core comes from the feed, so there is no core download here.
 
 jobs:
   # -------------------------------------------------------------------------
-  # 1) flclash-api (Rust, official toolchain) + official mihomo release binary
+  # 1) flclash-api (Rust, official toolchain); the core comes from the feed
   # -------------------------------------------------------------------------
   binaries:
     name: Binaries (${{ matrix.platform }})
@@ -62,8 +61,6 @@ jobs:
           - platform: arm64-a53
             rust_target: aarch64-unknown-linux-musl
             rust_arch: aarch64
-            mihomo_asset_prefix: mihomo-linux-arm64
-            singbox_arch: arm64
             expect: 'ARM aarch64'
             # runner 已自带 build-essential/file/binutils/curl/git/zstd；
             # arm 只需交叉 C 编译器（ring 的 C 代码），不需要 g++/musl-tools。
@@ -71,16 +68,11 @@ jobs:
           - platform: x86-64
             rust_target: x86_64-unknown-linux-musl
             rust_arch: x86-64
-            # `compatible` = GOAMD64=v1: no AVX2 requirement, safe for old Atom
-            # / J1900 soft-routers that crash with `Illegal instruction` on the
-            # default (v3) build.
-            mihomo_asset_prefix: mihomo-linux-amd64-compatible
-            singbox_arch: amd64
             expect: 'x86-64'
             # musl-gcc 来自 musl-tools；不需要 arm 交叉编译器。
             host_pkgs: musl-tools
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-fluxdown
         with:
@@ -160,136 +152,20 @@ jobs:
               || { echo "$b: wrong arch"; exit 1; }
           done
 
-      # Official MetaCubeX/mihomo release binary. Verified against the `digest`
-      # field of the release asset (GitHub API), so a tampered/mismatched
-      # download can never be packaged.
-      - name: Fetch official mihomo core (release asset + digest)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ASSET_PREFIX: ${{ matrix.mihomo_asset_prefix }}
-        run: |
-          set -euo pipefail
-          mkdir -p luci-app-flclash/root/usr/bin
-          api="https://api.github.com/repos/${MIHOMO_REPO}/releases/latest"
-          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
-            -H "Authorization: Bearer $GH_TOKEN" "$api")
-          # jq, not inline python: the run block preserves indentation and an
-          # indented `python -c` script dies with IndentationError.
-          tag=$(printf '%s' "$rel" | jq -r '.tag_name')
-          test -n "$tag" -a "$tag" != "null" || { echo "cannot resolve latest mihomo release"; exit 1; }
-          echo "mihomo release: $tag"
-          asset="${ASSET_PREFIX}-${tag}.gz"
-          url=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url')
-          digest=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.digest // "")')
-          size=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.size // 0)')
-          test -n "$url" -a "$url" != "null" || { echo "release asset $asset not found"; exit 1; }
-          echo "asset: $asset url=$url digest=$digest size=$size"
-
-          dl="$RUNNER_TEMP/mihomo"
-          mkdir -p "$dl"
-          dl_file="$dl/$asset"          # $asset already ends in .gz
-          fd=(--local -d "$dl" -o "$asset" -s 16)
-          # GitHub reports `sha256:<hex>`; FluxDown expects `sha256=<hex>`.
-          if [ -n "$digest" ] && [ "$digest" != "null" ]; then
-            fd+=(--checksum "${digest/:/=}")
-          else
-            echo "warning: release asset has no digest metadata; size check only"
-          fi
-          # Same asset through the CN accelerators when GitHub itself is slow
-          # on the runner; the digest check makes every attempt trustworthy.
-          ok=0
-          for base in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
-            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
-            rm -f "$dl_file"
-            echo "retrying mihomo asset via ${base:-direct}"
-          done
-          [ "$ok" = 1 ] || { echo "mihomo download failed (direct and mirrors)"; exit 1; }
-
-          got=$(stat -c%s "$dl_file")
-          if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
-            [ "$got" = "$size" ] || { echo "size mismatch: $got != $size"; exit 1; }
-          fi
-
-          gunzip -c "$dl_file" > luci-app-flclash/root/usr/bin/mihomo
-          chmod 0755 luci-app-flclash/root/usr/bin/mihomo
-          f=luci-app-flclash/root/usr/bin/mihomo
-          file "$f"
-          file "$f" | grep -q 'ELF' || { echo "mihomo: not ELF"; exit 1; }
-          file "$f" | grep -q '${{ matrix.expect }}' || { echo "mihomo: wrong arch"; exit 1; }
-          if readelf -l "$f" 2>/dev/null | grep -q INTERP; then
-            echo "mihomo has an interpreter (not static)"; exit 1
-          fi
-          echo "MIHOMO_VERSION=$tag" >> "$GITHUB_ENV"
-          sha256sum "$f"
-
-      - name: Fetch official sing-box core (release asset + digest)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SBX_ARCH: ${{ matrix.singbox_arch }}
-        run: |
-          set -euo pipefail
-          mkdir -p luci-app-flclash/root/usr/bin
-          api="https://api.github.com/repos/SagerNet/sing-box/releases/latest"
-          rel=$(curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
-            -H "Authorization: Bearer $GH_TOKEN" "$api")
-          tag=$(printf '%s' "$rel" | jq -r '.tag_name')
-          test -n "$tag" -a "$tag" != "null" || { echo "cannot resolve latest sing-box release"; exit 1; }
-          ver="${tag#v}"
-          asset="sing-box-${ver}-linux-${SBX_ARCH}-musl.tar.gz"
-          url=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url')
-          digest=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.digest // "")')
-          size=$(printf '%s' "$rel" | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | (.size // 0)')
-          test -n "$url" -a "$url" != "null" || { echo "release asset $asset not found"; exit 1; }
-          echo "sing-box release: $tag asset: $asset"
-
-          dl="$RUNNER_TEMP/singbox"
-          mkdir -p "$dl"
-          dl_file="$dl/$asset"
-          fd=(--local -d "$dl" -o "$asset" -s 16)
-          if [ -n "$digest" ] && [ "$digest" != "null" ]; then
-            fd+=(--checksum "${digest/:/=}")
-          else
-            echo "warning: sing-box release asset has no digest metadata; size check only"
-          fi
-          ok=0
-          for base in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/"; do
-            if fluxdown add "${fd[@]}" "${base}${url}"; then ok=1; break; fi
-            rm -f "$dl_file"
-            echo "retrying sing-box asset via ${base:-direct}"
-          done
-          [ "$ok" = 1 ] || { echo "sing-box download failed (direct and mirrors)"; exit 1; }
-          got=$(stat -c%s "$dl_file")
-          if [ -n "$size" ] && [ "$size" != "None" ] && [ "$size" != "0" ]; then
-            [ "$got" = "$size" ] || { echo "sing-box size mismatch: $got != $size"; exit 1; }
-          fi
-
-          mkdir -p "$RUNNER_TEMP/singbox-unpack"
-          tar -xzf "$dl_file" -C "$RUNNER_TEMP/singbox-unpack"
-          found=$(find "$RUNNER_TEMP/singbox-unpack" -type f -name 'sing-box' | head -n1)
-          test -n "$found" || { echo "sing-box binary not found in archive"; exit 1; }
-          cp "$found" luci-app-flclash/root/usr/bin/sing-box
-          chmod 0755 luci-app-flclash/root/usr/bin/sing-box
-          f=luci-app-flclash/root/usr/bin/sing-box
-          file "$f"
-          file "$f" | grep -q 'ELF' || { echo "sing-box: not ELF"; exit 1; }
-          file "$f" | grep -q '${{ matrix.expect }}' || { echo "sing-box: wrong arch"; exit 1; }
-          if readelf -l "$f" 2>/dev/null | grep -q INTERP; then
-            echo "sing-box has an interpreter (not static)"; exit 1
-          fi
-          echo "SINGBOX_VERSION=$tag" >> "$GITHUB_ENV"
-          sha256sum "$f"
-
       - name: Stage Rust binaries into the single package
         run: |
           set -euo pipefail
+          mkdir -p luci-app-flclash/root/usr/bin
           cp "flclash-api/target/${{ matrix.rust_target }}/release/flclash-api" \
              luci-app-flclash/root/usr/bin/flclash-api
-          chmod 0755 luci-app-flclash/root/usr/bin/*
+          chmod 0755 luci-app-flclash/root/usr/bin/flclash-api
+          # sing-box is intentionally absent: it is installed by the package
+          # manager from the feed, never staged into the source tree.
           ls -lh luci-app-flclash/root/usr/bin/
-          sha256sum luci-app-flclash/root/usr/bin/*
+          sha256sum luci-app-flclash/root/usr/bin/flclash-api
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: bins-${{ matrix.platform }}
           path: luci-app-flclash/root/usr/bin/*
@@ -303,7 +179,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install host build deps
         run: |
@@ -342,13 +218,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-fluxdown
         with:
           version: ${{ env.FLUXDOWN_VERSION }}
 
-      - name: Fetch Geo rule data (mihomo dat/metadb + sing-box .srs)
+      - name: Fetch Geo rule data (sing-box .srs)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -395,12 +271,9 @@ jobs:
             mv "$dl_file" "$dest"
             echo "bundled $dest ($(stat -c%s "$dest") bytes)"
           }
-          fetch_asset geoip.metadb "$geo_dir/geoip.metadb"
-          fetch_asset geosite.dat  "$geo_dir/GeoSite.dat"
-          # Bundled so subscriptions with `geodata-mode: true` validate and run
-          # offline: without it `mihomo -t` tries to download ~17 MB on the
-          # first apply, and a slow/blocked WAN makes the apply fail.
-          fetch_asset geoip.dat    "$geo_dir/GeoIP.dat"
+          # Only the sing-box rule sets are shipped. The Clash .dat/.metadb
+          # bundles were needed by the removed mihomo core; keeping them would
+          # add ~30 MB of dead weight to every package.
 
           # sing-box binary rule sets (no release digest upstream; verified by
           # size thresholds and sing-box rule-set match on the device updater).
@@ -416,7 +289,7 @@ jobs:
           ls -lh "$geo_dir"
 
       - name: Upload Geo data
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: geo-data
           path: geo-data/etc/flclash
@@ -523,7 +396,7 @@ jobs:
             platform: x86-64
             expect_file: 'x86-64'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The ubuntu-24.04 runner already ships make/gcc/perl/rsync/unzip/zstd.
       # Do NOT run apt-get update here: it made ARM jobs sit for 15+ min on a
@@ -744,13 +617,13 @@ jobs:
 
       # Geo data is arch-independent and was fetched once by the `geo` job.
       - name: Fetch Geo rule data (shared artifact)
-        uses: actions/download-artifact@v7 # node24
+        uses: actions/download-artifact@v8 # node24
         with:
           name: geo-data
           path: luci-app-flclash/root/etc/flclash
 
       - name: Fetch prebuilt binaries (no compilation here)
-        uses: actions/download-artifact@v7 # node24
+        uses: actions/download-artifact@v8 # node24
         with:
           name: bins-${{ matrix.platform }}
           path: luci-app-flclash/root/usr/bin
@@ -759,7 +632,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh luci-app-flclash/root/usr/bin/
-          for b in sing-box mihomo flclash-api; do
+          for b in flclash-api; do
             f="luci-app-flclash/root/usr/bin/$b"
             test -f "$f" || { echo "missing $b"; exit 1; }
             chmod 0755 "$f"
@@ -784,9 +657,10 @@ jobs:
           # emitting a second luci-i18n-flclash-zh-cn sub-package and from
           # invoking po2lmo during the package compile.
           rm -rf sdk/package/luci-app-flclash/po
-          test -f sdk/package/luci-app-flclash/root/usr/bin/mihomo
-          test -f sdk/package/luci-app-flclash/root/usr/bin/sing-box
           test -f sdk/package/luci-app-flclash/root/usr/bin/flclash-api
+          # The package must not carry a core binary; a staged one would shadow
+          # the feed's sing-box and drift from its version.
+          test ! -f sdk/package/luci-app-flclash/root/usr/bin/sing-box
           test -f sdk/package/luci-app-flclash/htdocs/luci-static/resources/flclash.js
           test -f sdk/package/luci-app-flclash/root/usr/share/rpcd/ucode/luci.flclash
 
@@ -827,7 +701,7 @@ jobs:
           echo "SINGLE_PKG=$out" >> "$GITHUB_ENV"
 
       - name: Upload the single package
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.distro }}-${{ matrix.arch }}
           path: dist/*.${{ matrix.format }}
@@ -847,10 +721,10 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.publish == true))
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Download all package artifacts
-        uses: actions/download-artifact@v7 # node24
+        uses: actions/download-artifact@v8 # node24
         with:
           pattern: pkg-*
           path: release
@@ -913,9 +787,9 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.PKG_VERSION }}
-          name: FlClash v${{ env.PKG_VERSION }} — sing-box + mihomo cores (apk + ipk)
+          name: FlClash v${{ env.PKG_VERSION }} — sing-box only (apk + ipk)
           body: |
-            Single-package **luci-app-flclash**: official **SagerNet/sing-box** (default) + **MetaCubeX/mihomo** cores, Rust rules/DNS engine and API bridge, native LuCI app and WebUI in ONE package.
+            Single-package **luci-app-flclash** for **sing-box only**: the core is the feed's `sing-box` package (>= 1.15.0-alpha13), plus the Rust rules/DNS engine, REST/WS API and both the native LuCI app and the WebUI in ONE package.
 
             Build: `${{ github.sha }}` · workflow run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) · ${{ github.ref_name }}
 
@@ -943,7 +817,7 @@ jobs:
             ```
 
             Build facts:
-            - mihomo: official MetaCubeX release binary, digest-verified (`compatible` = GOAMD64=v1 for amd64, GOARM64=v8.0 for arm64).
+            - sing-box: **not bundled** — installed from the OpenWrt/ImmortalWrt feed as a dependency, so it follows your firmware's version and CPU tuning.
             - flclash-api: official Rust SDK (rustup + rust-std musl), static, rust-lld; `cargo test --locked` passed.
             - The OpenWrt/ImmortalWrt SDK only assembles and signs the package; it never builds Rust or Go.
           files: |

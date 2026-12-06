@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# FlClash for OpenWrt — single package delivery (1.6+).
+# FlClash for OpenWrt — single package delivery (2.0).
 #
 # ONE package ships the whole stack for BOTH package formats:
 #   - OpenWrt 23.05 / 24.10 buildroot  -> .ipk (opkg)
@@ -8,36 +8,31 @@
 # The format is decided by the buildroot, not by this Makefile; the same
 # luci.mk-based definition works for both.
 #
-# Binary policy (unchanged from 1.5.x):
-#   mihomo / sing-box / flclash-api are staged into root/usr/bin/ by CI:
-#     * mihomo: official MetaCubeX/mihomo release binary
-#       (amd64 `compatible` = GOAMD64=v1, arm64 = GOARM64=v8.0, static musl),
-#       digest-verified against the GitHub release asset metadata.
-#     * sing-box: official SagerNet/sing-box static musl release (the default
-#       core since 1.9.0), digest-verified the same way.
-#     * flclash-api: Rust official SDK (rustup + rust-std musl, rust-lld).
-#   The OpenWrt SDK only assembles/signs the package; Build/Compile below only
-#   turns po/zh_Hans/flclash.po into an .lmo when host po2lmo is available.
-#
-# flclash-core-bridge (the former FlClash IPC host) is no longer shipped: the
-# official mihomo CLI core needs no IPC driver. Old installs migrate to
-# core_mode=cli via uci-defaults.
+# Binary policy (2.0):
+#   * sing-box is NOT shipped. It is a dependency on the feed package
+#     (`+sing-box`, >= 1.15.0-alpha13), so the core follows the firmware's own
+#     build flags, ABI and upgrade path instead of a pinned release tarball.
+#   * flclash-api is the only staged binary (Rust official SDK: rustup +
+#     rust-std musl, rust-lld). CI builds it per arch; the SDK only
+#     assembles/signs the package.
+#   * Build/Compile below only turns po/zh_Hans/flclash.po into an .lmo when a
+#     host po2lmo is available.
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=1.9.4
+PKG_VERSION:=2.0.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 
-LUCI_TITLE:=FlClash — official mihomo/sing-box transparent proxy (native LuCI app)
+LUCI_TITLE:=FlClash — sing-box transparent proxy (native LuCI app)
 LUCI_DESCRIPTION:=\
 	Native multi-view LuCI app (client / profiles / groups / advanced / status) \
-	for the FlClash OpenWrt stack: official MetaCubeX mihomo + SagerNet sing-box \
-	cores, Rust/Tokio REST+WS bridge and native rules/DNS engine, sing-box \
-	converter, unified procd service and fw4 takeover.
+	for the FlClash OpenWrt stack: the feed's sing-box core, Rust/Tokio REST+WS \
+	bridge and native rules/DNS engine, Clash-to-sing-box converter, unified \
+	procd service and fw4/nft takeover.
 # fw4 data plane. `curl` is required at runtime: the rpcd object proxies the
 # loopback REST API through it, and the traffic/log samplers stream with it.
 # The Rust rules engine serializes convergence itself (`flock` via libc), so
@@ -47,6 +42,7 @@ LUCI_DESCRIPTION:=\
 # The engine probes/modprobes them on start and degrades the mode with a
 # readable error instead of breaking install.
 LUCI_DEPENDS:= \
+	+sing-box \
 	+luci-base \
 	+rpcd \
 	+rpcd-mod-ucode \
@@ -57,6 +53,10 @@ LUCI_DEPENDS:= \
 	+ca-bundle \
 	+firewall4 \
 	+ip-full
+# The core is a separate package: fail the install instead of booting into a
+# plugin whose generated document the installed core cannot parse.
+LUCI_EXTRA_DEPENDS:=sing-box (>=1.15.0_alpha13)
+
 LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 define Package/$(PKG_NAME)/conffiles
@@ -172,7 +172,7 @@ define Package/$(PKG_NAME)/prerm
 		comm=$$(cat "$$pid/comm" 2>/dev/null) || continue
 		case "$$comm" in
 			flclash-api|flclash-core-br*) kill "$${pid##*/}" 2>/dev/null ;;
-			mihomo|sing-box)
+			sing-box)
 				cmd=$$(tr '\000' ' ' < "$$pid/cmdline" 2>/dev/null)
 				case "$$cmd" in
 					*flclash/core.sock*|*flclash-core.sock*|*flclash/singbox.json*|*"-d /etc/flclash"*)

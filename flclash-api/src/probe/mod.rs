@@ -6,5 +6,4 @@ mod node;
 pub mod types;
 
 pub use engine::{BatchRequest, ProbeEngine};
-pub use kernel::{capabilities_for, detect, urlencode, Adapter, ProbeContext};
-pub use types::*;
+pub use kernel::{capabilities, detect};

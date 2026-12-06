@@ -1,8 +1,9 @@
 //! Core-level configuration preflight.
 //!
-//! The shipped core is the standalone OpenWrt CLI build, so `mihomo -t`
-//! validates it directly; sing-box uses `check -c`. The old native-IPC bridge
-//! probe was removed with the bridge binary (1.6+).
+//! The core is the feed-provided sing-box binary, so validation is
+//! `sing-box check -c` on the exact JSON document the init script will run.
+//! A version gate runs first: the generated route uses `bypass` (1.13+) and
+//! the 1.15 rule-set schema.
 //!
 //! A failing preflight must never replace the live config: callers write a
 //! candidate, validate it, then rename. `FLCLASH_SKIP_PREFLIGHT=1` exists for
@@ -92,6 +93,10 @@ pub fn check_singbox_json(json: &str) -> Result<(), String> {
     if !bin.is_file() {
         return Err("sing-box 未安装，无法预检".into());
     }
+    // The generated document uses `bypass` (1.13+) and the 1.15 rule-set
+    // schema; a stale feed core must be reported instead of silently dropping
+    // rules at runtime.
+    crate::coremgmt::check_core_version()?;
     // Keep the probe on the same filesystem as its temporary name so the
     // removal is atomic and never leaves a half-written file behind.
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,21 +129,10 @@ pub fn validate_config_blocking(path: &Path) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("配置不存在: {}", path.display()));
     }
-    let home = path.parent().unwrap_or_else(|| Path::new("/etc/flclash"));
-    let core = crate::core::configured_core();
-    if core == "sing-box" {
-        let yaml = std::fs::read_to_string(path)
-            .map_err(|e| format!("读取配置失败: {e}"))?;
-        return check_singbox_yaml(&yaml);
-    }
-
-    let bin = crate::coremgmt::bin_path("mihomo");
-    if !bin.is_file() {
-        return Err("mihomo 未安装，无法预检".into());
-    }
-    let mut cmd = Command::new(bin);
-    cmd.arg("-t").arg("-d").arg(home).arg("-f").arg(path);
-    check_output("mihomo -t", run_with_timeout(cmd, Duration::from_secs(20))?)
+    let _ = path.parent().unwrap_or_else(|| Path::new("/etc/flclash"));
+    let yaml = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取配置失败: {e}"))?;
+    check_singbox_yaml(&yaml)
 }
 
 /// Async wrapper: a preflight boots a second core (IPC mode) or parses a large
@@ -158,18 +152,6 @@ pub async fn validate_config(path: std::path::PathBuf) -> Result<(), String> {
 pub async fn check_singbox_json_async(json: &str) -> Result<(), String> {
     let owned = json.to_string();
     tokio::task::spawn_blocking(move || check_singbox_json(&owned))
-        .await
-        .map_err(|e| format!("preflight task: {e}"))?
-}
-
-/// Async wrapper for the full sing-box conversion + probe.
-///
-/// `singbox::convert` may run DoH resolution and TCP probes for every node
-/// domain, so it can take a long time for large subscriptions. It is CPU/IO
-/// bound and must never run on a Tokio worker.
-pub async fn convert_and_check_singbox(yaml: &str) -> Result<(), String> {
-    let owned = yaml.to_string();
-    tokio::task::spawn_blocking(move || check_singbox_yaml(&owned))
         .await
         .map_err(|e| format!("preflight task: {e}"))?
 }

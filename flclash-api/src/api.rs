@@ -852,6 +852,23 @@ fn proxy_mode() -> String {
     }
 }
 
+/// Proxy port scope shared by the nft and TUN renderers.
+fn port_mode() -> String {
+    match uci_value("flclash.proxy.port_mode").as_str() {
+        "common" => "common".into(),
+        "custom" => "custom".into(),
+        _ => "all".into(),
+    }
+}
+
+fn port_list() -> Vec<u16> {
+    crate::config::uci_list("flclash.proxy.port_list")
+        .iter()
+        .filter_map(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .collect()
+}
+
 fn ipv6_mode() -> String {
     let mode = uci_value("flclash.proxy.ipv6");
     if matches!(mode.as_str(), "proxy" | "off" | "direct") {
@@ -1072,6 +1089,8 @@ pub async fn status_payload(st: &AppState) -> Value {
         "proxyMode": proxy_mode(),
         "ipv6Mode": ipv6_mode(),
         "quic": quic_mode,
+        "portMode": port_mode(),
+        "portList": port_list(),
         "offload": offload_state,
         "takeoverState": proxy_state(),
         "tun": cfg.tun,
@@ -1171,7 +1190,7 @@ pub async fn snapshot_payload(st: &AppState) -> Value {
         "proxies": proxies,
         "profiles": profiles,
         "tasks": st.tasks.list(),
-        "capabilities": crate::core::capabilities(&crate::core::configured_core()),
+        "capabilities": crate::core::capabilities(),
     })
 }
 
@@ -2247,23 +2266,12 @@ pub async fn core_info(State(_st): State<Arc<AppState>>) -> Response {
     ok_json(info)
 }
 
-pub async fn core_switch(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
-    let data = match body_json(&body).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let core = data.get("core").and_then(|v| v.as_str()).unwrap_or("");
-    match crate::coremgmt::switch(&st, core).await {
-        Ok(value) => ok_json(value),
-        Err(err) => fail_json(StatusCode::BAD_REQUEST, &err),
-    }
-}
-
 /// 严格校验更新镜像前缀。README 约定镜像是"拼在完整 URL 前的前缀"，所以它
 /// 必须是干净的 http(s) 地址：不能带 userinfo / 控制字符 / query / fragment /
 /// 路径遍历。尤其 `https://github.com@evil.com/` 这类写法会让朴素的前缀判断
 /// 以为 host 是 github.com，实际却把更新流量投毒到 evil.com，必须拒绝。
 /// 公网与自建（含 LAN）主机都允许，保留 README 里的自建镜像能力。
+#[allow(dead_code)] // exercised by the mirrored-URL unit tests
 fn validate_mirror(value: &str) -> Result<(), String> {
     let mirror = value.trim();
     if mirror.is_empty() {
@@ -2340,47 +2348,6 @@ fn validate_mirror(value: &str) -> Result<(), String> {
         return Err("mirror 路径不能包含遍历".into());
     }
     Ok(())
-}
-
-pub async fn core_update(State(_st): State<Arc<AppState>>, body: Bytes) -> Response {
-    let data = match body_json(&body).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let core = data.get("core").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let mirror = data.get("mirror").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
-    if let Some(ref m) = mirror {
-        if let Err(err) = validate_mirror(m) {
-            return fail_json(StatusCode::BAD_REQUEST, &err);
-        }
-    }
-    let res = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
-        if let Some(ref m) = mirror {
-            let set = std::process::Command::new("uci")
-                .args(["set", &format!("flclash.update.mirror={m}")])
-                .status();
-            if !matches!(set, Ok(status) if status.success()) {
-                return Err((StatusCode::INTERNAL_SERVER_ERROR, "写入 mirror 失败".into()));
-            }
-            let _ = std::process::Command::new("uci")
-                .args(["commit", "flclash"])
-                .status();
-        }
-        crate::coremgmt::update_start(&core).map_err(|err| (StatusCode::BAD_REQUEST, err))
-    })
-    .await;
-    match res {
-        Ok(Ok(value)) => ok_json(value),
-        Ok(Err((code, err))) => fail_json(code, &err),
-        Err(err) => fail_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
-    }
-}
-
-pub async fn core_update_status(State(_st): State<Arc<AppState>>) -> Response {
-    let status = tokio::task::spawn_blocking(crate::coremgmt::update_status)
-        .await
-        .unwrap_or_else(|_| json!({}));
-    ok_json(status)
 }
 
 // ------------------------------------------------- providers & geo updates
@@ -2476,7 +2443,7 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
     // sing-box uses its own .srs rule-sets; the controller's /upgrade/geo
     // endpoint only exists in mihomo. Download the CN pair locally, then
     // regenerate + restart so the new rule-sets take effect immediately.
-    if crate::core::configured_core() == "sing-box" {
+    {
         let handle = st.tasks.begin("system.geo", "更新 Geo 数据", None);
         let task_id = handle.id().to_string();
         handle.progress(5.0, "下载 CN 规则集");
@@ -2538,25 +2505,7 @@ pub async fn geo_update(State(st): State<Arc<AppState>>) -> Response {
         });
         return accepted(task_id);
     }
-    if !core_reachable(&st).await {
-        return core_down();
-    }
-    let handle = st.tasks.begin("system.geo", "更新 Geo 数据", None);
-    let task_id = handle.id().to_string();
-    handle.progress(5.0, "请求内核更新");
-    tokio::spawn(async move {
-        match req_body(&st, "POST", "/upgrade/geo", "").await {
-            Ok(reply) if reply.status < 400 => {
-                handle.succeed(json!({"ok": true, "detail": String::from_utf8_lossy(&reply.body).trim().to_string()}));
-            }
-            Ok(reply) => handle.fail(&format!(
-                "controller: {}",
-                String::from_utf8_lossy(&reply.body).trim()
-            )),
-            Err(err) => handle.fail(&err),
-        }
-    });
-    accepted(task_id)
+
 }
 
 /// Full dns: view for the advanced DNS page (file-backed, works core-down).
@@ -2577,9 +2526,10 @@ pub async fn acl_get(State(_st): State<Arc<AppState>>) -> Response {
     ok_json(json!({
         "acl": acl.to_json(),
         "takeover": state,
-        // LAN ACL applies to REDIRECT/TPROXY only; TUN intercepts at L3.
-        "applies": state == "on",
-        "note": if state == "tun" { "TUN 模式下局域网 ACL 不生效（三层接管）" } else { "" },
+        // The ACL is enforced twice: as nft chains in REDIRECT/TPROXY and as
+        // sing-box `bypass`/route rules in TUN, so it applies to every mode.
+        "applies": state == "on" || state == "tun",
+        "note": "",
     }))
 }
 
@@ -3265,12 +3215,7 @@ mod proxy_tests {
 
 pub async fn probe_capabilities(State(st): State<Arc<AppState>>) -> Response {
     let info = crate::probe::detect(&st).await;
-    let kind = if info.kind == "sing-box" {
-        crate::probe::KernelKind::SingBox
-    } else {
-        crate::probe::KernelKind::Mihomo
-    };
-    let mut caps = crate::probe::capabilities_for(kind);
+    let mut caps = crate::probe::capabilities();
     caps.notes.push(format!(
         "API {} · epoch {} · {}",
         if info.api_version.is_empty() {

@@ -1,9 +1,11 @@
-//! Core capability model.
+//! Core capability model (sing-box only).
 //!
-//! mihomo and sing-box are both driven through the Clash controller API, but
-//! they do not offer the same features (sing-box has no runtime mode switch
-//! and no rule providers). The WebUI needs to know that instead of probing
-//! and guessing, and it must never be shown a feature that is faked.
+//! Since 2.0 the plugin drives exactly one core: the `sing-box` binary that
+//! ships with the OpenWrt/ImmortalWrt feed (`+sing-box`). mihomo support —
+//! the second binary, the core switch, the MetaCubeX updater and the
+//! mihomo-only rule-provider/mode paths — has been removed. The WebUI still
+//! asks for the capability matrix so it can hide features the core genuinely
+//! cannot provide instead of probing and guessing.
 
 use serde_json::{json, Value};
 
@@ -14,35 +16,31 @@ pub fn proxy_enabled() -> bool {
     crate::config::uci_get_cached("flclash.main.enabled") == "1"
 }
 
-/// Reads the configured core from UCI (`flclash.main.core_type`), defaulting
-/// to sing-box (the 1.9+ default; both binaries ship in the package).
+/// The only core this build supports. Kept as a function because many call
+/// sites read it as "which document do I hand the controller".
 pub fn configured_core() -> String {
-    match crate::config::uci_get_cached("flclash.main.core_type").as_str() {
-        "mihomo" => "mihomo".into(),
-        _ => "sing-box".into(),
-    }
+    "sing-box".into()
 }
 
-/// Capability matrix for the core that is currently configured.
+/// Capability matrix for sing-box.
 ///
-/// `runtimeMode` means "mode can be switched through the controller without a
-/// restart"; sing-box gets it as `false` because the converter bakes the
-/// outbound mode into the generated route table.
-pub fn capabilities(core: &str) -> Value {
-    let mihomo = core != "sing-box";
+/// `runtimeMode` is false: sing-box has no runtime mode switch, the converter
+/// bakes global/direct/rule into the generated route table. `ruleProviders`
+/// stays false for the same reason — resources are merged at conversion time.
+pub fn capabilities() -> Value {
     json!({
-        "core": if mihomo { "mihomo" } else { "sing-box" },
+        "core": "sing-box",
         "clashApi": true,
         "proxies": true,
         "proxyProviders": true,
-        "ruleProviders": mihomo,
+        "ruleProviders": false,
         "rules": true,
         "connections": true,
         "logStream": true,
         "trafficStream": true,
-        "runtimeMode": mihomo,
+        "runtimeMode": false,
         "runtimeTun": true,
-        "dnsQuery": mihomo,
+        "dnsQuery": false,
         "fakeIpFlush": true,
     })
 }
@@ -50,8 +48,7 @@ pub fn capabilities(core: &str) -> Value {
 /// `GET /core/capabilities` payload — includes the live controller version
 /// when the core answers, so the UI can tell "configured" from "running".
 pub async fn payload(st: &crate::state::AppState) -> Value {
-    let core = configured_core();
-    let mut body = capabilities(&core);
+    let mut body = capabilities();
     body["configured"] = json!(true);
     let reachable = crate::ctrl::ctrl_req(
         &st.controller,
@@ -74,16 +71,14 @@ mod tests {
 
     #[test]
     fn singbox_does_not_claim_runtime_mode() {
-        let caps = capabilities("sing-box");
+        let caps = capabilities();
         assert_eq!(caps["runtimeMode"], false);
         assert_eq!(caps["ruleProviders"], false);
         assert_eq!(caps["core"], "sing-box");
     }
 
     #[test]
-    fn mihomo_supports_runtime_switching() {
-        let caps = capabilities("mihomo");
-        assert_eq!(caps["runtimeMode"], true);
-        assert_eq!(caps["ruleProviders"], true);
+    fn configured_core_is_singbox() {
+        assert_eq!(configured_core(), "sing-box");
     }
 }

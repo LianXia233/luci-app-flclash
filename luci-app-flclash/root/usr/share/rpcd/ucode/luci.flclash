@@ -30,6 +30,10 @@ const JUMP_TOKENS = '/var/run/flclash/jump.tokens';
  * creates the file exclusively (O_EXCL) and upload_snapshot() re-checks it
  * with lstat() before forwarding the bytes. */
 const UPLOAD_PREFIX = '/tmp/flclash-upload-';
+/* The core is a feed package now; the plugin only reports whether the
+ * installed binary satisfies the generated-document schema. */
+const MIN_CORE_VERSION = '1.15.0-alpha13';
+
 const MAX_JUMP_TOKENS = 64;
 
 const SITES = {
@@ -51,7 +55,6 @@ const IPV6_MODES = ['proxy', 'off', 'direct'];
 const QUIC_MODES = ['proxy', 'reject', 'bypass'];
 const ACL_MODES = ['all', 'allow', 'block'];
 const DNS_MODES = ['fake-ip', 'redir-host', 'mixed'];
-const CORE_TYPES = ['mihomo', 'sing-box'];
 const RUN_MODES = ['rule', 'global', 'direct'];
 
 /* ------------------------------------------------------------------ utils */
@@ -428,7 +431,9 @@ function proc_scan() {
 			state.bridge = true;
 			continue;
 		}
-		if (comm == 'mihomo' || comm == 'sing-box') {
+		/* Only the plugin's own core counts; a leftover 1.x `mihomo`
+		 * process must not be reported as running here. */
+		if (comm == 'sing-box') {
 			cmd = proc_cmdline(pid);
 			/* Only claim cores that belong to this plugin; another proxy addon
 			 * (Nikki etc.) may run the same binaries. */
@@ -551,15 +556,10 @@ function core_version() {
 	return cached;
 }
 
-/* `mihomo version` starts the binary and creates a config when none exists;
- * -v is the safe, side-effect-free form. Keep both core versions independent
- * from the active core: `core_version()` returns the running core's version
- * (sing-box here), which used to be displayed under the mihomo row too.
- *
- * rpcd serves the status page's 5 s poll from this object, and each forked
- * binary (`mihomo -v` / `sing-box version`) costs ~300 ms. Cache per process
- * keyed by the binary's mtime: a core update replaces the file, so its mtime
- * changes and the next status read re-probes automatically. */
+/* rpcd serves the status page's 5 s poll from this object, and forking
+ * `sing-box version` costs ~300 ms. Cache per process keyed by the binary's
+ * mtime: a feed upgrade replaces the file, so the next status read re-probes
+ * automatically. */
 let _core_ver_cache = {};
 function cached_core_version(key, path, arg, pattern) {
 	const st = lstat(path);
@@ -574,12 +574,23 @@ function cached_core_version(key, path, arg, pattern) {
 	return version;
 }
 
-function mihomo_version() {
-	return cached_core_version('mihomo', '/usr/bin/mihomo', '-v', /v([0-9][0-9A-Za-z.+-]*)/);
-}
-
 function singbox_version() {
 	return cached_core_version('singbox', '/usr/bin/sing-box', 'version', /^sing-box version\s+(\S+)/);
+}
+
+/* The generated document needs `bypass` (1.13+) and the 1.15 rule-set schema,
+ * so the status page must flag a feed core that is too old instead of letting
+ * the route silently degrade. */
+function core_version_ok() {
+	const m = match(singbox_version(), /^([0-9]+)\.([0-9]+)\.([0-9]+)/);
+	if (!m)
+		return false;
+	const major = int(m[1]), minor = int(m[2]), patch = int(m[3]);
+	if (major != 1)
+		return major > 1;
+	if (minor != 15)
+		return minor > 15;
+	return patch >= 0;
 }
 
 function nft_table_present(table) {
@@ -628,7 +639,7 @@ function health_snapshot() {
 		proxy_mode: proxy_mode,
 		takeover_expected: proxy_mode != 'off',
 		nft_table: nft_table_present('inet flclash'),
-		core_table: nft_table_present('inet mihomo'),
+		core_table: nft_table_present('inet sing-box'),
 		dns_listener: listener_present('udp', 1053),
 		takeover: takeover_state(read_line('/tmp/flclash-proxy.state')),
 		offload: uci_get(ctx, 'proxy', 'offload_disabled_by_us') == '1' ? 'disabled_by_flclash' : 'user'
@@ -684,9 +695,9 @@ const methods = {
 				api_running: procs.api,
 				bridge_running: procs.bridge,
 				proxy_running: status ? status.running === true : procs.core,
-				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
-				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
+				core: 'sing-box',
 				core_version: (status && status.coreVersion) ? status.coreVersion : core_version(),
+				core_version_ok: core_version_ok(),
 				api_version: (status && status.apiVersion) ? status.apiVersion : '',
 				proxy_mode: proxy_mode,
 				takeover: takeover_state(state),
@@ -752,9 +763,10 @@ const methods = {
 			};
 			return {
 				api: (api_status_obj && api_status_obj.apiVersion) ? api_status_obj.apiVersion : '',
-				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
-				mihomo: mihomo_version(),
+				core: 'sing-box',
 				singbox: singbox_version(),
+				min_singbox: MIN_CORE_VERSION,
+				version_ok: core_version_ok(),
 				geoip: stat_size(DATA_DIR + '/geoip-cn.srs'),
 				geosite: stat_size(DATA_DIR + '/geosite-cn.srs'),
 				ruleset_dir: DATA_DIR
@@ -941,8 +953,7 @@ const methods = {
 			const ctx = uci_cursor();
 			return {
 				enabled: uci_get(ctx, 'main', 'enabled') == '1',
-				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
-				core_mode: uci_get(ctx, 'main', 'core_mode') || 'cli',
+				core: 'sing-box',
 				mode: uci_get(ctx, 'main', 'mode') || 'rule',
 				log_level: uci_get(ctx, 'main', 'log_level') || 'warning',
 				mixed_port: int(uci_get(ctx, 'main', 'mixed_port')) || 7892,
@@ -951,6 +962,8 @@ const methods = {
 					mode: uci_get(ctx, 'proxy', 'mode') || 'off',
 					ipv6: uci_get(ctx, 'proxy', 'ipv6') || 'proxy',
 					quic: uci_get(ctx, 'proxy', 'quic') || 'proxy',
+					port_mode: uci_get(ctx, 'proxy', 'port_mode') || 'all',
+					port_list: uci_list(ctx, 'proxy', 'port_list'),
 					acl_mode: uci_get(ctx, 'proxy', 'acl_mode') || 'all',
 					acl_ip: uci_list(ctx, 'proxy', 'acl_ip'),
 					acl_ip6: uci_list(ctx, 'proxy', 'acl_ip6'),
@@ -1087,12 +1100,6 @@ const methods = {
 				return { error: 'missing options object' };
 			const ctx = uci_cursor();
 
-			if (opts.core_type != null) {
-				if (index(CORE_TYPES, '' + opts.core_type) < 0)
-					return { error: 'unknown core type' };
-				uci_set(ctx, 'main', 'core_type', opts.core_type);
-				uci_set(ctx, 'main', 'core_mode', 'cli');
-			}
 			if (opts.mode != null) {
 				if (index(RUN_MODES, '' + opts.mode) < 0)
 					return { error: 'unknown routing mode' };
@@ -1127,6 +1134,13 @@ const methods = {
 				if (index(QUIC_MODES, '' + opts.quic) < 0)
 					return { error: 'unknown QUIC policy' };
 				uci_set(ctx, 'proxy', 'quic', opts.quic);
+			}
+			if (opts.port_mode != null) {
+				if (index(['all', 'common', 'custom'], '' + opts.port_mode) < 0)
+					return { error: 'unknown port scope' };
+				if (opts.port_mode == 'custom' && length(uci_list(ctx, 'proxy', 'port_list')) == 0)
+					return { error: 'custom port scope needs port_list' };
+				uci_set(ctx, 'proxy', 'port_mode', opts.port_mode);
 			}
 			if (opts.acl_mode != null) {
 				if (index(ACL_MODES, '' + opts.acl_mode) < 0)
@@ -1234,35 +1248,6 @@ const methods = {
 		}
 	},
 
-	switch_core: {
-		args: { core: 'core' },
-		call: function (req) {
-			const core = (req != null && req.args != null) ? req.args.core : null;
-			if (index(CORE_TYPES, '' + core) < 0)
-				return { error: 'unknown core type' };
-			const res = api_body('/core/switch', { core: core });
-			if (!res.error)
-				return task_result(res);
-			/* API down: persist the choice; preflight runs on next start. */
-			const ctx = uci_cursor();
-			uci_set(ctx, 'main', 'core_type', core);
-			uci_set(ctx, 'main', 'core_mode', 'cli');
-			ctx.commit('flclash');
-			system('/etc/init.d/flclash reload >/dev/null 2>&1');
-			return { ok: true, fallback: true };
-		}
-	},
-
-	update_core: {
-		args: { core: 'core' },
-		call: function (req) {
-			const core = (req != null && req.args != null) ? req.args.core : 'sing-box';
-			if (index(CORE_TYPES, '' + core) < 0)
-				return { error: 'unknown core type' };
-			return task_result(api_body('/core/update', { core: core }));
-		}
-	},
-
 	update_geo: {
 		call: function () {
 			return task_result(api_body('/system/geo', {}));
@@ -1277,7 +1262,7 @@ const methods = {
 				log: (readfile('/tmp/flclash-update.log') || ''),
 				geo_state: read_line('/tmp/flclash-geo.state') || 'idle',
 				geo_log: (readfile('/tmp/flclash-geo.log') || ''),
-				core_type: uci_get(ctx, 'main', 'core_type') || 'sing-box',
+				core: 'sing-box',
 				core_version: core_version()
 			};
 		}

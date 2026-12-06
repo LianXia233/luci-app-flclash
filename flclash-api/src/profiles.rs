@@ -267,10 +267,14 @@ pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> 
 pub async fn singbox_for_profile_async(st: &AppState, yaml: &str) -> Result<String, String> {
     let (final_yaml, _) = render_core_yaml(st, yaml)?;
     let owned = final_yaml.clone();
-    tokio::task::spawn_blocking(move || crate::singbox::convert(&owned))
+    let json = tokio::task::spawn_blocking(move || crate::singbox::convert(&owned))
         .await
         .map_err(|e| format!("sing-box 转换任务失败: {e}"))?
-        .map_err(|e| format!("sing-box 配置生成失败: {e}"))
+        .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
+    // Some airports only publish a usable address through their own DoH
+    // `proxy-server-nameserver`; ask it here (and persist the answer) so the
+    // applied document dials the peer mihomo used to learn at runtime.
+    Ok(crate::peer::patch_singbox_peers_for(&json, &final_yaml).await)
 }
 
 /// Async twin of `singbox::convert` for a raw YAML document.

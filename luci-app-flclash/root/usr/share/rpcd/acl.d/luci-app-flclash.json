@@ -25,7 +25,7 @@
 			"ubus": {
 				"flclash": [
 					"set_service", "set_secret", "save_client", "save_dns", "apply",
-					"switch_core", "update_core", "update_geo",
+					"update_geo",
 					"import_profile", "import_local_profile", "update_profile",
 					"update_all_profiles", "apply_profile", "patch_profile",
 					"delete_profile", "save_profile_raw",

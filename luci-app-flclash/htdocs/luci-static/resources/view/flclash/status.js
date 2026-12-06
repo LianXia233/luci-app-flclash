@@ -293,7 +293,7 @@ return view.extend({
 				chip(running, _('Core running'), _('Core stopped')),
 				chip(enabled, _('Boot enabled'), _('Boot disabled')),
 				chip(api, _('API running'), _('API stopped')),
-				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core_type) || 'sing-box')),
+				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core) || 'sing-box')),
 				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover))),
 				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
 			]);
@@ -599,64 +599,6 @@ return view.extend({
 			'class': 'flclash-mono',
 			'style': 'background:rgba(0,0,0,.06);border-radius:8px;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;margin:0'
 		});
-		/* Hidden until an update actually starts: an always-rendered empty
-		 * cbi-section used to leave a blank card on the page. */
-		const updateSection = E('div', { 'class': 'cbi-section', 'style': 'display:none;margin-top:8px' }, [ updateLog ]);
-		let updatePolling = false;
-
-		function paintVersions(versions, status) {
-			const geoip = (versions && versions.geoip) || null;
-			const geosite = (versions && versions.geosite) || null;
-			const api = (status && status.api_version) || (versions && versions.api) || '—';
-			const mihomo = (versions && versions.mihomo) || '';
-			const singbox = (versions && versions.singbox) || '';
-			const activeType = (status && status.core_type) || '';
-			const core = ((status && status.core_version) || '').replace(/^(sing-box|mihomo)\s+/i, '');
-			dom.content(versionNode, E('div', { 'class': 'flclash-kv' }, [
-				kv(_('API'), api),
-				kv(_('mihomo'), mihomo ? (/^v/i.test(mihomo) ? mihomo : 'v' + mihomo) : _('not installed')),
-				kv(_('sing-box'), singbox || _('not installed')),
-				kv(_('geoip-cn.srs'), geoip ? fc.fmtBytes(geoip.size) : _('missing')),
-				kv(_('geosite-cn.srs'), geosite ? fc.fmtBytes(geosite.size) : _('missing')),
-				kv(_('Active core'), activeType
-					? activeType + (core ? ' · ' + core : '')
-					: (core || '—'))
-			]));
-		}
-
-		function startUpdate(core) {
-			if (updatePolling)
-				return;
-			updatePolling = true;
-			updateSection.style.display = '';
-			dom.content(updateLog, _('Starting…'));
-			let failed = false;
-			fc.run(fc.updateCore, { core: core }, 600000).then(() => {
-				fc.notifyOk(_('Core update finished.'));
-			}).catch((error) => {
-				failed = true;
-				fc.notifyError(error);
-			}).finally(() => {
-				updatePolling = false;
-				if (!failed)
-					updateSection.style.display = 'none';
-				refreshAll();
-			});
-		}
-
-		function pollUpdateStatus() {
-			if (testsInFlight || !updatePolling)
-				return Promise.resolve();
-			return L.resolveDefault(fc.updateStatus(), {}).then((res) => {
-				if (res && res.log) {
-					updateLog.textContent = res.log;
-					updateLog.scrollTop = updateLog.scrollHeight;
-				}
-				if (res && (res.state === 'done' || res.state === 'failed'))
-					updatePolling = false;
-			});
-		}
-
 		/* -------------------------------------------------------------- health */
 		const healthNode = E('div', {});
 
@@ -781,7 +723,7 @@ return view.extend({
 			refreshLogs(true);
 		} }, [
 			E('option', { 'value': 'all' }, _('All')),
-			E('option', { 'value': 'core' }, _('Core (mihomo/sing-box)')),
+			E('option', { 'value': 'core' }, _('Core (sing-box)')),
 			E('option', { 'value': 'api' }, _('API backend'))
 		]);
 		const logLevel = E('select', { 'class': 'cbi-input-select flclash-log-level-select', 'change': () => renderLogs() }, [
@@ -1195,7 +1137,6 @@ return view.extend({
 
 		poll.add(refreshStatus, 5);
 		poll.add(refreshSlow, VERSION_TICK);
-		poll.add(pollUpdateStatus, 2);
 		/* Dedicated log timer: bounded lines, in-flight guard, and paused while
 		 * the tab is hidden so a background tab never hammers rpcd. */
 		logTimer = setInterval(() => {
@@ -1246,7 +1187,6 @@ return view.extend({
 			if (typeof poll.remove === 'function') {
 				poll.remove(refreshStatus);
 				poll.remove(refreshSlow);
-				poll.remove(pollUpdateStatus);
 			}
 			/* Stop any task polling started from this page. */
 			fc.cancelAllTasks();
@@ -1279,14 +1219,6 @@ return view.extend({
 				E('div', { 'class': 'flclash-toolbar' }, [
 					E('span', { 'class': 'flclash-fill' }),
 					E('div', { 'class': 'flclash-actions-inner' }, [
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': ui.createHandlerFn(controller, () => startUpdate('mihomo'))
-						}, [ _('Update mihomo') ]),
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': ui.createHandlerFn(controller, () => startUpdate('sing-box'))
-						}, [ _('Update sing-box') ]),
 						E('button', {
 							'class': 'btn cbi-button',
 							'click': ui.createHandlerFn(controller, () =>

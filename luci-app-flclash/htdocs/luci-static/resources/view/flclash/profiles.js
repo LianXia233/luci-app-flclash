@@ -52,7 +52,7 @@ function metaLine(profile) {
 	if (profile.interval >= 60)
 		parts.push(_('Auto update every %d min').format(Math.round(profile.interval / 60)));
 	if (profile.singboxReady)
-		parts.push('mihomo + sing-box');
+		parts.push(_('sing-box ready'));
 	return parts.join(' · ');
 }
 
@@ -351,7 +351,7 @@ return view.extend({
 					formField(_('Subscription URL or share link'), urlInput),
 					formField(_('User-Agent (optional)'), uaInput)
 				]),
-				E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+				E('p', { 'class': 'cbi-section-descr' }, _('The native sing-box config is generated on import; the core can stay stopped.'))
 			], [
 				{ label: _('Cancel') },
 				{ label: _('Import'), cls: 'cbi-button-positive', click: () => {
@@ -414,7 +414,7 @@ return view.extend({
 					fileNote,
 					formField(_('Content'), textArea)
 				]),
-				E('p', { 'class': 'cbi-section-descr' }, _('Both mihomo and sing-box configs are generated on import; the core can stay stopped.'))
+				E('p', { 'class': 'cbi-section-descr' }, _('The native sing-box config is generated on import; the core can stay stopped.'))
 			], [
 				{ label: _('Cancel') },
 				{ label: _('Save'), cls: 'cbi-button-positive', click: () => {
@@ -540,7 +540,7 @@ return view.extend({
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Profiles')),
 			E('div', { 'class': 'cbi-section-descr' },
-				_('Imports are converted to mihomo YAML once; switching to sing-box regenerates a native JSON config from the active profile.')),
+				_('Imports are normalised to Clash YAML once; the native sing-box JSON is regenerated from the active profile on every apply.')),
 			E('div', { 'class': 'flclash-toolbar' }, [
 				E('strong', { 'style': 'margin-right:8px' }, _('当前配置')),
 				activeSelect,

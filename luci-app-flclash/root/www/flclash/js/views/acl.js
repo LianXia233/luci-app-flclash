@@ -1,7 +1,8 @@
 /* View: 访问控制 (ACL) — Nikki-style LAN client allow/block lists plus
  * destination CIDR / port exclusions. Persists to UCI and rebuilds live
- * nftables/iptables rules via the backend. In TUN mode the LAN ACL does not
- * apply (L3 takeover) — surfaced explicitly, never a fake switch. */
+ * nftables/iptables rules via the backend. In TUN mode the same lists are
+ * rendered as sing-box `bypass` route rules, so they apply in every takeover
+ * mode; the backend reports the effective mode in `acl.applies`. */
 (function () {
   'use strict';
 
@@ -47,10 +48,10 @@
       '<section class="card">' +
         '<div class="card-head"><span class="glyph" data-icon="settings"></span><span class="card-title">路由器自身流量</span></div>' +
         '<div class="settings-row"><div class="row-copy"><div class="row-title">接管本机出站</div>' +
-        '<div class="row-desc">路由器自身发起的连接也走代理（仅 mihomo + REDIRECT 模式）</div></div>' +
+        '<div class="row-desc">路由器自身发起的 TCP 连接也走代理（REDIRECT/TPROXY 的 output 链）</div></div>' +
         '<button class="switch" role="switch" data-role="takeover" type="button"><span class="thumb"></span></button></div>' +
-        '<p class="sheet-note">ACL 仅作用于 REDIRECT/TPROXY 透明代理；TUN 模式为三层接管，按内核规则分流。' +
-        '白名单为空会被拒绝保存，避免整个局域网意外直连。</p>' +
+        '<p class="sheet-note">ACL 在 REDIRECT/TPROXY 下落到 nft 链，在 TUN 下落为 sing-box 的 bypass 预匹配规则，' +
+        '两种接管模式都生效。白名单为空会被拒绝保存，避免整个局域网意外直连。</p>' +
       '</section>';
 
     const stateLine = ui.$('[data-role="state"]', root);

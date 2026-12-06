@@ -37,6 +37,203 @@ const DNS_PORT_DEFAULT: u16 = 1053;
 /// LAN DNS listener inside the core; the Rust rules engine hijacks client :53 here.
 const DNS_INBOUND_TAG: &str = "dns-in";
 
+// ------------------------------------------------------- takeover policy
+
+/// ACL / bypass policy rendered into the sing-box route table.
+///
+/// TUN interception is layered: sing-box owns `auto_route` / `auto_redirect`
+/// and installs its own nftables table, so the plugin's `inet flclash` chains
+/// never see LAN traffic in TUN mode. A kernel-level `bypass` action
+/// (sing-box 1.13+, Linux + `auto_redirect`) is the TUN equivalent of an nft
+/// `accept` rule — the packet is not even copied into the core. In
+/// REDIRECT/TPROXY the action is inert (no auto_redirect), and nft owns the
+/// decision, so the same document is safe in every mode.
+#[derive(Debug, Default, Clone)]
+pub struct TakeoverPolicy {
+    /// `all` | `allow` (only listed clients proxied) | `block` (listed bypass)
+    pub acl_mode: String,
+    pub ips: Vec<String>,
+    pub ips6: Vec<String>,
+    pub macs: Vec<String>,
+    pub bypass_cidrs: Vec<String>,
+    pub bypass_cidrs6: Vec<String>,
+    pub bypass_ports: Vec<u16>,
+    /// `all` | `common` | `custom`
+    pub port_mode: String,
+    pub port_list: Vec<u16>,
+}
+
+impl TakeoverPolicy {
+    /// Empty means "every port". Kept in step with the nft renderer so both
+    /// data planes proxy exactly the same set.
+    pub fn effective_ports(&self) -> Vec<u16> {
+        match self.port_mode.as_str() {
+            "common" => crate::rules::COMMON_PORTS.to_vec(),
+            "custom" => {
+                let mut ports = self.port_list.clone();
+                ports.sort_unstable();
+                ports.dedup();
+                ports
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn sources(&self) -> Option<J> {
+        let mut parts: Vec<J> = Vec::new();
+        let mut cidrs: Vec<String> = Vec::new();
+        cidrs.extend(self.ips.iter().cloned());
+        cidrs.extend(self.ips6.iter().cloned());
+        if !cidrs.is_empty() {
+            parts.push(json!({ "ip_cidr": cidrs }));
+        }
+        if !self.macs.is_empty() {
+            parts.push(json!({ "source_mac_address": self.macs }));
+        }
+        match parts.len() {
+            0 => None,
+            1 => parts.pop(),
+            _ => Some(json!({ "type": "logical", "mode": "or", "rules": parts })),
+        }
+    }
+
+    /// Rules that must precede every routing rule. `bypass` has no `outbound`:
+    /// it only matches in the auto-redirect pre-match, and is skipped for
+    /// established or non-TUN connections.
+    pub fn rules(&self) -> Vec<J> {
+        let mut rules: Vec<J> = Vec::new();
+        let ports = self.effective_ports();
+        if !ports.is_empty() {
+            rules.push(json!({ "port": ports, "invert": true, "action": "bypass" }));
+        }
+        let mut cidrs: Vec<String> = Vec::new();
+        cidrs.extend(self.bypass_cidrs.iter().cloned());
+        cidrs.extend(self.bypass_cidrs6.iter().cloned());
+        if !cidrs.is_empty() {
+            rules.push(json!({ "ip_cidr": cidrs, "action": "bypass" }));
+        }
+        if !self.bypass_ports.is_empty() {
+            rules.push(json!({ "port": self.bypass_ports, "action": "bypass" }));
+        }
+        match self.acl_mode.as_str() {
+            "block" => {
+                if let Some(sources) = self.sources() {
+                    let mut rule = sources;
+                    rule["action"] = json!("bypass");
+                    rules.push(rule);
+                }
+            }
+            "allow" => match self.sources() {
+                Some(mut sources) => {
+                    sources["invert"] = json!(true);
+                    sources["action"] = json!("bypass");
+                    rules.push(sources);
+                }
+                None => {
+                    // Same degradation as the nft path: an allow list without
+                    // entries must not bypass the whole LAN.
+                    crate::rules::log_line(
+                        "acl_mode=allow but client list is empty; TUN policy proxies all",
+                    );
+                }
+            },
+            _ => {}
+        }
+        rules
+    }
+}
+
+/// Reads the policy from `/etc/config/flclash`. Field validation mirrors the
+/// nft renderer (`valid_ipv4_cidr` and friends) so a malformed entry can never
+/// reach the core as an invalid route rule.
+pub fn policy_from_uci_dir(dir: &Path) -> TakeoverPolicy {
+    let flclash = crate::uci::Uci::load(&dir.join("flclash"));
+    let mut ips = Vec::new();
+    let mut ips6 = Vec::new();
+    let mut macs = Vec::new();
+    for value in flclash.list("proxy", "acl_ip") {
+        if crate::rules::valid_ipv4_cidr(value.trim()) {
+            ips.push(value.trim().to_string());
+        }
+    }
+    for value in flclash.list("proxy", "acl_ip6") {
+        if crate::rules::valid_ipv6_cidr(value.trim()) {
+            ips6.push(value.trim().to_string());
+        }
+    }
+    for value in flclash.list("proxy", "acl_mac") {
+        if crate::rules::valid_mac(value.trim()) {
+            macs.push(value.trim().to_string());
+        }
+    }
+    let mut bypass_cidrs = Vec::new();
+    let mut bypass_cidrs6 = Vec::new();
+    for value in flclash.list("proxy", "bypass_cidr") {
+        if crate::rules::valid_ipv4_cidr(value.trim()) {
+            bypass_cidrs.push(value.trim().to_string());
+        }
+    }
+    for value in flclash.list("proxy", "bypass_cidr6") {
+        if crate::rules::valid_ipv6_cidr(value.trim()) {
+            bypass_cidrs6.push(value.trim().to_string());
+        }
+    }
+    let bypass_ports = flclash
+        .list("proxy", "bypass_port")
+        .iter()
+        .filter_map(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .collect();
+    TakeoverPolicy {
+        acl_mode: match flclash.get("proxy", "acl_mode").as_deref() {
+            Some("allow" | "block") => flclash.get("proxy", "acl_mode").unwrap_or_default(),
+            _ => "all".to_string(),
+        },
+        ips,
+        ips6,
+        macs,
+        bypass_cidrs,
+        bypass_cidrs6,
+        bypass_ports,
+        port_mode: match flclash.get("proxy", "port_mode").as_deref() {
+            Some("common" | "custom") => flclash.get("proxy", "port_mode").unwrap_or_default(),
+            _ => "all".to_string(),
+        },
+        port_list: flclash
+            .list("proxy", "port_list")
+            .iter()
+            .filter_map(|value| value.trim().parse::<u16>().ok())
+            .filter(|port| *port > 0)
+            .collect(),
+    }
+}
+
+pub fn policy_from_uci() -> TakeoverPolicy {
+    let dir = std::env::var("FLCLASH_UCI_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/etc/config"));
+    policy_from_uci_dir(&dir)
+}
+
+/// Inserts the policy rules ahead of every other route rule. MAC matching needs
+/// neighbour discovery, which sing-box only performs when asked to.
+pub fn apply_takeover_policy(cfg: &mut J, policy: &TakeoverPolicy) {
+    let rules = policy.rules();
+    if rules.is_empty() {
+        return;
+    }
+    let Some(route) = cfg.get_mut("route") else {
+        return;
+    };
+    let Some(array) = route.get_mut("rules").and_then(|value| value.as_array_mut()) else {
+        return;
+    };
+    array.splice(0..0, rules);
+    if !policy.macs.is_empty() {
+        route["find_neighbor"] = json!(true);
+    }
+}
+
 // ------------------------------------------------------------- yaml helpers
 
 fn ystr(y: &Y, key: &str) -> Option<String> {
@@ -394,23 +591,6 @@ fn supports_tls(typ: &str) -> bool {
 fn supports_transport(typ: &str) -> bool {
     matches!(typ, "vmess" | "vless" | "trojan")
 }
-
-/// Node addresses on networks where the provider publishes an AAAA record but
-/// the IPv4 anycast is blocked. sing-box 1.12+ dropped the outbound
-/// `domain_strategy` knob, so resolve the domain through the subscription's
-/// own airport DoH once at conversion time and emit the literal. This applies
-/// to every domain node, not only the ones with `ip-version: ipv6-prefer`:
-/// providers commonly omit that key while their IPv4 endpoints stay blocked.
-fn first_v6(host: &str) -> Option<String> {
-    use std::net::ToSocketAddrs;
-    let probe = format!("{}:0", host);
-    probe
-        .to_socket_addrs()
-        .ok()?
-        .find(|sa| sa.is_ipv6())
-        .map(|sa| sa.ip().to_string())
-}
-
 
 thread_local! {
     /// Outbounds whose server is still a domain: (tag, domain, port).
@@ -2275,6 +2455,18 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         cfg["dns"] = dns.object;
     }
 
+    // The ACL/port policy only reaches the core in TUN mode (nft owns the
+    // other two modes). Unit tests stay deterministic and cover the pure
+    // builder instead.
+    let tun_enabled = cfg
+        .get("inbounds")
+        .and_then(|value| value.as_array())
+        .map(|inbounds| inbounds.iter().any(|inbound| inbound["type"] == "tun"))
+        .unwrap_or(false);
+    if tun_enabled && !cfg!(test) {
+        apply_takeover_policy(&mut cfg, &policy_from_uci());
+    }
+
     serde_json::to_string_pretty(&cfg).map_err(|e| format!("JSON 序列化失败: {}", e))
 }
 
@@ -3841,5 +4033,97 @@ rules:
         let foreign = servers.iter().find(|s| s["tag"] == "dns-foreign-0").unwrap();
         assert_eq!(foreign["detour"], "PROXY");
         assert!(foreign.get("domain_resolver").is_some());
+    }
+
+    #[test]
+    fn takeover_policy_block_bypasses_listed_clients() {
+        let policy = TakeoverPolicy {
+            acl_mode: "block".into(),
+            ips: vec!["192.168.1.9".into()],
+            ..Default::default()
+        };
+        let rules = policy.rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["action"], "bypass");
+        assert_eq!(rules[0]["ip_cidr"][0], "192.168.1.9");
+        assert!(rules[0].get("invert").is_none());
+    }
+
+    #[test]
+    fn takeover_policy_allow_inverts_the_client_match() {
+        let policy = TakeoverPolicy {
+            acl_mode: "allow".into(),
+            ips: vec!["192.168.1.7".into()],
+            macs: vec!["aa:bb:cc:dd:ee:ff".into()],
+            ..Default::default()
+        };
+        let rules = policy.rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["invert"], true);
+        assert_eq!(rules[0]["action"], "bypass");
+        assert_eq!(rules[0]["type"], "logical");
+    }
+
+    #[test]
+    fn takeover_policy_ports_stay_in_sync_with_nft() {
+        let common = TakeoverPolicy {
+            port_mode: "common".into(),
+            ..Default::default()
+        };
+        assert_eq!(common.effective_ports(), crate::rules::COMMON_PORTS.to_vec());
+        let ports = common.rules();
+        assert_eq!(ports[0]["invert"], true);
+        assert!(ports[0]["port"].as_array().unwrap().contains(&json!(443)));
+
+        let custom = TakeoverPolicy {
+            port_mode: "custom".into(),
+            port_list: vec![9000, 8080, 9000],
+            ..Default::default()
+        };
+        assert_eq!(custom.effective_ports(), vec![8080, 9000]);
+
+        let all = TakeoverPolicy::default();
+        assert!(all.effective_ports().is_empty());
+        assert!(all.rules().is_empty());
+    }
+
+    #[test]
+    fn apply_takeover_policy_prepends_and_enables_neighbour_lookup() {
+        let mut cfg = json!({
+            "route": { "rules": [ {"action": "sniff"} ], "final": "PROXY" },
+            "inbounds": [ {"type": "tun", "tag": "tun-in"} ]
+        });
+        let policy = TakeoverPolicy {
+            acl_mode: "block".into(),
+            macs: vec!["aa:bb:cc:dd:ee:ff".into()],
+            bypass_ports: vec![25],
+            ..Default::default()
+        };
+        apply_takeover_policy(&mut cfg, &policy);
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[0]["port"][0], 25);
+        assert_eq!(rules[1]["source_mac_address"][0], "aa:bb:cc:dd:ee:ff");
+        assert_eq!(rules[2]["action"], "sniff");
+        assert_eq!(cfg["route"]["find_neighbor"], true);
+    }
+
+    #[test]
+    fn policy_from_uci_dir_reads_and_validates_lists() {
+        let dir = std::env::temp_dir().join(format!("flclash-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("flclash"),
+            "config flclash 'proxy'\n\toption acl_mode 'allow'\n\toption port_mode 'custom'\n\tlist acl_ip '192.168.1.5'\n\tlist acl_ip 'not-an-ip'\n\tlist acl_mac 'AA:BB:CC:DD:EE:FF'\n\tlist bypass_port '25'\n\tlist port_list '8443'\n",
+        )
+        .unwrap();
+        let policy = policy_from_uci_dir(&dir);
+        assert_eq!(policy.acl_mode, "allow");
+        assert_eq!(policy.port_mode, "custom");
+        assert_eq!(policy.ips, vec!["192.168.1.5"]);
+        assert_eq!(policy.macs, vec!["AA:BB:CC:DD:EE:FF"]);
+        assert_eq!(policy.bypass_ports, vec![25]);
+        assert_eq!(policy.effective_ports(), vec![8443]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

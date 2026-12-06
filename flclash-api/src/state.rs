@@ -328,9 +328,9 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Scans /proc for the running proxy core (`mihomo` or `sing-box`) and returns
-/// its pid. Matching only "mihomo" made memory/uptime read 0 forever as soon
-/// as the user switched to sing-box.
+/// Scans /proc for the running proxy core and returns its pid. Only the
+/// configured core (`sing-box`) is matched; a leftover 1.x `mihomo` process
+/// must not be reported as this plugin's core.
 pub fn core_pid() -> u32 {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return 0;
@@ -343,7 +343,7 @@ pub fn core_pid() -> u32 {
         }
         if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
             let comm = comm.trim();
-            if comm == "mihomo" || comm == "sing-box" {
+            if comm == "sing-box" {
                 return name.parse().unwrap_or(0);
             }
         }

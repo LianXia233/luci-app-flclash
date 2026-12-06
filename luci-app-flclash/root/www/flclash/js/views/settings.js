@@ -35,6 +35,11 @@
             '<select class="select" data-cfg="ipv6Mode"><option value="proxy">proxy</option><option value="off">off</option><option value="direct">direct</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">QUIC / UDP 443</div><div class="row-desc">proxy 代理 / reject 强制回落 TCP / bypass 直连</div></div>' +
             '<select class="select" data-cfg="quic"><option value="proxy">proxy</option><option value="reject">reject</option><option value="bypass">bypass</option></select></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">代理端口范围</div>' +
+            '<div class="row-desc">all 全端口 / common 仅 80·443·8080·8443 / custom 自定义；范围外的流量在内核层就绕过</div></div>' +
+            '<select class="select" data-cfg="portMode"><option value="all">all</option><option value="common">common</option><option value="custom">custom</option></select></div>' +
+          '<div class="settings-row" data-role="port-list-row" hidden><div class="row-copy"><div class="row-title">自定义端口</div><div class="row-desc">逗号或空格分隔，仅 custom 生效</div></div>' +
+            '<input class="input" type="text" data-cfg="portList" placeholder="8080, 9000"></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">混合端口</div><div class="row-desc">HTTP / SOCKS 共用端口</div></div>' +
             '<input class="input input-num" type="number" min="1" max="65535" data-cfg="mixedPort"></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">允许局域网连接</div><div class="row-desc">其它设备可经本机代理</div></div>' +
@@ -68,13 +73,11 @@
         '</div></div>' +
       '<div class="settings-group"><div class="settings-title">内核</div>' +
         '<div class="settings-card">' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">内核类型</div><div class="row-desc">sing-box（默认） / mihomo(Meta) 双内核</div></div>' +
-            '<select class="select" data-cfg="coreType"><option value="sing-box">sing-box</option><option value="mihomo">mihomo (Meta)</option></select></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">已安装版本</div><div class="row-desc" data-role="core-version">—</div></div>' +
-            '<button class="btn btn-sm" data-act="core-update" type="button">在线更新</button></div>' +
-          '<div class="update-progress" data-role="update-progress" hidden>' +
-            '<div class="update-bar"><span data-role="update-bar-fill"></span></div>' +
-            '<pre class="update-log" data-role="update-log"></pre></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">内核（sing-box）</div>' +
+            '<div class="row-desc" data-role="core-version">—</div></div>' +
+            '<span class="chip chip-plain" data-role="core-source">feed</span></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">升级方式</div>' +
+            '<div class="row-desc">跟随固件软件源升级：apk upgrade sing-box / opkg install sing-box</div></div></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">虚拟网卡(TUN)</div><div class="row-desc">接管全局流量,需内核支持</div></div>' +
             '<button class="switch" role="switch" aria-checked="false" aria-label="tun" data-cfg="tun" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">TUN 协议栈</div><div class="row-desc">gvisor 兼容 / system 性能 / mixed 均衡</div></div>' +
@@ -109,6 +112,8 @@
       proxyMode: ui.$('[data-cfg="proxyMode"]', root),
       ipv6Mode: ui.$('[data-cfg="ipv6Mode"]', root),
       quic: ui.$('[data-cfg="quic"]', root),
+      portMode: ui.$('[data-cfg="portMode"]', root),
+      portList: ui.$('[data-cfg="portList"]', root),
       mixedPort: ui.$('[data-cfg="mixedPort"]', root),
       logLevel: ui.$('[data-cfg="logLevel"]', root),
       allowLan: ui.$('[data-cfg="allowLan"]', root),
@@ -122,7 +127,6 @@
       dnsFakeRange: ui.$('[data-cfg="dnsFakeRange"]', root),
       dnsFilter: ui.$('[data-cfg="dnsFilter"]', root),
       proxyLan: ui.$('[data-cfg="proxyLan"]', root),
-      coreType: ui.$('[data-cfg="coreType"]', root),
       tunStack: ui.$('[data-cfg="tunStack"]', root)
     };
 
@@ -152,18 +156,22 @@
       const node = ui.$('[data-role="core-version"]', root);
       if (!node) return;
       ctx.api.coreInfo().then(function (info) {
-        const parts = [];
-        parts.push(info.mihomo_installed ? (info.mihomo_version || 'mihomo 已安装') : 'mihomo 未安装');
-        parts.push(info.singbox_installed ? (info.singbox_version || 'sing-box 已安装') : 'sing-box 未安装');
-        node.textContent = parts.join(' · ') + ' · 运行中: ' + (info.active || 'sing-box');
-        const select = controls.coreType;
-        if (select) {
-          ui.$$('option', select).forEach(function (opt) {
-            const installed = opt.value === 'sing-box' ? info.singbox_installed : info.mihomo_installed;
-            opt.textContent = (opt.value === 'sing-box' ? 'sing-box' : 'mihomo (Meta)') + (installed ? '' : '（未安装）');
-          });
+        const version = info.singbox_version || '未安装';
+        const tail = info.version_ok === false
+          ? ' · 需要 >= ' + (info.min_version || '1.15.0-alpha13')
+          : ' · 来源 ' + (info.source || 'feed');
+        node.textContent = version + tail;
+        const chip = ui.$('[data-role="core-source"]', root);
+        if (chip) {
+          chip.textContent = info.version_ok === false ? '版本过低' : (info.source || 'feed');
+          chip.classList.toggle('chip-warn', info.version_ok === false);
         }
       }).catch(function () { node.textContent = '读取失败'; });
+    }
+
+    function paintPortList() {
+      const row = ui.$('[data-role="port-list-row"]', root);
+      if (row) row.hidden = controls.portMode.value !== 'custom';
     }
 
     function fill() {
@@ -174,6 +182,9 @@
       controls.proxyMode.value = statusNow.proxyMode || cfgNow.proxyMode || 'redirect';
       controls.ipv6Mode.value = statusNow.ipv6Mode || cfgNow.ipv6Mode || 'proxy';
       controls.quic.value = statusNow.quic || cfgNow.quic || 'proxy';
+      controls.portMode.value = cfgNow.portMode || statusNow.portMode || 'all';
+      controls.portList.value = (cfgNow.portList || statusNow.portList || []).join(', ');
+      paintPortList();
       controls.mixedPort.value = cfgNow.mixedPort || statusNow.mixedPort || 7892;
       controls.logLevel.value = cfgNow.logLevel || statusNow.logLevel || 'info';
       switchKeys.forEach(function (key) {
@@ -187,7 +198,6 @@
       controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
       controls.dnsFakeRange.value = dns['fake-ip-range'] || '198.18.0.1/16';
       controls.dnsFilter.value = (dns['fake-ip-filter'] || []).join('\n');
-      controls.coreType.value = cfgNow.coreType || statusNow.coreType || 'sing-box';
       controls.tunStack.value = cfgNow.tunStack || statusNow.tunStack || 'mixed';
       const core = ui.$('[data-role="core-version"]', root);
       if (core) core.textContent = statusNow.coreVersion || '—';
@@ -271,6 +281,7 @@
       if (preset) controls.dnsNameservers.value = preset.join('\n');
     });
 
+    controls.portMode.addEventListener('change', paintPortList);
     controls.proxyMode.addEventListener('change', function () {
       const mode = controls.proxyMode.value;
       controls.proxyMode.disabled = true;
@@ -303,88 +314,6 @@
         })
         .then(function () { sw.dataset.busy = ''; });
     });
-    /* Core switch changes the running kernel (requires the binary installed).
-     * It is a dedicated action, not part of the generic "save settings". */
-    controls.coreType.addEventListener('change', function () {
-      const next = controls.coreType.value;
-      const prev = (ctx.state.config && ctx.state.config.coreType) || status.coreType || 'sing-box';
-      if (next === prev) return;
-      /* Restore immediately: cancelling (or dismissing) the bubble leaves the
-       * select on the running kernel; only a confirmed switch proceeds. */
-      controls.coreType.value = prev;
-      const label = function (value) { return value === 'sing-box' ? 'sing-box' : 'mihomo'; };
-      ui.confirmSheet('切换内核',
-        '确定从 ' + label(prev) + ' 切换到 ' + label(next) + ' 吗？内核将重启并建立新连接。',
-        function () {
-          controls.coreType.disabled = true;
-          ctx.api.coreSwitch(next)
-            .then(function () {
-              ctx.state.status = ctx.state.status || {};
-              ctx.state.status.coreType = next;
-              // Clear the stale version; refreshStatus() below repopulates the
-              // real one from the core, never a hard-coded wrong version.
-              ctx.state.status.coreVersion = '';
-              ctx.state.config = ctx.state.config || {};
-              ctx.state.config.coreType = next;
-              ui.toast('已切换到 ' + label(next) + ' 内核', 'ok');
-              fill();
-              fillCoreInfo();
-              return ctx.refreshStatus();
-            })
-            .catch(function (error) {
-              controls.coreType.value = prev;
-              ui.toast('切换失败: ' + error.message, 'error');
-            })
-            .then(function () { controls.coreType.disabled = false; });
-        }, false, controls.coreType);
-    });
-
-    /* Online core update: start the backend updater and poll its state,
-     * showing the live log + progress until it reaches done/failed. */
-    const updateBtn = ui.$('[data-act="core-update"]', root);
-    if (updateBtn) updateBtn.addEventListener('click', function () {
-      const core = controls.coreType.value;
-      updateBtn.disabled = true;
-      const progress = ui.$('[data-role="update-progress"]', root);
-      const bar = ui.$('[data-role="update-bar-fill"]', root);
-      const log = ui.$('[data-role="update-log"]', root);
-      progress.hidden = false;
-      if (bar) bar.style.width = '15%';
-      if (log) log.textContent = '正在连接更新源…';
-      ctx.api.coreUpdate(core)
-        .then(function () {
-          ui.toast('开始更新 ' + (core === 'sing-box' ? 'sing-box' : 'mihomo') + ' 内核', 'ok');
-          return new Promise(function (resolve) {
-            let settled = false;
-            function finish(info) {
-              if (settled) return;
-              settled = true;
-              ui.stop('core-update-poll');
-              resolve(info);
-            }
-            ui.every('core-update-poll', function () {
-              ctx.api.coreUpdateStatus().then(function (info) {
-                if (log && info.log) log.textContent = info.log;
-                if (bar) bar.style.width = info.state === 'done' ? '100%' : '55%';
-                if (info.state === 'done' || info.state === 'failed') finish(info);
-              }).catch(function () {});
-            }, 1500);
-            // Safety net: never leave the button disabled if polling is torn
-            // down by navigation before the backend reports completion.
-            window.setTimeout(function () { finish({ state: 'failed', log: '更新状态轮询超时' }); }, 120000);
-          });
-        })
-        .then(function (info) {
-          if (info.state === 'done') {
-            ui.toast('内核更新完成', 'ok');
-            return ctx.refreshStatus().then(fill);
-          }
-          ui.toast('内核更新失败,请查看日志', 'error');
-        })
-        .catch(function (error) { ui.toast('更新失败: ' + error.message, 'error'); })
-        .then(function () { updateBtn.disabled = false; });
-    });
-
     /* 3-state theme: the segmented control reflects the *preference*
      * (light/dark/auto), not the resolved palette, and stays in sync when the
      * header or rail button changes it. */
@@ -479,6 +408,8 @@
         ipv6: ui.isSwitchOn(controls.ipv6),
         ipv6Mode: controls.ipv6Mode.value,
         quic: controls.quic.value,
+        portMode: controls.portMode.value,
+        portList: (controls.portList.value || '').split(/[\s,]+/).filter(Boolean),
         tun: ui.isSwitchOn(controls.tun),
         tunStack: controls.tunStack.value,
         dns: {

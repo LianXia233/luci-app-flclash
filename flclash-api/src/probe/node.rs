@@ -24,61 +24,6 @@ pub fn fingerprint(parts: &[&str]) -> String {
     format!("{hash:016x}")
 }
 
-fn scalar(value: Option<&serde_yaml::Value>) -> String {
-    match value {
-        Some(serde_yaml::Value::String(s)) => s.clone(),
-        Some(serde_yaml::Value::Number(n)) => n.to_string(),
-        Some(serde_yaml::Value::Bool(b)) => b.to_string(),
-        _ => String::new(),
-    }
-}
-
-fn yaml_name(item: &serde_yaml::Value) -> Option<String> {
-    item.get("name")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-}
-
-/// Fingerprints from the applied mihomo YAML. The controller `id` wins when
-/// present; this map is only the fallback for APIs that omit it.
-pub fn mihomo_fingerprints(data_dir: &std::path::Path) -> HashMap<String, String> {
-    let path = data_dir.join("config.yaml");
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return HashMap::new();
-    };
-    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return HashMap::new();
-    };
-    let Some(items) = doc.get("proxies").and_then(|v| v.as_sequence()) else {
-        return HashMap::new();
-    };
-    let mut out = HashMap::new();
-    for item in items {
-        let Some(name) = yaml_name(item) else {
-            continue;
-        };
-        let mut fields = vec![
-            "mihomo".to_string(),
-            name.clone(),
-            scalar(item.get("type")),
-            scalar(item.get("server")),
-            scalar(item.get("port")),
-        ];
-        // The credential is part of the protocol identity (two subscriptions
-        // can share host/port with different users). It is hashed, never
-        // emitted.
-        for key in ["uuid", "password", "psk", "auth", "token"] {
-            let value = scalar(item.get(key));
-            if !value.is_empty() {
-                fields.push(format!("{key}={value}"));
-            }
-        }
-        let refs: Vec<&str> = fields.iter().map(String::as_str).collect();
-        out.insert(name, format!("mihomo:{}", fingerprint(&refs)));
-    }
-    out
-}
-
 /// Fingerprints from the active sing-box document (`outbounds`).
 pub fn singbox_fingerprints(path: &std::path::Path) -> HashMap<String, String> {
     let Ok(text) = std::fs::read_to_string(path) else {
