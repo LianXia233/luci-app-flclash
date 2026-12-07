@@ -12,3 +12,8 @@
 /etc/flclash/geosite-cn.srs
 /etc/flclash/geoip-cn.srs.ver
 /etc/flclash/geosite-cn.srs.ver
+# Native DNS engine: downloaded rule subscriptions and the user's custom
+# domain rules survive sysupgrade (the bundled SRS files are re-fetched).
+/etc/flclash/dns-rules/
+/etc/flclash/dns-rules.conf
+/etc/flclash/fw4-input.nft

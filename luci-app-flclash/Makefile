@@ -21,7 +21,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=2.1.0
+PKG_VERSION:=2.2.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -200,6 +200,11 @@ define Package/$(PKG_NAME)/prerm
 	done
 	sleep 1
 	[ -x /usr/libexec/flclash/proxy-rules.sh ] && /usr/libexec/flclash/proxy-rules.sh purge >/dev/null 2>&1
+	# A firewall include that points at a file this package is about to remove
+	# would make fw4 fail (or silently skip the guard) on the next boot.
+	uci -q delete firewall.flclash >/dev/null 2>&1
+	uci -q commit firewall >/dev/null 2>&1
+	rm -f /etc/flclash/fw4-input.nft
 	/etc/init.d/flclash disable >/dev/null 2>&1
 	rm -rf /var/run/flclash /tmp/flclash-proxy.lock /tmp/flclash-jump.tokens
 }
@@ -211,6 +216,9 @@ define Package/$(PKG_NAME)/postrm
 [ -n "$${IPKG_INSTROOT}" ] || {
 	# Runtime-only leftovers. User data (/etc/flclash, /etc/config/flclash) is
 	# intentionally left for an explicit remove-data step on uninstall.
+	uci -q delete firewall.flclash >/dev/null 2>&1
+	uci -q commit firewall >/dev/null 2>&1
+	rm -f /etc/flclash/fw4-input.nft
 	rm -f /tmp/flclash-upgrade.resume /tmp/flclash-proxy.state /tmp/flclash-jump.tokens
 	rm -rf /var/run/flclash /tmp/flclash-proxy.lock
 }

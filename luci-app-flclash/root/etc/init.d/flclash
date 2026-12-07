@@ -5,7 +5,7 @@
 #
 # One init script owns every process of the stack:
 #   core     sing-box from the OpenWrt/ImmortalWrt feed (package dependency)
-#   api      flclash-api (REST/WS backend + static WebUI + DNS guard)
+#   api      flclash-api (REST/WS backend + static WebUI + native DNS engine)
 #   converge Rust rules-engine reconciler (`flclash-api --rules converge`)
 #
 # Boot policy: flclash-api always starts (the WebUI backend is the control
