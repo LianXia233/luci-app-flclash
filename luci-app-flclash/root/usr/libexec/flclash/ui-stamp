@@ -1,0 +1,89 @@
+#!/bin/sh
+# FlClash — UI cache stamp.
+#
+# LuCI builds module URLs with luci-base's own resource_version (it only changes
+# when luci-base is rebuilt) and uhttpd sends no Cache-Control, so a browser
+# keeps the old FlClash view modules and stylesheet after an upgrade. The WebUI
+# is served with `no-store`, but one stamp for both sides costs nothing.
+#
+# Usage: ui-stamp [version] [release]
+#
+# The stamp is a hash of the *content* of every shipped asset. Content is the
+# only input that matters: a hot fix that keeps "2.2.1-r2" still produces a new
+# URL, so nobody has to remember to bump the release before shipping.
+#
+# Re-run it after copying files by hand onto a device (no package rebuild):
+#
+#   /usr/libexec/flclash/ui-stamp
+#
+# Idempotent: running it twice on unchanged files rebuilds the same copies.
+
+RES=/www/luci-static/resources
+VDIR=$RES/view/flclash
+WEB=/www/flclash
+MENU=/usr/share/luci/menu.d/luci-app-flclash.json
+VIEWS="client profiles node advanced status"
+
+ver=${1:-dev}
+rel=${2:-0}
+
+# Everything a browser may have cached. index.html is deliberately excluded:
+# its __FLCLASH_VER__ placeholder is replaced by this very stamp, and hashing
+# the result would give a different stamp on every run.
+sum=$(
+	{
+		for m in $VIEWS; do
+			[ -f "$VDIR/$m.js" ] && cat "$VDIR/$m.js"
+		done
+		[ -f "$RES/flclash.css" ] && cat "$RES/flclash.css"
+		[ -f "$RES/flclash.js" ] && cat "$RES/flclash.js"
+		# compat.js carries the stamp itself, so hash it with that line
+		# normalised out — otherwise every run feeds back and the tag drifts.
+		[ -f "$RES/flclash/compat.js" ] && \
+			sed "s/FLCLASH_UI_VERSION = '[^']*'/FLCLASH_UI_VERSION = ''/" "$RES/flclash/compat.js"
+		if [ -d "$WEB" ]; then
+			find "$WEB" -type f \( -name '*.js' -o -name '*.css' \) -print 2>/dev/null |
+				sort | while read -r f; do cat "$f"; done
+		fi
+	} 2>/dev/null | md5sum | cut -c1-8
+)
+[ -n "$sum" ] || sum=00000000
+
+# LuCI treats '.' in a module name as a path separator (client_2.2.1 => 404),
+# so the label keeps only [0-9A-Za-z_-]; the query string keeps the readable one.
+tag=$(printf '%s' "${ver}_r${rel}_${sum}" | tr '.' '_')
+stamp="${ver}-r${rel}-${sum}"
+
+# 1) LuCI: compat.js propagates the tag into L.env.resource_version, which
+#    every module loaded afterwards inherits.
+cc=$RES/flclash/compat.js
+[ -f "$cc" ] && sed -i "s/FLCLASH_UI_VERSION = '[^']*'/FLCLASH_UI_VERSION = '$tag'/" "$cc"
+
+# 2) WebUI: replace the placeholder once (no-op after the first run).
+if [ -f "$WEB/index.html" ]; then
+	sed -i "s/__FLCLASH_VER__/$stamp/g" "$WEB/index.html"
+fi
+
+# 3) LuCI views: keep a versioned copy beside the original, point the menu at
+#    it, and append ?v= to the shared stylesheet link inside the copy.
+if [ -d "$VDIR" ]; then
+	for m in $VIEWS; do
+		[ -f "$VDIR/$m.js" ] || continue
+		cp "$VDIR/$m.js" "$VDIR/${m}_${tag}.js"
+		sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$stamp'#g" "$VDIR/${m}_${tag}.js"
+	done
+
+	# busybox find has no -delete; drop every copy that is not this stamp.
+	for old in "$VDIR"/*_[0-9]*.js; do
+		[ -f "$old" ] || continue
+		case "$old" in *"_${tag}.js") continue ;; esac
+		rm -f "$old"
+	done
+
+	if [ -f "$MENU" ]; then
+		sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)(_[A-Za-z0-9._-]+)?\"#\"flclash/\1_${tag}\"#g" "$MENU"
+	fi
+fi
+
+rm -f /tmp/luci-indexcache.* 2>/dev/null
+echo "flclash ui stamp: $stamp"

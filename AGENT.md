@@ -50,13 +50,29 @@ cargo check --manifest-path flclash-api/Cargo.toml   # 有工具链时
 
 ## 4. 版本与缓存（最容易踩）
 
-`luci-app-flclash/Makefile` 里的 `PKG_VERSION` / `PKG_RELEASE`：
+`luci-app-flclash/Makefile` 的 `PKG_VERSION` / `PKG_RELEASE` 决定包版本；
+**前端缓存戳不再靠它，靠内容哈希**：
 
-1. 决定包版本；
-2. **决定前端资源指纹** —— Makefile 用 `ver="$(PKG_VERSION)-r$(PKG_RELEASE)-<hash>"` 给 JS/CSS 加查询串。
+- `postinst` 调用 `/usr/libexec/flclash/ui-stamp`，对**所有已安装的前端资源**
+  （5 个 LuCI 视图 + `flclash.css` + `flclash.js` + `compat.js` + 整个
+  `/www/flclash/**/*.js|css`）算一个 md5，生成 `版本_r版本_哈希` 的标签；
+- 该标签会写进 `compat.js` 的 `FLCLASH_UI_VERSION`（LuCI 的
+  `L.env.resource_version`）、版本化副本文件名与菜单 path，并给 `flclash.css`
+  加 `?v=`；WebUI 的 `__FLCLASH_VER__` 占位符同样替换。
+- 所以**不用为了刷缓存去 bump 版本**：内容变了戳就变。`PKG_RELEASE` 只在你要
+  发新包时按语义决定。
+- 手工把文件拷到设备上调试时，**拷完跑一次**：
 
-**只改前端也必须 bump `PKG_RELEASE`**，否则设备/浏览器会继续用缓存里的旧 JS/CSS，改了半天以为没生效。
-`flclash-api/Cargo.toml` 的版本与包版本要保持同步（有历史提交专门对齐过）。
+```sh
+/usr/libexec/flclash/ui-stamp 2.2.1 2   # 不传则用 dev-0
+```
+
+它会把版本化副本、菜单 path、`?v=` 和 WebUI 占位符一起更新，并清
+`/tmp/luci-indexcache.*`。**重复运行是幂等的**。
+- WebUI（`:9098/flclash`）由 `flclash-api` 以 `Cache-Control: no-store` 提供，
+  正常刷新即可；LuCI 由 uhttpd 提供，只有 ETag，靠上面的内容戳失效。
+- `flclash-api/Cargo.toml` 的版本与 `PKG_VERSION` 保持同步（CI 会检查
+  `compat.js` 里的 `FLCLASH_UI_VERSION` 与 `PKG_VERSION` 一致，改版本别漏）。
 
 ## 5. 界面约定（LuCI + WebUI）
 

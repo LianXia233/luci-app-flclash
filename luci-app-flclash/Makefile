@@ -115,51 +115,14 @@ define Package/$(PKG_NAME)/postinst
 	# Re-register the rpcd object and the menu cache after install/upgrade.
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null
-	# uhttpd 只发 ETag、没有 Cache-Control，浏览器按启发式长期复用；LuCI 给
-	# <module>.js 拼的又是它自己的版本戳，本包升级不会改变。所以只能让 URL 变：
-	#   a) 静态 WebUI 的 2 张样式表 + 全部 JS：替换 __FLCLASH_VER__ 占位符；
-	#   b) LuCI 的 5 个视图模块：拷成带版本的文件名，并改写菜单 path；
-	#   c) 第三张样式表 flclash.css：在版本化副本里给 link 追加 ?v=。
-	# 缓存戳必须随「内容」变化，不能只跟包版本号：同版本号的重装/热修
-	# （PKG_VERSION-rPKG_RELEASE 未变）也要让浏览器丢弃旧 JS/CSS。
-	# 对 5 个视图模块 + flclash.css 做内容哈希，最稳妥。
-	vdir=/www/luci-static/resources/view/flclash
-	sum=$$(
-		{
-			for m in client profiles node advanced status; do
-				[ -f "$$vdir/$$m.js" ] && cat "$$vdir/$$m.js"
-			done
-			[ -f /www/luci-static/resources/flclash/flclash.css ] && cat /www/luci-static/resources/flclash/flclash.css
-		} 2>/dev/null | md5sum | cut -c1-8
-	)
-	[ -n "$$sum" ] || sum=0
-	ver="$(PKG_VERSION)-r$(PKG_RELEASE)-$$sum"
-	# LuCI 把模块名里的 '.' 当路径分隔符（a.b -> a/b），所以带点号的版本号会
-	# 变成 client_1/6/31-r1.js 而 404；文件名/菜单路径统一用下划线版标签。
-	tag=$$(echo "$$ver" | tr '.' '_')
-	# LuCI 的 compat.js 把 FLCLASH_UI_VERSION 拼进 flclash.css 的 ?v=，
-	# 同样替换成内容戳，否则样式表仍会命中旧缓存。
-	cc=/www/luci-static/resources/flclash/compat.js
-	[ -f "$$cc" ] && sed -i "s/FLCLASH_UI_VERSION = '[^']*'/FLCLASH_UI_VERSION = '$$tag'/" "$$cc"
-	if [ -f /www/flclash/index.html ]; then
-		sed -i "s/__FLCLASH_VER__/$$ver/g" /www/flclash/index.html
-	fi
-	vdir=/www/luci-static/resources/view/flclash
-	if [ -d "$$vdir" ]; then
-		for m in client profiles node advanced status; do
-			[ -f "$$vdir/$$m.js" ] && cp "$$vdir/$$m.js" "$$vdir/$${m}_$$tag.js"
-		done
-		# busybox 的 find 没有 -delete，用 shell 循环清理旧版本副本
-		for old in "$$vdir"/*_[0-9]*.js; do
-			[ -f "$$old" ] || continue
-			case "$$old" in *_"$$tag".js) continue ;; esac
-			rm -f "$$old"
-		done
-		for f in "$$vdir"/*_"$$tag".js; do
-			[ -f "$$f" ] && sed -i "s#L.resource('flclash.css')#L.resource('flclash.css') + '?v=$$ver'#g" "$$f"
-		done
-		mj=/usr/share/luci/menu.d/luci-app-flclash.json
-		[ -f "$$mj" ] && sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)\"#\"flclash/\1_$$tag\"#g" "$$mj"
+	# Cache stamp. uhttpd sends only ETag and LuCI's module URLs carry
+	# luci-base's resource_version, so a browser would keep the previous views
+	# after an upgrade. ui-stamp hashes the *content* of every shipped asset and
+	# rewrites the versioned copies / compat.js / WebUI placeholder — a hot fix
+	# that keeps the same PKG_VERSION-rPKG_RELEASE still gets a fresh URL, so
+	# there is no cache stamp to bump by hand. See AGENT.md.
+	if [ -x /usr/libexec/flclash/ui-stamp ]; then
+		/usr/libexec/flclash/ui-stamp "$(PKG_VERSION)" "$(PKG_RELEASE)" >/dev/null 2>&1
 	fi
 	# apk upgrades run post-upgrade (this hook) without the old package's
 	# pre-deinstall, so the previous flclash-api/core processes are still alive
