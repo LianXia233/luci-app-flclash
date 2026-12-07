@@ -35,7 +35,7 @@ flclash-api/src/
 
 ## 3. 构建与校验
 
-- **不要本地交叉编译** aarch64。CI（`build-apk.yml`）负责 Rust 构建、SDK 打包与发布，本地只做静态检查。
+- **本地交叉编译时限制编译资源占用** aarch64。CI（`build-apk.yml`）负责 Rust 构建、SDK 打包与发布，本地只做静态检查。
 - 提交前至少跑：
 
 ```sh
