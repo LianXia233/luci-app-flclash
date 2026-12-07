@@ -423,14 +423,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The ubuntu-24.04 runner already ships make/gcc/perl/rsync/unzip/zstd.
-      # Do NOT run apt-get update here: it made ARM jobs sit for 15+ min on a
-      # throttled mirror while x86 jobs finished in 90s.
-      - name: Check preinstalled packaging tools
+      # Only gate on tools this job actually uses. The old list also required
+      # g++/perl/rsync/unzip, which never appear in the package steps; a single
+      # runner missing one of them killed the whole job in seconds (see #176).
+      # No unconditional apt-get update: it made ARM jobs sit for 15+ min on a
+      # throttled mirror. Install only what is actually missing, and refresh
+      # the index once only if the cached-index install fails.
+      - name: Ensure packaging tools
         run: |
           set -euo pipefail
-          for t in make gcc g++ perl rsync unzip zstd tar file curl git xz; do
-            command -v "$t" >/dev/null || { echo "missing host tool: $t"; exit 1; }
+          declare -A pkg_for=(
+            [make]=build-essential
+            [gcc]=build-essential
+            [tar]=tar
+            [zstd]=zstd
+            [xz]=xz-utils
+            [file]=file
+            [curl]=curl
+            [git]=git
+          )
+          missing=()
+          for t in make gcc tar zstd xz file curl git; do
+            if ! command -v "$t" >/dev/null 2>&1; then
+              echo "host tool missing: $t (apt package: ${pkg_for[$t]})"
+              missing+=("${pkg_for[$t]}")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            # deduplicate (build-essential covers both make and gcc)
+            mapfile -t missing < <(printf '%s\n' "${missing[@]}" | sort -u)
+            echo "installing missing host packages: ${missing[*]}"
+            if ! sudo apt-get install -y --no-install-recommends "${missing[@]}"; then
+              echo "cached apt index failed; refreshing once"
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends "${missing[@]}"
+            fi
+          fi
+          for t in make gcc tar zstd xz file curl git; do
+            command -v "$t" >/dev/null || { echo "host tool still missing: $t"; exit 1; }
           done
           make --version | head -1
           gcc --version | head -1
