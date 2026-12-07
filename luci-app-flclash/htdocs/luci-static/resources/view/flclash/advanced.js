@@ -619,57 +619,8 @@ return view.extend({
 		// No TUN stack selector: sing-box 1.15 replaced the gvisor/system
 		// stacks with one built-in stack and 1.17 removes the option, so the
 		// only honest UI is none.
-		/* Split DNS（从「客户端设置」迁入，统一由本页管理）：
-		 * split/domestic/foreign/bootstrap 存 UCI，由后端在生成 sing-box
-		 * 配置时注入；Enhanced mode 仍直接写入 config.yaml 的 dns 块。 */
-		o = s.taboption('dnsengine', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');
-		ss = o.subsection;
-
-		so = ss.option(form.Flag, 'split', _('启用分流域名解析'),
-			_('国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。'));
-		so.default = '1';
-		so.rmempty = false;
-
-		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
-		so.placeholder = 'https://223.5.5.5/dns-query';
-		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DynamicList, 'foreign_dns', _('国外 DNS 服务器'));
-		so.placeholder = 'https://1.1.1.1/dns-query';
-		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS（纯 IP）'));
-		so.placeholder = '223.5.5.5';
-		so.validate = function (section_id, value) {
-			return (!value || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('plain IP address'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		so = ss.option(form.DynamicList, 'proxy_dns', _('节点域名默认 DNS（proxy-server-nameserver）'),
-			_('直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。'));
-		so.placeholder = 'https://223.5.5.5/dns-query';
-		so.validate = function (section_id, value) {
-			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
-				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
-		};
-		so.depends('split', '1');
-		so.rmempty = true;
-
-		/* Native DNS engine: UCI-backed fields plus a live status/query panel.
-		 * Every option is read by the Rust supervisor within ~2 s, so no
-		 * restart or API apply is involved. */
+		/* Split DNS（国内/国外/Bootstrap/节点域名默认 DNS）统一在「客户端设置 → 分流 DNS」管理，
+		 * 本页专注于原生 DNS 引擎策略、缓存与规则订阅。 */
 		o = s.taboption('dnsengine', form.SectionValue, '_dnsengine_cfg', form.NamedSection, 'dns', 'flclash');
 		ss = o.subsection;
 
@@ -751,6 +702,34 @@ return view.extend({
 		so.value('none', _('None'));
 		so.default = 'loyalsoldier';
 		so.rmempty = false;
+
+		const presetPreview = E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:4px;line-height:1.6' });
+		const paintPresetPreview = (preset) => {
+			const lines = [];
+			if (preset === 'loyalsoldier' || preset === 'full') {
+				lines.push(_('当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'));
+				lines.push(_('当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'));
+			}
+			if (preset === 'full') {
+				lines.push(_('当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
+			}
+			if (!lines.length) {
+				lines.push(_('当前未启用预设，仅使用下方手动填写的规则源。'));
+			}
+			dom.content(presetPreview, lines.map((l) => E('div', {}, l)));
+		};
+		paintPresetPreview(uci.get('flclash', 'dns', 'rule_preset') || 'loyalsoldier');
+		so.onchange = function (ev, section_id, value) {
+			paintPresetPreview(value);
+		};
+
+		so = ss.option(form.DummyValue, '_preset_preview', _('当前预设规则回显'));
+		so.render = function () {
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('当前预设规则回显')),
+				E('div', { 'class': 'cbi-value-field' }, [ presetPreview ])
+			]);
+		};
 
 		so = ss.option(form.Value, 'rule_update_hours', _('Rule refresh interval (hours)'));
 		so.datatype = 'range(1,168)';

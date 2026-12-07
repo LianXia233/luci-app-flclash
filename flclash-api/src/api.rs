@@ -953,7 +953,8 @@ pub async fn status_payload(st: &AppState) -> Value {
                 cfg.mode = get_s("mode").to_string();
             }
             if !get_s("log-level").is_empty() {
-                cfg.log_level = get_s("log-level").to_string();
+                let lvl = get_s("log-level");
+                cfg.log_level = if lvl == "warn" { "warning".to_string() } else { lvl.to_string() };
             }
         }
         if let Ok(reply) = &ver {
@@ -1326,7 +1327,8 @@ pub async fn config_get(State(st): State<Arc<AppState>>) -> Response {
                 live.mode = get_s("mode").to_string();
             }
             if !get_s("log-level").is_empty() {
-                live.log_level = get_s("log-level").to_string();
+                let lvl = get_s("log-level");
+                live.log_level = if lvl == "warn" { "warning".to_string() } else { lvl.to_string() };
             }
         }
     }

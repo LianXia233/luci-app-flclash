@@ -141,7 +141,8 @@
       controls.portList.value = (cfgNow.portList || statusNow.portList || []).join(', ');
       paintPortList();
       controls.mixedPort.value = cfgNow.mixedPort || statusNow.mixedPort || 7892;
-      controls.logLevel.value = cfgNow.logLevel || statusNow.logLevel || 'warning';
+      const rawLvl = cfgNow.logLevel || statusNow.logLevel || 'warning';
+      controls.logLevel.value = rawLvl === 'warn' ? 'warning' : rawLvl;
       controls.memLimit.value = cfgNow.memLimit || '';
       controls.gcPercent.value = cfgNow.gcPercent || '';
       switchKeys.forEach(function (key) {
@@ -190,6 +191,13 @@
             ' · REDIR ' + (data.redirPort || 7893) +
             ' · TPROXY ' + (data.tproxyPort || 7894) +
             ' · DNS ' + (data.dnsPort || 1053);
+        }
+        if (data && data.firewallBackend) {
+          const fwChip = ui.$('[data-role="firewall-chip"]', root);
+          if (fwChip) fwChip.textContent = data.firewallBackend.toUpperCase();
+          const fwDesc = ui.$('[data-role="firewall-backend"]', root);
+          if (fwDesc) fwDesc.textContent = data.firewallBackend === 'iptables'
+            ? 'iptables (TPROXY/REDIRECT)' : 'nftables (fw4) · 兼容 iptables';
         }
       }).catch(function () { /* backend not available: leave switch untouched */ });
     }
