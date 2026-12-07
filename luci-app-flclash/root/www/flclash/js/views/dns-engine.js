@@ -20,6 +20,22 @@
     ['rule_adblock', '广告规则源', '仅在“广告屏蔽”开启时生效']
   ];
 
+  const PRESET_URLS = {
+    loyalsoldier: {
+      rule_domestic: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'],
+      rule_foreign: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'],
+      rule_block: [],
+      rule_adblock: []
+    },
+    full: {
+      rule_domestic: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'],
+      rule_foreign: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'],
+      rule_block: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'],
+      rule_adblock: []
+    },
+    none: { rule_domestic: [], rule_foreign: [], rule_block: [], rule_adblock: [] }
+  };
+
   function dnsEngine(ctx) {
     const api = ctx.api;
     const root = document.createElement('div');
@@ -72,6 +88,10 @@
         '<div class="settings-row"><div class="row-copy"><div class="row-title">Bootstrap DNS</div>' +
           '<div class="row-desc">纯 IP，用于解析 DoH/DoT 主机名，避免解析回环。</div></div></div>' +
         '<textarea class="input dns-area" data-role="bootstrap_dns" rows="2" spellcheck="false"></textarea>' +
+        '<div class="settings-row"><div class="row-copy"><div class="row-title">节点域名默认 DNS（proxy-server-nameserver）</div>' +
+          '<div class="row-desc">直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。</div>' +
+          '<div class="row-desc" data-role="airport-psn" style="color:var(--primary);margin-top:3px"></div></div></div>' +
+        '<textarea class="input dns-area" data-role="proxy_dns" rows="2" spellcheck="false" placeholder="留空则使用国内 DNS，如 https://223.5.5.5/dns-query"></textarea>' +
 
         '<div class="settings-row"><div class="row-copy"><div class="row-title">EDNS Client Subnet</div>' +
           '<div class="row-desc">仅作用于国外查询，例如 2408:8888::8/56；留空关闭。</div></div>' +
@@ -120,7 +140,8 @@
           '<input class="input" data-role="rule_update_hours" type="number" min="1" max="168" style="max-width:110px"></div>' +
         CATEGORIES.map(function (item) {
           return '<div class="settings-row"><div class="row-copy"><div class="row-title">' + ui.esc(item[1]) + '</div>' +
-            '<div class="row-desc">' + ui.esc(item[2]) + '</div></div></div>' +
+            '<div class="row-desc">' + ui.esc(item[2]) + '</div>' +
+            '<div class="row-desc" data-role="preset-hint-' + item[0] + '" style="color:var(--primary);margin-top:2px;word-break:break-all"></div></div></div>' +
             '<textarea class="input dns-area" data-role="' + item[0] + '" rows="2" spellcheck="false" ' +
             'placeholder="https://example.com/list.txt"></textarea>';
         }).join('') +
@@ -210,6 +231,36 @@
           (update.last ? ('上次更新：' + ui.clock(update.last)) : '尚未更新'));
     }
 
+    function paintPresetHints() {
+      const presetName = field('rule_preset').value || 'loyalsoldier';
+      const backendPresets = (status.settings && status.settings.preset_rules) || {};
+      const map = PRESET_URLS[presetName] || PRESET_URLS.none;
+      CATEGORIES.forEach(function (item) {
+        const key = item[0];
+        const shortKey = key.replace('rule_', '');
+        const urls = (presetName === (status.settings && status.settings.rule_preset) && Array.isArray(backendPresets[shortKey]) && backendPresets[shortKey].length)
+          ? backendPresets[shortKey]
+          : (map[key] || []);
+        const ta = field(key);
+        const hint = field('preset-hint-' + key);
+        const custom = ta && ta.value.trim().length > 0;
+        if (ta) {
+          ta.placeholder = urls.length ? ('当前预设生效：\n' + urls.join('\n')) : 'https://example.com/list.txt';
+        }
+        if (hint) {
+          if (custom) {
+            hint.textContent = '已使用上方自定义列表（覆盖预设）';
+            hint.style.color = 'var(--muted)';
+          } else if (urls.length) {
+            hint.textContent = '当前预设生效：' + urls.join(' , ');
+            hint.style.color = 'var(--primary)';
+          } else {
+            hint.textContent = '';
+          }
+        }
+      });
+    }
+
     function fillForm() {
       if (formLoaded || formDirty) return;
       const cfg = status.settings || {};
@@ -218,6 +269,14 @@
       field('domestic_dns').value = joined(cfg.domestic);
       field('foreign_dns').value = joined(cfg.foreign);
       field('bootstrap_dns').value = joined(cfg.bootstrap);
+      field('proxy_dns').value = joined(cfg.proxy_dns);
+      const psnBox = field('airport-psn');
+      if (psnBox) {
+        const ap = cfg.airport_proxy_dns || [];
+        psnBox.textContent = ap.length
+          ? ('当前订阅已识别机场下发：' + ap.join(' , ') + '（直连解析，仅用于当前机场节点域名）')
+          : '当前订阅未下发专用解析器，将使用下方默认设置（留空则走国内 DNS）';
+      }
       field('ecs').value = cfg.ecs || '';
       field('cache_size').value = String(cfg.cache_size || 20000);
       field('cache_lazy_ttl').value = String(cfg.cache_lazy_ttl || 0);
@@ -227,6 +286,7 @@
       field('rule_preset').value = cfg.rule_preset || 'loyalsoldier';
       field('rule_update_hours').value = String(cfg.rule_update_hours || 12);
       CATEGORIES.forEach(function (item) { field(item[0]).value = joined(cfg[item[0]]); });
+      paintPresetHints();
       formLoaded = true;
     }
 
@@ -334,6 +394,7 @@
         domestic_dns: lines(field('domestic_dns')),
         foreign_dns: lines(field('foreign_dns')),
         bootstrap_dns: lines(field('bootstrap_dns')),
+        proxy_dns: lines(field('proxy_dns')),
         ecs: field('ecs').value.trim(),
         cache_size: Number(field('cache_size').value || 20000),
         cache_lazy_ttl: Number(field('cache_lazy_ttl').value || 0),
@@ -374,10 +435,16 @@
     });
 
     root.addEventListener('input', function (event) {
-      if (event.target !== searchInput) formDirty = true;
+      if (event.target !== searchInput) {
+        formDirty = true;
+        paintPresetHints();
+      }
     });
     root.addEventListener('change', function (event) {
-      if (event.target !== searchInput) formDirty = true;
+      if (event.target !== searchInput) {
+        formDirty = true;
+        paintPresetHints();
+      }
     });
 
     searchInput.addEventListener('input', ui.debounce(function () {

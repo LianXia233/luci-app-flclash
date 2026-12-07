@@ -54,6 +54,7 @@ pub struct Settings {
     pub domestic: Vec<String>,
     pub foreign: Vec<String>,
     pub bootstrap: Vec<String>,
+    pub proxy_dns: Vec<String>,
     pub split: bool,
     /// compat | safe (engine split policy)
     pub mode: String,
@@ -102,6 +103,7 @@ impl Default for Settings {
             ],
             foreign: Vec::new(),
             bootstrap: vec!["223.5.5.5".into(), "119.29.29.29".into()],
+            proxy_dns: Vec::new(),
             split: true,
             mode: "compat".into(),
             core_mode: "redir-host".into(),
@@ -163,6 +165,7 @@ impl Settings {
         if !boot.is_empty() {
             settings.bootstrap = boot;
         }
+        settings.proxy_dns = clean_list(flclash.list("dns", "proxy_dns"));
         settings.split = flclash.bool("dns", "split", true);
         // Fake-IP is disabled; the engine reports the forced mode.
         settings.core_mode = "redir-host".into();
@@ -356,6 +359,7 @@ impl Settings {
         self.domestic.hash(&mut hasher);
         self.foreign.hash(&mut hasher);
         self.bootstrap.hash(&mut hasher);
+        self.proxy_dns.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -1485,6 +1489,26 @@ impl Engine {
         let domestic = self.group(false);
         let foreign = self.group(true);
         let learned = self.learned.lock().map(|map| map.len()).unwrap_or(0);
+        let mut preset_dom = Vec::new();
+        let mut preset_for = Vec::new();
+        let mut preset_blk = Vec::new();
+        for (cat, url) in preset_sources(&settings.rule_preset) {
+            match *cat {
+                "domestic" => preset_dom.push(*url),
+                "foreign" => preset_for.push(*url),
+                "block" => preset_blk.push(*url),
+                _ => {}
+            }
+        }
+        let cfg_view = crate::config::file_config(Path::new("/etc/flclash/config.yaml"));
+        let airport_psn = if cfg_view.dns_proxy_server_ns.is_empty()
+            || cfg_view.dns_proxy_server_ns == settings.proxy_dns
+            || (settings.proxy_dns.is_empty() && cfg_view.dns_proxy_server_ns == settings.domestic)
+        {
+            Vec::new()
+        } else {
+            cfg_view.dns_proxy_server_ns
+        };
         json!({
             "running": self.listening.load(Ordering::Relaxed),
             "listen": settings.listen.to_string(),
@@ -1498,6 +1522,12 @@ impl Engine {
                 "fake_ip_range": settings.fake_ip_range,
                 "fake_ip_filter": settings.fake_ip_filter,
                 "rule_preset": settings.rule_preset,
+                "preset_rules": {
+                    "domestic": preset_dom,
+                    "foreign": preset_for,
+                    "block": preset_blk,
+                    "adblock": [],
+                },
                 "rule_domestic": user_rules(&settings, "domestic"),
                 "rule_foreign": user_rules(&settings, "foreign"),
                 "rule_block": user_rules(&settings, "block"),
@@ -1505,6 +1535,8 @@ impl Engine {
                 "domestic": settings.domestic,
                 "foreign": settings.foreign,
                 "bootstrap": settings.bootstrap,
+                "proxy_dns": settings.proxy_dns,
+                "airport_proxy_dns": airport_psn,
                 "block_aaaa": settings.block_aaaa,
                 "block_qtypes": settings.block_qtypes,
                 "block_ads": settings.block_ads,
@@ -1613,7 +1645,7 @@ impl Engine {
                 "fake_ip_filter" => {
                     lists.push((key.clone(), string_list(value)?));
                 }
-                "domestic_dns" | "foreign_dns" | "bootstrap_dns" => {
+                "domestic_dns" | "foreign_dns" | "bootstrap_dns" | "proxy_dns" => {
                     let values = string_list(value)?;
                     for server in &values {
                         if server.len() > 512 || server.chars().any(|ch| ch.is_whitespace()) {

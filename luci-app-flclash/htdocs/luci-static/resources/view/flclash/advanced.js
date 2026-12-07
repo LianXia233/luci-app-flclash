@@ -91,6 +91,12 @@ function renderDnsEnginePanel() {
 					', ' + _('adblock') + ' ' + (ruleCounts.adblock || 0) +
 					', CN CIDR ' + (ruleCounts.cn_ips || 0) +
 					' · ' + _('Learned') + ': ' + (data.learned || 0)),
+				E('p', {}, _('proxy-server-nameserver') + ': ' +
+					((cfg.airport_proxy_dns && cfg.airport_proxy_dns.length)
+						? _('机场下发（直连隔离）: %s').format(cfg.airport_proxy_dns.join(', '))
+						: ((cfg.proxy_dns && cfg.proxy_dns.length)
+							? _('默认设置: %s').format(cfg.proxy_dns.join(', '))
+							: _('未指定（跟随国内 DNS 直连解析）')))),
 				data.last_error ? E('p', { 'class': 'alert-message warning' }, data.last_error) : '',
 				data.rule_update && data.rule_update.error
 					? E('p', { 'class': 'alert-message warning' }, data.rule_update.error) : ''
@@ -651,6 +657,16 @@ return view.extend({
 		so.depends('split', '1');
 		so.rmempty = true;
 
+		so = ss.option(form.DynamicList, 'proxy_dns', _('节点域名默认 DNS（proxy-server-nameserver）'),
+			_('直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。'));
+		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
 		/* Native DNS engine: UCI-backed fields plus a live status/query panel.
 		 * Every option is read by the Rust supervisor within ~2 s, so no
 		 * restart or API apply is involved. */
@@ -741,20 +757,20 @@ return view.extend({
 		so.placeholder = '12';
 
 		so = ss.option(form.DynamicList, 'rule_domestic', _('Domestic rule sources'),
-			_('Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token.'));
-		so.placeholder = 'https://example.com/cn.txt';
+			_('Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'));
+		so.placeholder = 'https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt';
 		so.datatype = 'url';
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'rule_foreign', _('Foreign rule sources'),
-			_('Listed names go to the foreign group.'));
-		so.placeholder = 'https://example.com/proxy.txt';
+			_('Listed names go to the foreign group. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'));
+		so.placeholder = 'https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt';
 		so.datatype = 'url';
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'rule_block', _('Block rule sources'),
-			_('Listed names are answered with NXDOMAIN.'));
-		so.placeholder = 'https://example.com/block.txt';
+			_('Listed names are answered with NXDOMAIN. Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
+		so.placeholder = 'https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt';
 		so.datatype = 'url';
 		so.rmempty = true;
 
