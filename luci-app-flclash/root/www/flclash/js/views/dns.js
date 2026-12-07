@@ -1,11 +1,9 @@
-/* View: DNS 查询 — live mihomo DNS query log.
+/* View: DNS 查询 — live resolver audit log.
  *
- * Data source: the backend distils the core's debug log ([DNS] resolve /
- * cache hit / answer lines) into GET /dns/queries while this page polls it.
- * The core is temporarily switched to log-level=debug while the page is open
- * and restored afterwards — passive logging without flooding syslog.
- * A manual resolver is kept in the toolbar: those queries go through the
- * core resolver too, so they show up in the same log.
+ * Data source: the native Rust/Tokio DNS engine keeps a bounded in-memory
+ * audit ring and GET /dns/queries returns it in this view's historical row
+ * shape. The manual resolver in the toolbar goes through the same engine
+ * pipeline (split + cache + rules), so it shows up here too.
  */
 (function () {
   'use strict';
@@ -34,7 +32,7 @@
           '<option value="CNAME">CNAME</option><option value="TXT">TXT</option></select>' +
         '<button class="btn is-primary" data-act="resolve" type="button">' + icon('bolt', 16) + '查询</button>' +
       '</div>' +
-      '<div class="dns-note">查看本页时内核会临时开启 DNS 查询日志（debug），离开页面自动恢复；「发起」= 该解析使用的出站路径。</div>' +
+      '<div class="dns-note">数据来自原生 DNS 引擎的查询审计（内存环形缓冲，约 4000 条）；「发起」= 本次解析实际使用的路径（直连 / 代理 / 屏蔽）。</div>' +
       '<div class="seg-chips" data-role="tabs" role="tablist" aria-label="过滤"></div>' +
       '<section class="card is-flush"><div class="table-wrap" data-role="table"></div></section>';
 

@@ -9,15 +9,15 @@
     const root = document.createElement('div');
     root.className = 'view page';
     const items = [
-      ['dns', 'DNS 查询', '内核 DNS 解析日志与手动查询', 'dns'],
+      ['dnsEngine', 'DNS 引擎', '原生分流、缓存、规则订阅与查询审计', 'dns'],
+      ['dns', 'DNS 查询', '引擎查询日志与手动解析', 'dns'],
       ['logs', '运行日志', '内核事件与排障信息', 'logs'],
       ['rules', '规则', '当前生效的分流规则', 'split'],
       ['requests', '实时连接', '当前活动连接与流量', 'requests'],
       ['settings', '设置', '网络、内核与外观参数', 'settings'],
       ['backup', '备份与恢复', '快照、下载与一键恢复配置', 'backup'],
       ['mixin', '配置混入', '规则/DNS 覆写与合并预览', 'tune'],
-      ['acl', '访问控制', '局域网黑白名单与端口/网段排除', 'acl'],
-      ['dnsAdvanced', 'DNS 进阶', 'Fallback、分组解析与分域名策略', 'dns']
+      ['acl', '访问控制', '局域网黑白名单与端口/网段排除', 'acl']
     ];
     root.innerHTML = '<div class="tool-grid">' + items.map(function (item) {
       return '<button class="tool-card" data-go="' + item[0] + '" type="button">' +
