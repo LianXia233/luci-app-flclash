@@ -1863,3 +1863,177 @@ msgstr "默认：国内 + 国外（Surge rules）"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Domestic + foreign + block (Surge rules)"
 msgstr "国内 + 国外 + 屏蔽（Surge rules）"
+
+msgid "Auto update every %d h"
+msgstr "每 %d 小时自动更新"
+
+msgid "Auto update off"
+msgstr "自动更新已关闭"
+
+msgid "Auto-update GeoIP / GeoSite (.srs)"
+msgstr "自动更新 GeoIP / GeoSite (.srs)"
+
+msgid "Core DNS port"
+msgstr "内核 DNS 端口"
+
+msgid "DNS engine listen port"
+msgstr "DNS 引擎监听端口"
+
+msgid "DNS rule update started."
+msgstr "已启动 DNS 规则更新。"
+
+msgid "Geo Rule-Set"
+msgstr "Geo 规则集"
+
+msgid "Geo download mirror prefix"
+msgstr "Geo 下载镜像前缀"
+
+msgid "Geo refresh interval (hours)"
+msgstr "Geo 刷新间隔（小时）"
+
+msgid "GeoIP / GeoSite (.srs)"
+msgstr "GeoIP / GeoSite (.srs)"
+
+msgid "Listed names are answered with NXDOMAIN. Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgstr "命中的域名直接返回 NXDOMAIN。完整预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+
+msgid "Listed names go to the foreign group. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+msgstr "命中的域名走国外分组。预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+
+msgid "Missing"
+msgstr "缺失"
+
+msgid "Need >= %s"
+msgstr "需要 >= %s"
+
+msgid "Netfilter / TPROXY fwmark (default 333)."
+msgstr "Netfilter / TPROXY 路由标记（默认 333）。"
+
+msgid "No Geo rule-set data."
+msgstr "暂无 Geo 规则集数据。"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Notice"
+msgstr "提示"
+
+msgid "Optional prefix such as https://ghproxy.example/; leave empty to use built-in mirrors."
+msgstr "可选前缀，例如 https://ghproxy.example/；留空则使用内置镜像。"
+
+msgid "Periodically refresh geoip-cn.srs and geosite-cn.srs in the background."
+msgstr "在后台定期刷新 geoip-cn.srs 和 geosite-cn.srs。"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Routing mark"
+msgstr "路由标记"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+msgstr "支持文本 / Clash / sing-box SRS 列表；未带策略标记的条目按 DIRECT 处理。预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+
+msgid "UDP/TCP port dnsmasq forwards to (default 1055)."
+msgstr "dnsmasq 转发到的 UDP/TCP 端口（默认 1055）。"
+
+msgid "Update DNS rules"
+msgstr "更新 DNS 规则"
+
+msgid "sing-box internal DNS listener port (default 1053)."
+msgstr "sing-box 内部 DNS 监听端口（默认 1053）。"
+
+msgid "Bootstrap DNS（纯 IP）"
+msgstr "Bootstrap DNS（纯 IP）"
+
+msgid "DNS 引擎未运行"
+msgstr "DNS 引擎未运行"
+
+msgid "Redirect 端口"
+msgstr "Redirect 端口"
+
+msgid "TProxy 端口"
+msgstr "TProxy 端口"
+
+msgid "仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。"
+msgstr "仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。"
+
+msgid "仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。"
+msgstr "仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。"
+
+msgid "允许不安全连接"
+msgstr "允许不安全连接"
+
+msgid "关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。"
+msgstr "关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。"
+
+msgid "切换节点时中断已有连接"
+msgstr "切换节点时中断已有连接"
+
+msgid "各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。"
+msgstr "各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。"
+
+msgid "启用 WebUI 面板"
+msgstr "启用 WebUI 面板"
+
+msgid "启用分流域名解析"
+msgstr "启用分流域名解析"
+
+msgid "国内 DNS 服务器"
+msgstr "国内 DNS 服务器"
+
+msgid "国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。"
+msgstr "国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。"
+
+msgid "国外 DNS 服务器"
+msgstr "国外 DNS 服务器"
+
+msgid "已识别机场下发: %s"
+msgstr "已识别机场下发: %s"
+
+msgid "当前未启用预设，仅使用下方手动填写的规则源。"
+msgstr "当前未启用预设，仅使用下方手动填写的规则源。"
+
+msgid "当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+msgstr "当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+
+msgid "当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+msgstr "当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+
+msgid "当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgstr "当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+
+msgid "当前预设规则回显"
+msgstr "当前预设规则回显"
+
+msgid "未下发（跟随国内 DNS 直连解析）"
+msgstr "未下发（跟随国内 DNS 直连解析）"
+
+msgid "未下发，使用默认: %s"
+msgstr "未下发，使用默认: %s"
+
+msgid "未指定（跟随国内 DNS 直连解析）"
+msgstr "未指定（跟随国内 DNS 直连解析）"
+
+msgid "机场下发 proxy-server-nameserver"
+msgstr "机场下发 proxy-server-nameserver"
+
+msgid "机场下发（直连隔离）: %s"
+msgstr "机场下发（直连隔离）: %s"
+
+msgid "机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。"
+msgstr "机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。"
+
+msgid "机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。"
+msgstr "机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。"
+
+msgid "节点域名默认 DNS（proxy-server-nameserver）"
+msgstr "节点域名默认 DNS（proxy-server-nameserver）"
+
+msgid "默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。"
+msgstr "默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。"
+
+msgid "默认设置: %s"
+msgstr "默认设置: %s"

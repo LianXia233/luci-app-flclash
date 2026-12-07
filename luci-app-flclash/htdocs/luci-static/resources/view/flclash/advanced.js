@@ -39,13 +39,22 @@ function renderDnsEnginePanel() {
 
 	const table = (headers, rows) => {
 		if (!rows.length)
-			return E('div', { 'class': 'cbi-section-descr' }, _('No data yet.'));
-		return E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, headers.map((h) => E('th', { 'class': 'th' }, h))),
-			...rows.map((cells) => E('tr', { 'class': 'tr' },
-				cells.map((cell) => E('td', { 'class': 'td' }, cell))))
+			return E('div', { 'class': 'cbi-section-descr flclash-empty' }, _('No data yet.'));
+		return E('div', { 'style': 'overflow-x:auto' }, [
+			E('table', { 'class': 'table flclash-table' }, [
+				E('tr', { 'class': 'tr table-titles' }, headers.map((h) => E('th', { 'class': 'th' }, h))),
+				...rows.map((cells) => E('tr', { 'class': 'tr' },
+					cells.map((cell) => E('td', { 'class': 'td' }, cell))))
+			])
 		]);
 	};
+
+	const kvItem = (label, value) => E('div', {}, [
+		E('span', { 'class': 'flclash-k' }, label),
+		E('span', { 'class': 'flclash-v' }, value)
+	]);
+
+	const resolveOut = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:4px' });
 
 	const fmtTime = (unix) => {
 		try { return new Date((unix || 0) * 1000).toLocaleTimeString(); }
@@ -71,32 +80,29 @@ function renderDnsEnginePanel() {
 			const hitRate = Math.round((cache.hit_rate || 0) * 1000) / 10;
 
 			dom.content(status, [
-				E('p', {}, [
-					data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative'),
-					' ', _('Listen'), ': ', E('code', {}, data.listen || '—'),
-					' · ', _('Core'), ': ', E('code', {}, data.core || '—'),
-					' · ', _('Mode'), ': ', cfg.mode || '—',
-					' · ', _('Foreign via'), ': ', cfg.foreign_via || '—'
-				]),
-				E('p', {}, _('Cache') + ': ' + (cache.entries || 0) + ' / ' + (cache.capacity || 0) +
-					' · ' + _('Hit rate') + ': ' + hitRate + '%' +
-					' · ' + _('Queries') + ': ' + (audit.total || 0) +
-					' · ' + _('Blocked') + ': ' + (audit.blocked || 0) +
-					' · ' + _('Direct') + ': ' + (audit.domestic || 0) +
-					' · ' + _('Proxy') + ': ' + (audit.foreign || 0) +
-					' · ' + _('Failed') + ': ' + (audit.failed || 0)),
-				E('p', {}, _('Rules') + ': ' + _('domestic') + ' ' + (ruleCounts.domestic || 0) +
-					', ' + _('foreign') + ' ' + (ruleCounts.foreign || 0) +
-					', ' + _('block') + ' ' + (ruleCounts.block || 0) +
-					', ' + _('adblock') + ' ' + (ruleCounts.adblock || 0) +
-					', CN CIDR ' + (ruleCounts.cn_ips || 0) +
-					' · ' + _('Learned') + ': ' + (data.learned || 0)),
-				E('p', {}, _('proxy-server-nameserver') + ': ' +
-					((cfg.airport_proxy_dns && cfg.airport_proxy_dns.length)
+				E('div', { 'class': 'flclash-kv', 'style': 'margin:10px 0 12px' }, [
+					kvItem(_('Status'), data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative')),
+					kvItem(_('Listen'), E('code', {}, data.listen || '—')),
+					kvItem(_('Core'), E('code', {}, data.core || '—')),
+					kvItem(_('Split mode'), '%s · %s'.format(cfg.mode || '—', cfg.foreign_via || '—')),
+					kvItem(_('Cache'), '%d / %d (%s%%)'.format(cache.entries || 0, cache.capacity || 0, hitRate)),
+					kvItem(_('Queries'), '%d (%s %d · %s %d · %s %d · %s %d)'.format(
+						audit.total || 0, _('Direct'), audit.domestic || 0,
+						_('Proxy'), audit.foreign || 0, _('Blocked'), audit.blocked || 0,
+						_('Failed'), audit.failed || 0)),
+					kvItem(_('Rules'), '%s %d · %s %d · %s %d · %s %d · CN %d'.format(
+						_('domestic'), ruleCounts.domestic || 0,
+						_('foreign'), ruleCounts.foreign || 0,
+						_('block'), ruleCounts.block || 0,
+						_('adblock'), ruleCounts.adblock || 0,
+						ruleCounts.cn_ips || 0)),
+					kvItem(_('Learned'), String(data.learned || 0)),
+					kvItem('proxy-server-nameserver', (cfg.airport_proxy_dns && cfg.airport_proxy_dns.length)
 						? _('机场下发（直连隔离）: %s').format(cfg.airport_proxy_dns.join(', '))
 						: ((cfg.proxy_dns && cfg.proxy_dns.length)
 							? _('默认设置: %s').format(cfg.proxy_dns.join(', '))
-							: _('未指定（跟随国内 DNS 直连解析）')))),
+							: _('未指定（跟随国内 DNS 直连解析）')))
+				]),
 				data.last_error ? E('p', { 'class': 'alert-message warning' }, data.last_error) : '',
 				data.rule_update && data.rule_update.error
 					? E('p', { 'class': 'alert-message warning' }, data.rule_update.error) : ''
@@ -157,50 +163,48 @@ function renderDnsEnginePanel() {
 		E('div', { 'class': 'cbi-section-descr' },
 			_('The native Rust/Tokio engine answers every DNS query of this plugin: split, cache, rules, ad blocking, ECS and failover. Changes apply within ~2 seconds; no service restart is needed.')),
 		status,
-		E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, _('Filter')),
-			E('div', {}, [ search, ' ',
+		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:8px' }, [
+			search,
+			E('div', { 'class': 'flclash-actions-inner' }, [
 				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.createHandlerFn(self, refresh) }, _('Refresh')),
-				' ',
 				E('button', {
 					'type': 'button', 'class': 'btn cbi-button cbi-button-negative',
 					'click': ui.createHandlerFn(self, () => run(fc.flushDnsEngine, {}, _('Cache cleared.')))
 				}, _('Clear cache')),
-				' ',
 				E('button', {
 					'type': 'button', 'class': 'btn cbi-button',
 					'click': ui.createHandlerFn(self, () => run(fc.reloadDnsEngine, {}, _('Engine reloaded.')))
 				}, _('Reload')),
-				' ',
 				E('button', {
-					'type': 'button', 'class': 'btn cbi-button',
+					'type': 'button', 'class': 'btn cbi-button cbi-button-action',
 					'click': ui.createHandlerFn(self, () => run(fc.updateDnsEngineRules, {}, _('Rule update started.')))
 				}, _('Update rules'))
 			])
 		]),
-		E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, _('Resolve now')),
-			E('div', {}, [ name, ' ', type, ' ',
-				E('button', {
-					'type': 'button', 'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(self, () => {
-						const host = String(name.value || '').trim();
-						if (!host)
-							return;
-						fc.run(fc.resolveDnsEngine, { name: host, type: type.value }).then((result) => {
-							const answer = (result && result.answers && result.answers.length)
-								? result.answers.join(', ')
-								: ((result && result.rcode === 3) ? 'NXDOMAIN' : _('No answer'));
-							ui.addNotification(null, E('p', {}, [
-								E('strong', {}, host + ' ' + type.value + ' → '), answer,
-								' · ', (result && result.group) || '—',
-								' · ', (result && result.upstream) || '—',
-								' · ', String((result && result.elapsed_ms) || 0) + ' ms'
-							]));
-						}).catch(fc.notifyError);
-					})
-				}, _('Resolve'))
-			])
+		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:4px' }, [
+			E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0' }, _('Resolve now')),
+			name,
+			type,
+			E('button', {
+				'type': 'button', 'class': 'btn cbi-button cbi-button-action',
+				'click': ui.createHandlerFn(self, () => {
+					const host = String(name.value || '').trim();
+					if (!host)
+						return;
+					fc.run(fc.resolveDnsEngine, { name: host, type: type.value }).then((result) => {
+						const answer = (result && result.answers && result.answers.length)
+							? result.answers.join(', ')
+							: ((result && result.rcode === 3) ? 'NXDOMAIN' : _('No answer'));
+						const summary = '%s %s → %s · %s · %s · %d ms'.format(
+							host, type.value, answer,
+							(result && result.group) || '—',
+							(result && result.upstream) || '—',
+							(result && result.elapsed_ms) || 0);
+						dom.content(resolveOut, summary);
+					}).catch(fc.notifyError);
+				})
+			}, _('Resolve')),
+			resolveOut
 		]),
 		sourceBox,
 		queryBox
@@ -249,10 +253,10 @@ function renderMixinPanel() {
 			_('mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update.')),
 		E('div', { 'class': 'flclash-toolbar' }, [ badge, E('span', { 'class': 'flclash-fill' }), result ]),
 		area,
-		E('div', { 'class': 'right', 'style': 'margin-top:8px' }, [
+		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:10px;justify-content:flex-end' }, [
 			E('button', {
 				'type': 'button',
-				'class': 'btn',
+				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, () => {
 					fc.validateConfig({ text: area.value }).then((res) => {
 						const base = (res && res.base) || {}, merged = (res && res.merged) || {};
@@ -265,7 +269,6 @@ function renderMixinPanel() {
 					}).catch(fc.notifyError);
 				})
 			}, [ _('Validate') ]),
-			' ',
 			E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-positive',
@@ -363,11 +366,11 @@ function renderRulesPanel() {
 		const shown = filtered.slice(0, 200);
 		const extra = filtered.length === 0
 			? [ E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td', 'colspan': 3 }, _('No rules.'))
+				E('td', { 'class': 'td flclash-empty', 'colspan': 3 }, _('No rules.'))
 			]) ]
 			: (filtered.length > 200
 				? [ E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
+					E('td', { 'class': 'td flclash-empty', 'colspan': 3 }, _('Showing the first 200 of %d rules.').format(filtered.length))
 				]) ]
 				: []);
 		dom.content(rulesBody, shown.map((rule) => E('tr', { 'class': 'tr' }, [
@@ -426,20 +429,27 @@ function renderRulesPanel() {
 							.catch(fc.notifyError))
 				}, [ _('Update Geo/.srs') ])
 			]),
-			geoTable
+			E('div', { 'style': 'overflow-x:auto' }, [ geoTable ])
 		]),
-		E('div', { 'class': 'cbi-section' }, [ table ]),
-		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:14px' }, [
-			E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Rules')),
-			search
+		E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'style': 'overflow-x:auto' }, [ table ])
 		]),
-		E('table', { 'class': 'table flclash-table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
-				E('th', { 'class': 'th' }, _('Rule')),
-				E('th', { 'class': 'th flclash-col-mid' }, _('Outbound'))
+		E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'class': 'flclash-toolbar' }, [
+				E('h3', { 'style': 'margin:0' }, _('Rules')),
+				E('span', { 'class': 'flclash-fill' }),
+				search
 			]),
-			rulesBody
+			E('div', { 'style': 'overflow-x:auto' }, [
+				E('table', { 'class': 'table flclash-table' }, [
+					E('tr', { 'class': 'tr table-titles' }, [
+						E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
+						E('th', { 'class': 'th' }, _('Rule')),
+						E('th', { 'class': 'th flclash-col-mid' }, _('Outbound'))
+					]),
+					rulesBody
+				])
+			])
 		])
 	]);
 }
@@ -548,6 +558,8 @@ function renderBackupPanel() {
 	return E('div', { 'class': 'cbi-map' }, [
 		fileInput,
 		E('div', { 'class': 'flclash-toolbar' }, [
+			E('h3', { 'style': 'margin:0' }, _('Snapshots')),
+			E('span', { 'class': 'flclash-fill' }),
 			E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
@@ -562,14 +574,16 @@ function renderBackupPanel() {
 			E('button', { 'type': 'button',
 				'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
 		]),
-		E('table', { 'class': 'table flclash-table', 'style': 'margin-top:10px' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Name')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
-				E('th', { 'class': 'th flclash-col-mid' }, _('Created')),
-				E('th', { 'class': 'th flclash-actions' }, '')
-			]),
-			body
+		E('div', { 'style': 'overflow-x:auto;margin-top:10px' }, [
+			E('table', { 'class': 'table flclash-table' }, [
+				E('tr', { 'class': 'tr table-titles' }, [
+					E('th', { 'class': 'th' }, _('Name')),
+					E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
+					E('th', { 'class': 'th flclash-col-mid' }, _('Created')),
+					E('th', { 'class': 'th flclash-actions' }, '')
+				]),
+				body
+			])
 		])
 	]);
 }
