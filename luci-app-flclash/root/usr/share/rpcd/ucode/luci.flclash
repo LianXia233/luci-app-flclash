@@ -1511,6 +1511,70 @@ const methods = {
 		}
 	},
 
+	/* Native DNS engine (Rust/Tokio, inside flclash-api). */
+	get_dns_engine: {
+		call: function () {
+			const res = api_get('/dns/engine');
+			if (res.error)
+				return { error: res.error, api_down: res.api_down };
+			return res.data;
+		}
+	},
+
+	dns_engine_queries: {
+		args: { limit: '', q: '' },
+		call: function (req) {
+			let limit = 200;
+			let filter = '';
+			if (req != null && req.args != null) {
+				if (req.args.limit != null && int(req.args.limit) > 0)
+					limit = (int(req.args.limit) > 1000) ? 1000 : int(req.args.limit);
+				if (req.args.q != null && match('' + req.args.q, /^[A-Za-z0-9._:-]{1,64}$/))
+					filter = '' + req.args.q;
+			}
+			const path = '/dns/engine/queries?limit=' + limit +
+				(filter == '' ? '' : '&q=' + filter);
+			const res = api_get(path);
+			if (res.error)
+				return { error: res.error, api_down: res.api_down };
+			return res.data;
+		}
+	},
+
+	flush_dns_engine: {
+		call: function () {
+			return task_result(api_body('/dns/engine/flush', {}));
+		}
+	},
+
+	reload_dns_engine: {
+		call: function () {
+			return task_result(api_body('/dns/engine/reload', {}));
+		}
+	},
+
+	update_dns_engine_rules: {
+		call: function () {
+			return task_result(api_body('/dns/engine/rules/update', {}));
+		}
+	},
+
+	resolve_dns_engine: {
+		args: { name: 'name', type: 'type' },
+		call: function (req) {
+			const name = (req != null && req.args != null) ? '' + req.args.name : '';
+			const qtype = (req != null && req.args != null && req.args.type != null) ? ('' + req.args.type).toUpperCase() : 'A';
+			if (length(name) == 0 || length(name) > 253 || !match(name, /^[A-Za-z0-9._-]+$/))
+				return { error: 'invalid domain name' };
+			if (index(['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'NS', 'SRV', 'HTTPS'], qtype) < 0)
+				return { error: 'invalid record type' };
+			const res = api_get('/dns/engine/resolve?name=' + name + '&type=' + qtype);
+			if (res.error)
+				return { error: res.error, api_down: res.api_down };
+			return res.data;
+		}
+	},
+
 	close_connection: {
 		args: { id: 'id' },
 		call: function (req) {

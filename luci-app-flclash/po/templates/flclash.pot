@@ -1093,3 +1093,523 @@ msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/profiles.js
 msgid "Failed to read the selected file."
 msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "%d nodes in this profile"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "A key is configured"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "All ports"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cloudflare"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Core (sing-box)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Core stopped — choices are pre-selected and applied on start. "
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Custom list"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Custom proxy ports"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Enter a subscription URL or share link first."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Everything outside the scope is left to normal routing, in both nft and the TUN route table."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Imports are normalised to Clash YAML once; the native sing-box JSON is regenerated from the active profile on every apply."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Navigation cancelled the task."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No nodes in this group."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No nodes parsed from this profile."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Notifications"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Only used when the scope is \"Custom list\"."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Pick a file or paste the profile content first."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Pre-selected %s; it applies when the core starts."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Pre-selected: %s. It applies when the core starts."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Pre-selected: %s; it applies when the core starts."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Proxy port scope"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "RTT"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Real connection"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Running config (live)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The active profile has no selectable group."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The active profile has no selectable groups or nodes."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The core is stopped; choose a node to pre-select."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The native sing-box config is generated on import; the core can stay stopped."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Unknown"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Use this profile"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Web only (80/443/8080/8443)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Working…"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "X"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box from the feed package (>= 1.15.0-alpha13). There is no bundled second core and no switch; upgrade it with the firmware package manager."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box ready"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "— none —"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS Engine"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Split mode"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "compat: ask domestic first and switch to foreign when the answer has no address or only non-CN addresses. safe: unlisted names go foreign directly."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Compat"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Safe"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign upstream"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "core: resolve proxied names through sing-box DNS so fake-ip and proxy rules apply. direct: use the foreign DNS list."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box core (fake-ip/proxy)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign DNS list"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache entries"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Maximum cached answers. Each entry is roughly 200-400 bytes."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Optimistic cache (seconds)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Serve an expired answer while refreshing it in the background. 0 disables it."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Concurrent upstreams"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "How many upstreams in a group are queried in parallel; the first usable answer wins."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstream timeout (ms)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Learned route TTL (seconds)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "How long a compat-mode decision to use the foreign group is remembered. 0 disables learning."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block SOA/PTR/HTTPS queries"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer these request types with an empty NOERROR."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block AAAA queries"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer AAAA with an empty NOERROR. Use on IPv4-only networks."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Enable ad blocking"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer names from the adblock rule sources with NXDOMAIN."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Prefer IPv4"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "When an A record exists, answer AAAA with an empty NOERROR."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "EDNS Client Subnet"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Attach this subnet to foreign queries, e.g. 2408:8888::8/56. Empty disables ECS."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule refresh interval (hours)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic rule sources"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign rule sources"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listed names go to the foreign group."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block rule sources"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listed names are answered with NXDOMAIN."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Adblock rule sources"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Only active when \"Enable ad blocking\" is on."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No data yet."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter domain / client / upstream"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Running"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Stopped"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listen"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mode"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign via"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Hit rate"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Queries"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Blocked"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "domestic"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "foreign"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "block"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "adblock"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Learned"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstreams"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Tag"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Address"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Avg"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fail"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Last error"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule sources"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Category"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "URL"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Recent queries"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Client"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domain"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Path"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstream"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Clear cache"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Reload"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Update rules"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolve now"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolve"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No answer"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache cleared."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Engine reloaded."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule update started."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The native Rust/Tokio engine answers every DNS query of this plugin: split, cache, rules, ad blocking, ECS and failover. Changes apply within ~2 seconds; no service restart is needed."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Core DNS mode (fake-ip / redir-host)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "These fields are written into the dns: block of config.yaml. They only affect names the core resolves (foreign/proxied); every client query already passes through the native engine above."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box core DNS (proxy / foreign names)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "ms"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP: proxied names get a synthetic address and are routed by domain. Redir-Host: real addresses. Mixed: both."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP range"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Only used when the core DNS mode is Fake-IP or Mixed."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Names matching these entries resolve to real addresses instead of Fake-IP."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule preset"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "None"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign (Loyalsoldier/jsDelivr)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign + block + adblock"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Default: domestic + foreign (Surge rules)"
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign + block (Surge rules)"
+msgstr ""

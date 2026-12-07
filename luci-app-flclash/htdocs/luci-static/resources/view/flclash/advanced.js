@@ -15,144 +15,202 @@
 'require flclash.compat';
 'require flclash as fc';
 
-/* ------------------------------------------------------------- DNS panel */
+/* ------------------------------------------------------- DNS engine panel */
 
-function renderDnsPanel() {
-	const container = E('div', { 'class': 'cbi-section' });
-	const result = E('div', { 'class': 'cbi-section-descr' });
-	const inputs = {};
+function renderDnsEnginePanel() {
 	const self = this;
+	const container = E('div', { 'class': 'cbi-section' });
+	const status = E('div', { 'class': 'cbi-section-descr' });
+	const sourceBox = E('div', {});
+	const queryBox = E('div', {});
+	const search = E('input', {
+		'class': 'cbi-input-text', 'type': 'search',
+		'placeholder': _('Filter domain / client / upstream'), 'style': 'min-width:18em'
+	});
+	const name = E('input', { 'class': 'cbi-input-text', 'placeholder': 'example.com', 'style': 'width:14em' });
+	const type = E('select', { 'class': 'cbi-input-select' });
+	for (const item of [ 'A', 'AAAA', 'CNAME', 'TXT', 'MX', 'NS', 'SRV', 'HTTPS' ])
+		type.appendChild(E('option', { 'value': item }, item));
 
-	const build = (config) => {
-		const dns = (config && config.dns) || {};
-		const lines = (value) => Array.isArray(value) ? value.join('\n') : String(value || '');
-		const bool = (value) => value === true || value === '1' || value === 1;
+	const chip = (value, color) => E('span', {
+		'class': 'cbi-button cbi-button-' + (color || 'neutral'),
+		'style': 'padding:1px 6px;font-size:90%'
+	}, value);
 
-		const area = (key, label, desc, rows) => {
-			const input = E('textarea', {
-				'class': 'cbi-input-textarea', 'rows': rows || 6, 'wrap': 'soft',
-				'style': 'width:100%;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'
-			});
-			input.value = lines(dns[key]);
-			inputs[key] = input;
-			return E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, label),
-				E('div', {}, [ input, desc ? E('small', {}, desc) : '' ])
-			]);
-		};
-
-		const flag = (key, label, checked) => {
-			const input = E('input', { 'type': 'checkbox' });
-			input.checked = !!checked;
-			inputs[key] = input;
-			return E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, label), input
-			]);
-		};
-
-		const policyInput = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 8,
-			'style': 'width:100%;font-family:monospace',
-			'placeholder': 'example.org=https://1.1.1.1/dns-query\n*.cn=https://223.5.5.5/dns-query,https://doh.pub/dns-query'
-		});
-		const policy = dns['nameserver-policy'] || {};
-		const policyLines = [];
-		for (const domain of Object.keys(policy))
-			policyLines.push(domain + '=' + (Array.isArray(policy[domain]) ? policy[domain].join(',') : policy[domain]));
-		policyInput.value = policyLines.join('\n');
-		inputs['_policy'] = policyInput;
-
-		const ff = dns['fallback-filter'] || {};
-		const ipcidrInput = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 3, 'style': 'width:100%;font-family:monospace'
-		});
-		ipcidrInput.value = lines(ff.ipcidr);
-		inputs['_ff_ipcidr'] = ipcidrInput;
-		const domainInput = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 3, 'style': 'width:100%;font-family:monospace'
-		});
-		domainInput.value = lines(ff.domain);
-		inputs['_ff_domain'] = domainInput;
-		const geoCodeInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:6em' });
-		geoCodeInput.value = ff['geoip-code'] || 'CN';
-		inputs['_ff_code'] = geoCodeInput;
-
-		dom.content(container, [
-			area('fallback', _('Foreign fallback DNS'), null, 6),
-			area('direct-nameserver', _('Direct nameserver'), _('Resolves domains kept out of Fake-IP.'), 6),
-			area('proxy-server-nameserver', _('Proxy-server nameserver'), _('Resolves node hostnames without loops.'), 6),
-			area('default-nameserver', _('Bootstrap DNS (plain IPs)'), null, 6),
-			area('fake-ip-filter', _('Fake-IP filter'), null, 6),
-			flag('ipv6', _('DNS resolves AAAA'), bool(dns.ipv6)),
-			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('nameserver-policy')), policyInput
-			]),
-			E('h3', {}, _('Fallback filter')),
-			flag('_ff_geoip', _('Filter foreign results by GeoIP'), ff.geoip !== false),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('GeoIP code')), geoCodeInput ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Polluted CIDRs')), ipcidrInput ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Force fallback domains')), domainInput ]),
-			result,
-			E('div', { 'class': 'right' }, [
-				E('button', {
-					'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive',
-					'click': ui.createHandlerFn(self, () => save())
-				}, [ _('Save DNS') ])
-			])
+	const table = (headers, rows) => {
+		if (!rows.length)
+			return E('div', { 'class': 'cbi-section-descr' }, _('No data yet.'));
+		return E('table', { 'class': 'table' }, [
+			E('tr', { 'class': 'tr table-titles' }, headers.map((h) => E('th', { 'class': 'th' }, h))),
+			...rows.map((cells) => E('tr', { 'class': 'tr' },
+				cells.map((cell) => E('td', { 'class': 'td' }, cell))))
 		]);
 	};
 
-	const splitList = (value) => fc.textToList(value);
+	const fmtTime = (unix) => {
+		try { return new Date((unix || 0) * 1000).toLocaleTimeString(); }
+		catch (error) { return '—'; }
+	};
 
-	function save() {
-		const policy = {};
-		for (const rawLine of String(inputs['_policy'].value || '').split(/[\r\n]+/)) {
-			const line = rawLine.trim();
-			if (!line)
-				continue;
-			const eq = line.indexOf('=');
-			if (eq <= 0)
-				continue;
-			const domain = line.slice(0, eq).trim();
-			const servers = splitList(line.slice(eq + 1));
-			if (domain && servers.length)
-				policy[domain] = servers;
-		}
-		const patch = {
-			'fallback': splitList(inputs['fallback'].value),
-			'direct-nameserver': splitList(inputs['direct-nameserver'].value),
-			'proxy-server-nameserver': splitList(inputs['proxy-server-nameserver'].value),
-			'default-nameserver': splitList(inputs['default-nameserver'].value),
-			'fake-ip-filter': splitList(inputs['fake-ip-filter'].value),
-			'ipv6': inputs['ipv6'].checked,
-			'nameserver-policy': policy,
-			'fallback-filter': {
-				'geoip': inputs['_ff_geoip'].checked,
-				'geoip-code': (inputs['_ff_code'].value || 'CN').trim(),
-				'ipcidr': splitList(inputs['_ff_ipcidr'].value),
-				'domain': splitList(inputs['_ff_domain'].value)
-			}
-		};
-		return fc.run(fc.saveDns, { dns: patch }).then(() => {
-			fc.notifyOk(_('DNS advanced settings saved.'));
-			dom.content(result, '');
+	const run = (call, params, message) => fc.run(call, params || {}).then(() => {
+		fc.notifyOk(message);
+		return refresh();
+	}).catch(fc.notifyError);
+
+	const refresh = () => {
+		const filter = String(search.value || '').trim();
+		return Promise.all([
+			fc.dnsEngine(),
+			fc.dnsEngineQueries({ limit: 120, q: filter })
+		]).then(([ data, queries ]) => {
+			data = data || {};
+			const cfg = data.settings || {};
+			const cache = data.cache || {};
+			const audit = data.audit || {};
+			const ruleCounts = data.rules || {};
+			const hitRate = Math.round((cache.hit_rate || 0) * 1000) / 10;
+
+			dom.content(status, [
+				E('p', {}, [
+					data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative'),
+					' ', _('Listen'), ': ', E('code', {}, data.listen || '—'),
+					' · ', _('Core'), ': ', E('code', {}, data.core || '—'),
+					' · ', _('Mode'), ': ', cfg.mode || '—',
+					' · ', _('Foreign via'), ': ', cfg.foreign_via || '—'
+				]),
+				E('p', {}, _('Cache') + ': ' + (cache.entries || 0) + ' / ' + (cache.capacity || 0) +
+					' · ' + _('Hit rate') + ': ' + hitRate + '%' +
+					' · ' + _('Queries') + ': ' + (audit.total || 0) +
+					' · ' + _('Blocked') + ': ' + (audit.blocked || 0) +
+					' · ' + _('Direct') + ': ' + (audit.domestic || 0) +
+					' · ' + _('Proxy') + ': ' + (audit.foreign || 0) +
+					' · ' + _('Failed') + ': ' + (audit.failed || 0)),
+				E('p', {}, _('Rules') + ': ' + _('domestic') + ' ' + (ruleCounts.domestic || 0) +
+					', ' + _('foreign') + ' ' + (ruleCounts.foreign || 0) +
+					', ' + _('block') + ' ' + (ruleCounts.block || 0) +
+					', ' + _('adblock') + ' ' + (ruleCounts.adblock || 0) +
+					', CN CIDR ' + (ruleCounts.cn_ips || 0) +
+					' · ' + _('Learned') + ': ' + (data.learned || 0)),
+				data.last_error ? E('p', { 'class': 'alert-message warning' }, data.last_error) : '',
+				data.rule_update && data.rule_update.error
+					? E('p', { 'class': 'alert-message warning' }, data.rule_update.error) : ''
+			]);
+
+			const upstreams = [].concat(data.domestic || [], data.foreign || []);
+			dom.content(sourceBox, [
+				E('h3', {}, _('Upstreams')),
+				table(
+					[ _('Tag'), _('Address'), _('Avg'), _('OK'), _('Fail'), _('Last error') ],
+					upstreams.map((up) => [
+						up.tag || '—',
+						E('code', {}, up.addr || '—'),
+						(up.avg_ms || 0) + ' ms',
+						String(up.success || 0),
+						String(up.failure || 0),
+						up.last_error || '—'
+					])
+				),
+				E('h3', {}, _('Rule sources')),
+				table(
+					[ _('Category'), _('URL'), _('Rules'), _('Updated'), _('Error') ],
+					(data.sources || []).map((source) => [
+						source.category || '—',
+						E('code', { 'style': 'word-break:break-all' }, source.url || '—'),
+						String(source.rules || 0),
+						source.updated ? fmtTime(source.updated) : '—',
+						source.error || '—'
+					])
+				)
+			]);
+
+			const list = (queries && queries.queries) || [];
+			dom.content(queryBox, [
+				E('h3', {}, _('Recent queries')),
+				table(
+					[ _('Time'), _('Client'), _('Domain'), _('Type'), _('Path'), _('Rule'), _('Upstream'), _('ms'), _('Answer') ],
+					list.map((row) => [
+						fmtTime(row.ts),
+						row.client || '—',
+						row.domain || '—',
+						row.qtype || '—',
+						row.group || '—',
+						row.rule || '—',
+						row.upstream ? E('code', {}, row.upstream) : '—',
+						String(row.latency_ms || 0),
+						(row.answers || []).join(', ') || (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'))
+					])
+				)
+			]);
 		}).catch((error) => {
-			dom.content(result, '');
-			fc.notifyError(error);
+			dom.content(status, E('div', { 'class': 'alert-message error' },
+				error && error.message ? error.message : String(error)));
 		});
-	}
+	};
 
-	fc.dnsConfig().then((config) => build(config || {})).catch((error) => {
-		dom.content(container, E('div', { 'class': 'alert-message error' },
-			error && error.message ? error.message : String(error)));
-	});
-
-	return E('div', { 'class': 'cbi-map' }, [
+	dom.content(container, [
 		E('div', { 'class': 'cbi-section-descr' },
-			_('These fields are merged into the dns: block of the active profile; the split DNS lists on the client page are never overwritten.')),
-		container
+			_('The native Rust/Tokio engine answers every DNS query of this plugin: split, cache, rules, ad blocking, ECS and failover. Changes apply within ~2 seconds; no service restart is needed.')),
+		status,
+		E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Filter')),
+			E('div', {}, [ search, ' ',
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.createHandlerFn(self, refresh) }, _('Refresh')),
+				' ',
+				E('button', {
+					'type': 'button', 'class': 'btn cbi-button cbi-button-negative',
+					'click': ui.createHandlerFn(self, () => run(fc.flushDnsEngine, {}, _('Cache cleared.')))
+				}, _('Clear cache')),
+				' ',
+				E('button', {
+					'type': 'button', 'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(self, () => run(fc.reloadDnsEngine, {}, _('Engine reloaded.')))
+				}, _('Reload')),
+				' ',
+				E('button', {
+					'type': 'button', 'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(self, () => run(fc.updateDnsEngineRules, {}, _('Rule update started.')))
+				}, _('Update rules'))
+			])
+		]),
+		E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Resolve now')),
+			E('div', {}, [ name, ' ', type, ' ',
+				E('button', {
+					'type': 'button', 'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(self, () => {
+						const host = String(name.value || '').trim();
+						if (!host)
+							return;
+						fc.run(fc.resolveDnsEngine, { name: host, type: type.value }).then((result) => {
+							const answer = (result && result.answers && result.answers.length)
+								? result.answers.join(', ')
+								: ((result && result.rcode === 3) ? 'NXDOMAIN' : _('No answer'));
+							ui.addNotification(null, E('p', {}, [
+								E('strong', {}, host + ' ' + type.value + ' → '), answer,
+								' · ', (result && result.group) || '—',
+								' · ', (result && result.upstream) || '—',
+								' · ', String((result && result.elapsed_ms) || 0) + ' ms'
+							]));
+						}).catch(fc.notifyError);
+					})
+				}, _('Resolve'))
+			])
+		]),
+		sourceBox,
+		queryBox
 	]);
+
+	let timer = null;
+	const start = () => { timer = window.setTimeout(() => { refresh().finally(start); }, 5000); };
+	refresh().finally(start);
+	this.rendered = this.rendered || {};
+	this.rendered.dnsEngine = () => {
+		if (timer)
+			window.clearTimeout(timer);
+		timer = null;
+	};
+
+	return container;
 }
 
 /* ----------------------------------------------------------- Mixin panel */
@@ -456,14 +514,14 @@ function renderBackupPanel() {
 
 return view.extend({
 	render: function () {
-		let m, s, o, so, ss, enhancedOption;
+		let m, s, o, so, ss;
 
 		m = new form.Map('flclash', _('FlClash — Advanced Settings'));
 
 		s = m.section(form.NamedSection, 'main', 'flclash');
 		s.anonymous = true;
 		s.tab('runtime', _('Runtime'));
-		s.tab('dns', _('DNS Advanced'));
+		s.tab('dnsengine', _('DNS Engine'));
 		s.tab('mixin', _('Mixin'));
 		s.tab('rules', _('Rules & Providers'));
 		s.tab('backup', _('Snapshots'));
@@ -485,37 +543,13 @@ return view.extend({
 		/* Split DNS（从「客户端设置」迁入，统一由本页管理）：
 		 * split/domestic/foreign/bootstrap 存 UCI，由后端在生成 sing-box
 		 * 配置时注入；Enhanced mode 仍直接写入 config.yaml 的 dns 块。 */
-		o = s.taboption('dns', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');
+		o = s.taboption('dnsengine', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');
 		ss = o.subsection;
 
 		so = ss.option(form.Flag, 'split', _('启用分流域名解析'),
-			_('国内与私有域名使用国内 DNS，其余使用国外 DNS。'));
+			_('国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。'));
 		so.default = '1';
 		so.rmempty = false;
-
-		so = ss.option(form.ListValue, '_enhanced_mode', _('DNS 解析模式'));
-		enhancedOption = so;
-		so.value('fake-ip', _('Fake-IP'));
-		so.value('redir-host', _('Redir-Host'));
-		so.value('mixed', _('Mixed'));
-		so.cfgvalue = function () {
-			return (this._current || 'redir-host');
-		};
-		so.write = function (section_id, value) {
-			const option = this;
-			const previous = option._current || 'redir-host';
-			return fc.run(fc.saveDns, { dns: { 'enhanced-mode': value } }).then(() => {
-				option._current = value;
-			}).catch((error) => {
-				option._current = previous;
-				const uiEl = typeof option.getUIElement === 'function' ? option.getUIElement(section_id) : null;
-				if (uiEl && typeof uiEl.setValue === 'function')
-					uiEl.setValue(previous);
-				fc.notifyError(error);
-				return Promise.reject(error);
-			});
-		};
-		so.depends('split', '1');
 
 		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
 		so.placeholder = 'https://223.5.5.5/dns-query';
@@ -544,8 +578,115 @@ return view.extend({
 		so.depends('split', '1');
 		so.rmempty = true;
 
-		o = s.taboption('dns', form.DummyValue, '_dnsadv');
-		o.render = L.bind(renderDnsPanel, this);
+		/* Native DNS engine: UCI-backed fields plus a live status/query panel.
+		 * Every option is read by the Rust supervisor within ~2 s, so no
+		 * restart or API apply is involved. */
+		o = s.taboption('dnsengine', form.SectionValue, '_dnsengine_cfg', form.NamedSection, 'dns', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.ListValue, 'engine_mode', _('Split mode'),
+			_('compat: ask domestic first and switch to foreign when the answer has no address or only non-CN addresses. safe: unlisted names go foreign directly.'));
+		so.value('compat', _('Compat'));
+		so.value('safe', _('Safe'));
+
+		so = ss.option(form.ListValue, 'foreign_via', _('Foreign upstream'),
+			_('core: resolve proxied names through sing-box DNS so fake-ip and proxy rules apply. direct: use the foreign DNS list.'));
+		so.value('core', _('sing-box core (fake-ip/proxy)'));
+		so.value('direct', _('Foreign DNS list'));
+
+		so = ss.option(form.Value, 'cache_size', _('Cache entries'),
+			_('Maximum cached answers. Each entry is roughly 200-400 bytes.'));
+		so.datatype = 'range(64,500000)';
+		so.placeholder = '20000';
+
+		so = ss.option(form.Value, 'cache_lazy_ttl', _('Optimistic cache (seconds)'),
+			_('Serve an expired answer while refreshing it in the background. 0 disables it.'));
+		so.datatype = 'uinteger';
+		so.placeholder = '604800';
+
+		so = ss.option(form.Value, 'concurrent', _('Concurrent upstreams'),
+			_('How many upstreams in a group are queried in parallel; the first usable answer wins.'));
+		so.datatype = 'range(1,4)';
+		so.placeholder = '2';
+
+		so = ss.option(form.Value, 'timeout_ms', _('Upstream timeout (ms)'));
+		so.datatype = 'range(300,10000)';
+		so.placeholder = '1800';
+
+		so = ss.option(form.Value, 'learn_ttl', _('Learned route TTL (seconds)'),
+			_('How long a compat-mode decision to use the foreign group is remembered. 0 disables learning.'));
+		so.datatype = 'uinteger';
+		so.placeholder = '259200';
+
+		so = ss.option(form.Flag, 'block_qtypes', _('Block SOA/PTR/HTTPS queries'),
+			_('Answer these request types with an empty NOERROR.'));
+		so.default = '1';
+		so.rmempty = false;
+
+		so = ss.option(form.Flag, 'block_aaaa', _('Block AAAA queries'),
+			_('Answer AAAA with an empty NOERROR. Use on IPv4-only networks.'));
+		so.default = '0';
+		so.rmempty = false;
+
+		so = ss.option(form.Flag, 'block_ads', _('Enable ad blocking'),
+			_('Answer names from the adblock rule sources with NXDOMAIN.'));
+		so.default = '0';
+		so.rmempty = false;
+
+		so = ss.option(form.Flag, 'prefer_v4', _('Prefer IPv4'),
+			_('When an A record exists, answer AAAA with an empty NOERROR.'));
+		so.default = '0';
+		so.rmempty = false;
+
+		so = ss.option(form.Value, 'ecs', _('EDNS Client Subnet'),
+			_('Attach this subnet to foreign queries, e.g. 2408:8888::8/56. Empty disables ECS.'));
+		so.placeholder = '2408:8888::8/56';
+		so.rmempty = true;
+		so.validate = function (section_id, value) {
+			if (!value)
+				return true;
+			return /^[0-9A-Fa-f:.]+(\/\d{1,3})?$/.test(value)
+				? true : _('Expecting: %s').format('1.2.3.0/24');
+		};
+
+		so = ss.option(form.ListValue, 'rule_preset', _('Rule preset'),
+			_('Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins.'));
+		so.value('loyalsoldier', _('Default: domestic + foreign (Surge rules)'));
+		so.value('full', _('Domestic + foreign + block (Surge rules)'));
+		so.value('none', _('None'));
+		so.default = 'loyalsoldier';
+		so.rmempty = false;
+
+		so = ss.option(form.Value, 'rule_update_hours', _('Rule refresh interval (hours)'));
+		so.datatype = 'range(1,168)';
+		so.placeholder = '12';
+
+		so = ss.option(form.DynamicList, 'rule_domestic', _('Domestic rule sources'),
+			_('Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token.'));
+		so.placeholder = 'https://example.com/cn.txt';
+		so.datatype = 'url';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'rule_foreign', _('Foreign rule sources'),
+			_('Listed names go to the foreign group.'));
+		so.placeholder = 'https://example.com/proxy.txt';
+		so.datatype = 'url';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'rule_block', _('Block rule sources'),
+			_('Listed names are answered with NXDOMAIN.'));
+		so.placeholder = 'https://example.com/block.txt';
+		so.datatype = 'url';
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'rule_adblock', _('Adblock rule sources'),
+			_('Only active when "Enable ad blocking" is on.'));
+		so.placeholder = 'https://example.com/ads.txt';
+		so.datatype = 'url';
+		so.rmempty = true;
+
+		o = s.taboption('dnsengine', form.DummyValue, '_dnsengine_status');
+		o.render = L.bind(renderDnsEnginePanel, this);
 
 		o = s.taboption('mixin', form.DummyValue, '_mixin');
 		o.render = L.bind(renderMixinPanel, this);
@@ -556,13 +697,7 @@ return view.extend({
 		o = s.taboption('backup', form.DummyValue, '_backup');
 		o.render = L.bind(renderBackupPanel, this);
 
-		/* Enhanced-mode 现值来自 API，渲染前同步一次。 */
-		return L.resolveDefault(fc.getConfig(), {}).then((cfg) => {
-			const dnsMode = (cfg && cfg.dns && cfg.dns.mode) ? cfg.dns.mode : null;
-			if (dnsMode)
-				enhancedOption._current = dnsMode;
-			return m.render();
-		}).then((node) => E('div', {}, [
+		return m.render().then((node) => E('div', {}, [
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			node
 		]));
