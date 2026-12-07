@@ -261,7 +261,7 @@
 @media (max-width: 560px) {
   .settings-row.is-wrap { flex-direction: column; align-items: flex-start; }
 }
-.row-desc { font-size: 12px; color: var(--muted); }
+.row-desc { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; word-break: break-word; }
 
 /* multiline settings inputs must fill the card instead of the browser default */
 .dns-area {
@@ -294,4 +294,76 @@
 
 @media (max-width: 380px) {
   .node-grid { grid-template-columns: 1fr; }
+}
+
+/* ------------------------------------------------------- DNS engine view */
+
+/* Manual resolve: the domain field grows, the RR-type select keeps its
+ * intrinsic width, and the 查询 button must never shrink — a shrunk pill
+ * wrapped its label onto two lines and, with the pill radius, turned into a
+ * blue circle on phones. */
+.settings-row[data-role="resolve-controls"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.settings-row[data-role="resolve-controls"] > .input:first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.settings-row[data-role="resolve-controls"] > select.input {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 5.5rem;
+}
+
+.settings-row[data-role="resolve-controls"] > .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Upstream / rule-source tables are built without a .table-wrap; they must
+ * scroll inside the card instead of overflowing or crushing their columns. */
+[data-role="sources"] {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-role="sources"] table.data {
+  min-width: 30rem;
+}
+
+@media (max-width: 560px) {
+  /* Domain on its own row, type + button share the next one. */
+  .settings-row[data-role="resolve-controls"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .settings-row[data-role="resolve-controls"] > .input:first-child {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .settings-row[data-role="resolve-controls"] > select.input {
+    width: 100%;
+  }
+
+  .settings-row[data-role="resolve-controls"] > .btn {
+    width: auto;
+    justify-content: center;
+  }
+
+  /* Phones drop the two optional upstream columns, so the table fits. */
+  [data-role="sources"] table.data {
+    min-width: 0;
+  }
+
+  /* Remaining columns keep readable widths; the card scrolls sideways. */
+  [data-role="queries"] table.data {
+    min-width: 32rem;
+  }
 }

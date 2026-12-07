@@ -695,6 +695,57 @@ table.flclash-table td.flclash-actions .btn {
 	}
 }
 
+/* ------------------------------------------------------- long form values
+ *
+ * Themes print .label as a one-line pill: uppercase, tight line-height and an
+ * inline-block box that never grows. Several values in this app are long
+ * unbroken URLs (the airport proxy DNS list is the worst offender), so the
+ * pill kept its single-line height while its text wrapped past the bottom
+ * edge — the description below ended up drawn over the last URL line.
+ * Give such pills a block box that may wrap and grow instead.
+ */
+#cbi-flclash .cbi-value-field > .label,
+#cbi-flclash .cbi-value-field > span.label {
+	display: block;
+	box-sizing: border-box;
+	width: auto;
+	max-width: 100%;
+	height: auto;
+	margin: 2px 0 6px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+	text-transform: none;
+	line-height: 1.45;
+}
+
+/* Keep the description in normal flow: some themes absolutely position it
+ * under the field, where a wrapped pill then collides with it. */
+#cbi-flclash .cbi-value-description {
+	position: static;
+	inset: auto;
+	margin-top: 4px;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+/* Plain-text URLs (dynamic-list rows, code fragments) must not widen the
+ * card; they have no spaces to break at. */
+#cbi-flclash code,
+#cbi-flclash .cbi-value-field {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+@media (min-width: 1000px) {
+	/* Wide screens: cap the reading width of descriptions instead of letting
+	 * a 1200px row stretch them into an unreadable single line. */
+	#cbi-flclash .cbi-value-description {
+		max-width: 70ch;
+	}
+}
+
 /* ------------------------------------------------------------- narrow */
 @media (max-width: 760px) {
 	/* Memory: keep the value on one line and put the four composition
@@ -899,6 +950,73 @@ table.flclash-table td.flclash-actions .btn {
 
 	.flclash-badges {
 		gap: 6px;
+	}
+
+	/* Form rows stack: title above the control, control full width. Themes
+	 * that float the title (bootstrap lineage, argon) otherwise squeeze the
+	 * field into the remaining ~40% and a DNS URL wraps into five lines. */
+	#cbi-flclash .cbi-value {
+		display: block;
+	}
+
+	#cbi-flclash .cbi-value-title,
+	#cbi-flclash .cbi-value-field {
+		display: block;
+		float: none;
+		width: auto;
+		max-width: 100%;
+		padding: 0;
+		text-align: left;
+	}
+
+	#cbi-flclash .cbi-value-title {
+		margin: 0 0 5px;
+	}
+
+	#cbi-flclash .cbi-value-field {
+		margin: 0;
+	}
+
+	#cbi-flclash .cbi-input-text,
+	#cbi-flclash .cbi-input-password,
+	#cbi-flclash .cbi-input-select,
+	#cbi-flclash .cbi-dynlist,
+	#cbi-flclash .cbi-value-field textarea {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+	}
+
+	#cbi-flclash .cbi-dynlist > .item {
+		min-width: 0;
+	}
+
+	/* Wide tables scroll sideways instead of squeezing every column into a
+	 * phone width (node list, profile list, log table). */
+	#cbi-flclash table.cbi-section-table,
+	table.flclash-table {
+		display: block;
+		width: 100%;
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+	}
+}
+
+/* Very narrow phones: one control per row, no half-width orphans. */
+@media (max-width: 420px) {
+	.flclash-toolbar {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.flclash-actions-inner {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.cbi-tabmenu .cbi-tab,
+	.vt-pagetabs .vt-tab {
+		padding: 4px;
+		font-size: .74em;
 	}
 }
 

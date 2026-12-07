@@ -178,13 +178,23 @@
     function joined(values) { return (values || []).join('\n'); }
     function chip(text, tone) { return '<span class="chip ' + (tone || 'chip-plain') + '">' + ui.esc(text) + '</span>'; }
 
-    function table(headers, rows, emptyText) {
+    /* colClasses (optional): per-column class names. Phones hide every
+     * column marked c-opt (see app.css) instead of letting nine nowrap
+     * columns squeeze each other into three-character ellipses. */
+    function table(headers, rows, emptyText, colClasses) {
       if (!rows.length) return ui.empty(emptyText || '暂无数据', 'dns');
+      function classes(index) {
+        return (index === 0 ? 'muted ' : '') + ((colClasses && colClasses[index]) || '');
+      }
       return '<table class="data"><thead><tr>' +
-        headers.map(function (head) { return '<th>' + ui.esc(head) + '</th>'; }).join('') +
+        headers.map(function (head, index) {
+          const cls = ((colClasses && colClasses[index]) || '').trim();
+          return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + ui.esc(head) + '</th>';
+        }).join('') +
         '</tr></thead><tbody>' + rows.map(function (cells) {
           return '<tr>' + cells.map(function (cell, index) {
-            return '<td' + (index === 0 ? ' class="muted"' : '') + '>' + cell + '</td>';
+            const cls = classes(index).trim();
+            return '<td' + (cls ? ' class="' + cls + '"' : '') + '>' + cell + '</td>';
           }).join('') + '</tr>';
         }).join('') + '</tbody></table>';
     }
@@ -309,7 +319,7 @@
             String(item.success || 0) + ' / ' + String(item.failure || 0),
             ui.esc(item.last_error || '—')
           ];
-        }), '尚未配置上游') +
+        }), '尚未配置上游', ['', '', '', '', 'c-opt', 'c-opt']) +
         '<div class="row-title" style="margin:14px 0 6px">规则源</div>' +
         table(['类型', 'URL', '条目', '更新时间', '错误'], (status.sources || []).map(function (item) {
           return [
@@ -319,7 +329,7 @@
             item.updated ? ui.clock(item.updated) : '—',
             ui.esc(item.error || '—')
           ];
-        }), '尚未配置在线规则源');
+        }), '尚未配置在线规则源', ['', '', '', '', 'c-opt']);
     }
 
     function renderQueries() {
@@ -345,7 +355,9 @@
             String(row.latency_ms || 0) + ' ms',
             ui.esc(answer)
           ];
-        })
+        }),
+        '暂无 DNS 查询记录',
+        ['', 'c-opt', '', '', '', 'c-opt', '', '', '']
       );
     }
 
