@@ -1086,16 +1086,24 @@ async fn icmp_probe(host: &str, timeout: Duration) -> Result<Value, ProbeError> 
         .map_err(|err| ProbeError::new("icmp_socket_error", "icmp", err.to_string()))?;
 
     let count = 4u16;
+    let per_ping = (timeout / count as u32)
+        .max(Duration::from_millis(600))
+        .min(Duration::from_millis(1200));
+    let overall_deadline = Instant::now() + timeout;
     let mut samples = Vec::new();
     let mut lost = 0u16;
     for seq in 1..=count {
+        if Instant::now() >= overall_deadline {
+            lost += count - seq + 1;
+            break;
+        }
         let packet = icmp_packet(seq, v6);
         let started = Instant::now();
         if let Err(err) = tokio_socket.send(&packet).await {
             return Err(ProbeError::new("icmp_error", "icmp", err.to_string()));
         }
         let mut got = false;
-        let deadline = started + timeout;
+        let deadline = (started + per_ping).min(overall_deadline);
         while Instant::now() < deadline {
             let mut buf = [0u8; 128];
             match tokio::time::timeout(

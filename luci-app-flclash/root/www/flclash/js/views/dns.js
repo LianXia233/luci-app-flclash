@@ -73,7 +73,13 @@
     function renderRows() {
       const list = rowsOf();
       if (!list.length) {
-        table.innerHTML = ui.empty('暂无 DNS 查询记录 — 打开本页后内核会开始记录', 'dns');
+        const proxyOff = ctx.state.status && ctx.state.status.proxyMode === 'off';
+        table.innerHTML = ui.empty(
+          proxyOff
+            ? '暂无 DNS 查询记录 — 当前透明代理已关闭（局域网 DNS 未接入引擎）；可使用上方手动查询或开启透明代理'
+            : '暂无 DNS 查询记录 — 有新的 DNS 请求经过引擎后会实时显示',
+          'dns'
+        );
         return;
       }
       table.innerHTML = '<table class="data"><thead><tr>' +
@@ -133,9 +139,16 @@
       button.disabled = true;
       api.dnsResolve(name, typeSel.value)
         .then(function (reply) {
-          const answers = ((reply && (reply.answer || reply.Answer)) || [])
-            .map(function (record) { return record.data; });
-          ui.toast(name + ' → ' + (answers.length ? answers.join(', ') : '无记录'), answers.length ? 'ok' : 'error');
+          let answers = [];
+          if (reply && Array.isArray(reply.answers)) {
+            answers = reply.answers;
+          } else if (reply && Array.isArray(reply.answer || reply.Answer)) {
+            answers = (reply.answer || reply.Answer).map(function (record) { return record.data; });
+          }
+          const summary = answers.length
+            ? answers.join(', ')
+            : (reply && reply.rcode === 3 ? 'NXDOMAIN' : (reply && reply.error ? reply.error : '无记录'));
+          ui.toast(name + ' → ' + summary, answers.length ? 'ok' : 'error');
           return refresh();
         })
         .catch(function (error) { ui.toast('查询失败: ' + (error.message || error), 'error'); })
