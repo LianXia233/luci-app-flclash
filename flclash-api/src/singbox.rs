@@ -33,12 +33,6 @@ use std::path::{Path, PathBuf};
 const GEO_DIR: &str = "/etc/flclash";
 /// mihomo `routing-mark` / nft CORE_MARK (0x14d). Emitted as `route.default_mark`.
 const ROUTE_MARK: u64 = 333;
-/// Direct outbound used as the DNS detour for every non-proxied upstream.
-/// A DNS server dialed without `detour` does not inherit `route.default_mark`,
-/// so on the router its DoH/DoT socket matches OUTPUT `redirect to :7893` and
-/// loops back into the core (`connection refused` / `i/o timeout`). Routing
-/// these upstreams through DIRECT applies the core mark and exempts them.
-const DNS_DIRECT_DETOUR: &str = "DIRECT";
 const DNS_PORT_DEFAULT: u16 = 1053;
 /// LAN DNS listener inside the core; the Rust rules engine hijacks client :53 here.
 const DNS_INBOUND_TAG: &str = "dns-in";
@@ -1987,14 +1981,7 @@ fn dns_object(
             continue;
         }
         let tag = format!("dns-bootstrap-{idx}");
-        bootstrap_tag = push_upstream(
-            &mut servers,
-            &mut seen,
-            addr,
-            &tag,
-            "",
-            Some(DNS_DIRECT_DETOUR),
-        );
+        bootstrap_tag = push_upstream(&mut servers, &mut seen, addr, &tag, "", None);
         // Only the first bootstrap resolver is referenced by other servers.
         break;
     }
@@ -2029,24 +2016,15 @@ fn dns_object(
             direct_ip.as_deref().unwrap_or("223.5.5.5"),
             &bootstrap_tag,
             "",
-            Some(DNS_DIRECT_DETOUR),
+            None,
         );
     }
 
-    // 2) Domestic (directly resolved) upstreams. Every direct DNS dial goes
-    //    through the DIRECT outbound so route.default_mark is applied; without
-    //    it the router's OUTPUT redirect loops these sockets back into the core.
+    // 2) Domestic (directly resolved) upstreams.
     let mut domestic_tags: Vec<String> = Vec::new();
     for (idx, addr) in ystrings(dns, "nameserver").iter().enumerate() {
         let tag = format!("dns-domestic-{idx}");
-        let tag = push_upstream(
-            &mut servers,
-            &mut seen,
-            addr,
-            &tag,
-            &bootstrap_tag,
-            Some(DNS_DIRECT_DETOUR),
-        );
+        let tag = push_upstream(&mut servers, &mut seen, addr, &tag, &bootstrap_tag, None);
         domestic_tags.push(tag);
     }
     if domestic_tags.is_empty() {
@@ -2056,7 +2034,7 @@ fn dns_object(
             "223.5.5.5",
             "dns-domestic-0",
             &bootstrap_tag,
-            Some(DNS_DIRECT_DETOUR),
+            None,
         );
         domestic_tags.push(tag);
     }
@@ -2066,14 +2044,7 @@ fn dns_object(
     let mut direct_tags: Vec<String> = Vec::new();
     for (idx, addr) in ystrings(dns, "direct-nameserver").iter().enumerate() {
         let tag = format!("dns-direct-{idx}");
-        let tag = push_upstream(
-            &mut servers,
-            &mut seen,
-            addr,
-            &tag,
-            &bootstrap_tag,
-            Some(DNS_DIRECT_DETOUR),
-        );
+        let tag = push_upstream(&mut servers, &mut seen, addr, &tag, &bootstrap_tag, None);
         direct_tags.push(tag);
     }
     let real_tag = direct_tags
@@ -2090,14 +2061,14 @@ fn dns_object(
         foreign_tags.push(tag);
     }
 
-    // 4.5) Provider resolvers. Detoured to DIRECT (never the proxy group):
-    //      routing them through the tunnel would make resolving a node depend
-    //      on that very node. DIRECT still carries route.default_mark, so the
-    //      dial is exempt from the router's OUTPUT redirect loop.
+    // 4.5) Provider resolvers. Dialed directly (no detour): routing them
+    //      through the tunnel would make resolving a node depend on that very
+    //      node. Their hostnames are bootstrapped by the domestic encrypted
+    //      resolver, and they are wired to the node names only.
     let mut provider_tags: Vec<String> = Vec::new();
     for (idx, url) in proxy_server_dns_endpoints(y).iter().enumerate() {
         let tag = format!("dns-provider-{idx}");
-        let mut srv = dns_server_tagged(url, &tag, "", Some(DNS_DIRECT_DETOUR));
+        let mut srv = dns_server_tagged(url, &tag, "", None);
         if let Some(path) = doh_path(url) {
             srv["path"] = json!(path);
         }
@@ -2137,12 +2108,7 @@ fn dns_object(
         }
         let tag = format!("dns-policy-{policy_seq}");
         policy_seq += 1;
-        servers.push(dns_server_tagged(
-            addr,
-            &tag,
-            &bootstrap_tag,
-            Some(DNS_DIRECT_DETOUR),
-        ));
+        servers.push(dns_server_tagged(addr, &tag, &bootstrap_tag, None));
         policy_cache.insert(addr.to_string(), tag.clone());
         Some(tag)
     };
@@ -4566,10 +4532,7 @@ rules:
 
     #[test]
     fn identical_upstreams_share_one_tag() {
-        // Same address and detour fold into one socket. A foreign upstream at
-        // the same address must stay separate: its detour is the proxy group,
-        // a different dial path from the DIRECT-detoured domestic resolver.
-        let yaml = "mixed-port: 7892\ndns:\n  enable: true\n  default-nameserver: [223.5.5.5]\n  nameserver: [223.5.5.5, https://doh.example.com/custom/path]\n  fallback: [https://doh.example.com/custom/path]\nproxy-groups:\n  - {name: PROXY, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,DIRECT\n";
+        let yaml = "mixed-port: 7892\ndns:\n  enable: true\n  default-nameserver: [223.5.5.5]\n  nameserver: [223.5.5.5, https://doh.example.com/custom/path]\n  fallback: [https://doh.example.com/custom/path]\nrules:\n  - MATCH,DIRECT\n";
         let v = parse(&convert(yaml).unwrap());
         let servers = v["dns"]["servers"].as_array().unwrap();
         let udp: Vec<_> = servers.iter().filter(|s| s["server"] == json!("223.5.5.5")).collect();
@@ -4578,9 +4541,7 @@ rules:
             .iter()
             .filter(|s| s["server"] == json!("doh.example.com"))
             .collect();
-        assert_eq!(doh.len(), 2, "{servers:#?}");
-        assert_eq!(doh[0]["detour"], "DIRECT");
-        assert_eq!(doh[1]["detour"], "PROXY");
+        assert_eq!(doh.len(), 1, "{servers:#?}");
     }
 
     #[test]
@@ -4768,8 +4729,8 @@ rules:
             .any(|server| server["tag"] == "dns-provider-0"));
 
         // Airport publishes its own resolver: only that resolver answers the
-        // node names, it is always direct (detoured to DIRECT, never the proxy
-        // group), and its hostname is bootstrapped by the domestic resolver.
+        // node names, it is always direct (no detour), and its hostname is
+        // bootstrapped by the domestic resolver.
         let with_provider = base.replace(
             "  direct-nameserver: [119.29.29.29]",
             "  direct-nameserver: [119.29.29.29]\n  proxy-server-nameserver: ['https://doh.airport.example/dns-query']",
@@ -4790,63 +4751,8 @@ rules:
             .iter()
             .find(|server| server["tag"] == "dns-provider-0")
             .expect("provider server");
-        assert_eq!(provider["detour"], "DIRECT");
+        assert!(provider.get("detour").is_none());
         assert_eq!(provider["domain_resolver"]["server"], "dns-domestic-0");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn direct_dns_upstreams_are_detoured_through_direct() {
-        // Router-local OUTPUT redirect exempts only traffic carrying the core
-        // mark (0x14d). A DNS upstream dialed with no detour inherits no mark,
-        // so its DoH/DoT socket is redirected back into the core and fails.
-        // Every direct upstream must therefore detour through DIRECT, while a
-        // foreign upstream must keep its proxy-group detour.
-        let dir = temp_geo(&["geoip-cn.srs", "geosite-cn.srs"]);
-        // Keep the bootstrap separate: a plain-IP nameserver would fold into
-        // dns-domestic-0, hiding the bootstrap detour from this assertion.
-        let yaml = r#"
-mixed-port: 7892
-mode: rule
-dns:
-  enable: true
-  enhanced-mode: redir-host
-  default-nameserver: [223.5.5.6]
-  nameserver: [https://doh.example.com/dns-query]
-  direct-nameserver: [https://119.29.29.29/dns-query]
-  fallback: [https://1.1.1.1/dns-query]
-  nameserver-policy:
-    'policy.example.com': [https://223.5.5.7/dns-query]
-proxies:
-  - {name: ss1, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-256-gcm, password: x}
-proxy-groups:
-  - {name: PROXY, type: select, proxies: [ss1, DIRECT]}
-rules:
-  - MATCH,PROXY
-"#;
-        let v = parse(&convert_with_geo(yaml, &dir).unwrap());
-        let servers = v["dns"]["servers"].as_array().unwrap();
-
-        let by_tag = |tag: &str| {
-            servers
-                .iter()
-                .find(|s| s["tag"] == tag)
-                .unwrap_or_else(|| panic!("missing DNS server {tag}"))
-        };
-        for tag in [
-            "dns-bootstrap-0",
-            "dns-domestic-0",
-            "dns-direct-0",
-            "dns-policy-0",
-        ] {
-            assert_eq!(
-                by_tag(tag)["detour"],
-                "DIRECT",
-                "{tag} must carry the core mark to escape OUTPUT redirect"
-            );
-        }
-        // Foreign resolvers keep dialing through the proxy group.
-        assert_eq!(by_tag("dns-foreign-0")["detour"], "PROXY");
         std::fs::remove_dir_all(&dir).ok();
     }
 
