@@ -1,118 +1,142 @@
 # AGENT.md
 
-给在本仓库里工作的 AI 代理 / 协作者的速查页。动手前先读完，能省掉大部分返工。
+给在本仓库里工作的 AI 代理与协作者的速查手册。动手前先读完，能避开绝大部分返工与真机坑。
 
-## 1. 这是什么
+## 1. 项目定位
 
-FlClash 的 OpenWrt/ImmortalWrt 移植，**一个包**同时交付三块东西：
+FlClash 的 OpenWrt / ImmortalWrt 移植，**单个包（`.apk` / `.ipk`）**同时交付三部分：
 
-| 组成 | 位置 | 语言 |
-|---|---|---|
-| LuCI 原生多视图（client / node / profiles / status / advanced…） | `luci-app-flclash/htdocs/luci-static/resources/` | 纯 JS（LuCI 视图层，无构建步骤） |
+| 组成 | 位置 | 技术栈 |
+| --- | --- | --- |
+| LuCI 原生五视图（`client` / `profiles` / `node` / `advanced` / `status`） | `luci-app-flclash/htdocs/luci-static/resources/` | 纯 JS（LuCI Client-side MVC，无构建步骤） |
 | HTML5 WebUI（`:9098/flclash/`） | `luci-app-flclash/root/www/flclash/` | 原生 ES5/ES6 + CSS，无框架、无打包 |
-| 后端 `flclash-api`（REST/WS、规则与 DNS 引擎、状态机） | `flclash-api/src/` | Rust / Tokio |
+| 后端 `flclash-api`（REST/WS、规则与 DNS 引擎、状态机、转换器、探针） | `flclash-api/src/` | Rust / Tokio + Axum |
 
-sing-box **不在本仓库**，它是 feed 里 `+sing-box (>= 1.15.0-alpha13)` 依赖。本包只生成配置、接管数据面、提供界面。
+`sing-box` **不在本仓库内**，它是 feed 依赖 `+sing-box (>=1.15.0_alpha13)`。本包只负责生成配置、接管数据面与提供界面。
 
 ## 2. 目录速查
 
-```
+```text
 luci-app-flclash/
-  Makefile                     版本号 + 资源指纹（见 §4）
+  Makefile                       PKG_VERSION / PKG_RELEASE 与打包钩子（postinst 跑 ui-stamp）
   htdocs/luci-static/resources/
-    flclash.css                所有 LuCI 视图共用样式（§5 的约定都在这里）
-    view/flclash/*.js          LuCI 视图：client / node / profiles / status / advanced
-  root/www/flclash/            WebUI SPA：index.html + css/*.css + js/views/*.js
-  root/usr/libexec/flclash/    只做转发的兼容 shim（真实现在 Rust 里）
-  root/usr/share/rpcd/         rpcd/ucode 桥接与 ACL
+    flclash.css                  所有 LuCI 视图共用样式（§6 约定都在这里）
+    flclash.js                   LuCI rpcd/ubus 封装与通用 UI 辅助
+    flclash/compat.js            FLCLASH_UI_VERSION 与资源缓存戳注入
+    view/flclash/*.js            五视图：client / profiles / node / advanced / status
+  po/zh_Hans/flclash.po          中文翻译源（po/templates/flclash.pot 为模板）
+  root/
+    etc/config/flclash           7 个 UCI section：main / probe / proxy / dns / api / webui / update
+    etc/init.d/flclash           procd 统一服务脚本（core / api / converge 三实例）
+    etc/uci-defaults/luci-flclash 首次安装默认值与旧版本键迁移
+    lib/upgrade/keep.d/luci-app-flclash sysupgrade 保留清单
+    usr/libexec/flclash/         除 ui-stamp 外，其余为转发到 flclash-api 的兼容 shim
+    usr/share/rpcd/              ucode/luci.flclash 桥接与 acl.d/luci-app-flclash.json
+    www/flclash/                 HTML5 WebUI SPA（index.html + css/*.css + js/views/*.js）
+
 flclash-api/src/
-  api.rs ctrl.rs              HTTP 路由与控制器
-  rules.rs                    nft / fw4 / 透明代理状态机（converge 循环也在这里）
-  dnsengine/                  内置 DNS 引擎（上游、缓存、规则、审计）
-  convert.rs singbox.rs       Clash → sing-box JSON 转换
-.github/workflows/build-apk.yml  CI：Rust 构建 + SDK 打包 + 发布
+  main.rs                        HTTP/WS 路由、鉴权、CLI 入口（--rules / --geo-update / --singbox-convert / --singbox-minimal）
+  api.rs / ctrl.rs / ws.rs       HTTP 处理器、sing-box 控制器客户端、WebSocket 推送
+  rules.rs / preflight.rs        nft / fw4 / 透明代理状态机、converge 自愈循环、环境预检
+  dnsengine/                     内置 Rust/Tokio DNS 引擎（上游、缓存、规则、审计、wire）
+  convert.rs / singbox.rs        Clash YAML 解析与 Clash → sing-box JSON 结构化转换
+  peer.rs / mixin.rs             节点 peer 解析与 mixin.yaml 深合并
+  probe/                         异步节点测速与直连探针引擎
+  profiles.rs / config.rs        订阅管理、配置校验与持久化
+  backup.rs / update.rs / uci.rs / diagnostics.rs
+
+test/dns-handooff.sh             DNS 接管与交接测试脚本
+.github/workflows/build-apk.yml  CI：Rust 交叉编译 + rust-tests（含 sing-box check）+ SDK 打包发布
 ```
 
-## 3. 构建与校验
+## 3. 架构红线（不可违背）
 
-- **本地交叉编译时限制编译资源占用** aarch64。CI（`build-apk.yml`）负责 Rust 构建、SDK 打包与发布，本地只做静态检查。
-- 提交前至少跑：
+改动前先核对以下不变量，不要在无明确需求时破坏它们：
+
+1. **仅支持 `sing-box`**：2.0 起已彻底移除 `mihomo`，不要恢复内核切换、`core_type`/`core_mode` 或 Clash `.dat`/`.metadb` 路径。
+2. **Fake-IP 禁用 & TUN `stack` 移除**：内核 DNS 固定使用 `redir-host`；`singbox.rs` 不输出 `tun.stack`（1.15+ 使用内置协议栈）。
+3. **直连 DNS 上游必须带 `detour: "DIRECT"`**：国内 DoH/DoT 与 bootstrap/direct-nameserver 必须走直连出口以携带 `route.default_mark`，否则会被路由器 `OUTPUT` 链重定向回 `:7893` 造成回环超时。
+4. **敏感文件权限 `0600`**：`config.yaml`、`singbox.json`、`api.secret`、`jump.tokens` 一律 `0600`（`umask 077`）；`api.secret` 只存 `/etc/flclash/api.secret`，绝不写回 UCI。
+5. **版本四处同步**：修改版本号时，以下四处必须保持一致（CI 会强校验 `PKG_VERSION == FLCLASH_UI_VERSION`）：
+   - `luci-app-flclash/Makefile`（`PKG_VERSION`）
+   - `flclash-api/Cargo.toml`（`version`）
+   - `flclash-api/Cargo.lock`（`flclash-api` 包版本）
+   - `luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js`（`FLCLASH_UI_VERSION`）
+
+## 4. 构建与静态校验
+
+- **本地编译与资源控制**：正式双架构产物（`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`）与 SDK 打包由 CI（`build-apk.yml`）完成。本地如需交叉编译 Rust（WSL/Linux 下依赖 `aarch64-linux-gnu-gcc` 或 `musl-gcc` 编 `ring`），请限制并行度（如 `cargo build -j2`）避免占满主机资源；日常改动优先在本地跑静态检查与主机单测。
+- **提交前必跑**：
 
 ```sh
+# JS 语法检查
+node --check luci-app-flclash/htdocs/luci-static/resources/flclash.js
+node --check luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js
 node --check luci-app-flclash/htdocs/luci-static/resources/view/flclash/*.js
-node --check luci-app-flclash/root/www/flclash/js/views/*.js
 node --check luci-app-flclash/root/www/flclash/js/*.js
-cargo check --manifest-path flclash-api/Cargo.toml   # 有工具链时
+node --check luci-app-flclash/root/www/flclash/js/views/*.js
+
+# Shell 脚本语法检查
+sh -n luci-app-flclash/root/etc/init.d/flclash
+sh -n luci-app-flclash/root/etc/uci-defaults/luci-flclash
+sh -n luci-app-flclash/root/usr/libexec/flclash/ui-stamp
+
+# Rust 检查与测试（有工具链时）
+cargo check --manifest-path flclash-api/Cargo.toml
+cargo test --manifest-path flclash-api/Cargo.toml --locked
 ```
 
-- CSS 没有构建步骤，改完确认括号平衡、没有混用 `;` 缺失。
-- 改了 `flclash-api/` 一定要看 CI 的 `rust-tests`：里面用真实 `sing-box` 二进制跑 `sing-box check`，转换器回归只有它能抓到。
+- **CSS 校验**：无构建步骤，修改后确认花括号平衡、分号未遗漏、未引入未定义 CSS 变量。
+- **转换器回归**：改动 `flclash-api/src/singbox.rs`、`convert.rs` 或 `dnsengine/` 后，必须关注 CI 的 `rust-tests` 作业——它会拉取真实 `sing-box` 二进制（`SINGBOX_BIN`）执行 `sing-box check` 与 `.srs` 编译校验。
 
-## 4. 版本与缓存（最容易踩）
+## 5. 版本与前端缓存（`ui-stamp`）
 
-`luci-app-flclash/Makefile` 的 `PKG_VERSION` / `PKG_RELEASE` 决定包版本；
-**前端缓存戳不再靠它，靠内容哈希**：
-
-- `postinst` 调用 `/usr/libexec/flclash/ui-stamp`，对**所有已安装的前端资源**
-  （5 个 LuCI 视图 + `flclash.css` + `flclash.js` + `compat.js` + 整个
-  `/www/flclash/**/*.js|css`）算一个 md5，生成 `版本_r版本_哈希` 的标签；
-- 该标签会写进 `compat.js` 的 `FLCLASH_UI_VERSION`（LuCI 的
-  `L.env.resource_version`）、版本化副本文件名与菜单 path，并给 `flclash.css`
-  加 `?v=`；WebUI 的 `__FLCLASH_VER__` 占位符同样替换。
-- 所以**不用为了刷缓存去 bump 版本**：内容变了戳就变。`PKG_RELEASE` 只在你要
-  发新包时按语义决定。
-- 手工把文件拷到设备上调试时，**拷完跑一次**：
+- `postinst` 会调用 `/usr/libexec/flclash/ui-stamp "$(PKG_VERSION)" "$(PKG_RELEASE)"`，对所有前端资源（5 个 LuCI 视图、`flclash.css`、`flclash.js`、`compat.js` 以及 `/www/flclash/` 下全部 `.js`/`.css`）计算 md5，生成 `版本_r版本_哈希` 标签。
+- 该标签自动写入 `compat.js` 的 `FLCLASH_UI_VERSION`、版本化副本文件名、LuCI 菜单 `path`、`flclash.css?v=` 及 WebUI 的 `__FLCLASH_VER__` 占位符。
+- **不要为了刷前端缓存而手动 bump 版本号**：内容变化则哈希自动变化；`PKG_RELEASE` 仅按发包语义调整。
+- 手工拷贝前端文件到路由器调试后，执行一次即可刷新缓存（幂等）：
 
 ```sh
-/usr/libexec/flclash/ui-stamp 2.2.1 2   # 不传则用 dev-0
+/usr/libexec/flclash/ui-stamp 2.2.1 2   # 不传参数默认 dev-0
 ```
 
-它会把版本化副本、菜单 path、`?v=` 和 WebUI 占位符一起更新，并清
-`/tmp/luci-indexcache.*`。**重复运行是幂等的**。
-- WebUI（`:9098/flclash`）由 `flclash-api` 以 `Cache-Control: no-store` 提供，
-  正常刷新即可；LuCI 由 uhttpd 提供，只有 ETag，靠上面的内容戳失效。
-- `flclash-api/Cargo.toml` 的版本与 `PKG_VERSION` 保持同步（CI 会检查
-  `compat.js` 里的 `FLCLASH_UI_VERSION` 与 `PKG_VERSION` 一致，改版本别漏）。
+- WebUI（`:9098/flclash/`）由 `flclash-api` 以 `Cache-Control: no-store` 提供，强刷即可；LuCI 由 `uhttpd` 提供，依赖上述内容戳失效与 `/tmp/luci-indexcache.*` 清理。
 
-## 5. 界面约定（LuCI + WebUI）
+## 6. 界面约定（LuCI + WebUI）
 
-这些是已经在真机上踩过的坑，新代码请沿用：
+以下均为真机踩坑总结，新增或修改页面时直接沿用：
 
-- **作用域**：LuCI 样式写进 `flclash.css`，选择器优先用 `#cbi-flclash`（`form.Map` 渲染出的容器 id 是 `cbi-<config>`），避免污染其它 LuCI 应用。
-- **断点**：LuCI `@media (max-width: 760px)` / `420px`；WebUI `859 / 620 / 560 / 380`。手机优先验证 360–400px 宽度。
-- **长值必须能换行**：DNS/订阅 URL、节点名、错误信息都是超长无空格串。一律 `overflow-wrap: anywhere` + `word-break: break-word`，不要给它们 `white-space: nowrap`。
-- **表格**：宽表放 `.table-wrap`（WebUI）或 `overflow-x:auto` 容器；低优先级列加 `c-opt`，WebUI 在 ≤560px 会自动隐藏。别让 9 列 nowrap 在手机上互相挤成省略号。
-- **按钮不许被压缩**：`flex: 0 0 auto` + `white-space: nowrap`。否则手机上一个「查询」会被挤成两行，配 `border-radius: var(--radius-pill)` 直接变蓝色圆圈。
-- **表单行**：手机上一律标题在上、控件在下、控件占满整行（`#cbi-flclash .cbi-value` 已处理，新加的容器沿用同一套类名）。
-- **颜色/圆角/间距**用主题变量（`var(--primary)`、`var(--radius-card)`…），不要硬编码色值，否则亮暗主题切换会翻车。
-- **WebUI 无框架**：视图是字符串模板 + 原生 DOM，事件用 `ui.$` 取节点后 `addEventListener`；不要引入第三方库。
+- **样式作用域**：LuCI 样式写进 `flclash.css`，选择器优先锚定 `#cbi-flclash`（`form.Map` 容器 id），避免污染其他 LuCI 页面。
+- **响应式断点**：LuCI 使用 `@media (max-width: 760px)` / `420px`；WebUI 使用 `859` / `620` / `560` / `380`。改完优先在 `360–400px` 手机视口核验。
+- **长字符串必须折行**：DNS/订阅 URL、节点名、错误信息均可能无空格，一律使用 `overflow-wrap: anywhere` + `word-break: break-word`，禁止 `white-space: nowrap`。
+- **宽表处理**：放进 `.table-wrap`（WebUI）或 `overflow-x: auto` 容器；低优先级列加 `c-opt`（WebUI ≤560px 自动隐藏），避免窄屏挤压成省略号。
+- **按钮防挤压**：设置 `flex: 0 0 auto` + `white-space: nowrap`，防止手机端文字折行把胶囊按钮压成圆点。
+- **表单行**：手机端统一标题在上、控件在下且占满整行（沿用 `#cbi-flclash .cbi-value` 结构）。
+- **主题变量**：颜色、圆角、间距统一使用主题变量（如 `var(--primary)`、`var(--radius-card)`），禁止硬编码色值以兼容亮暗主题。
+- **WebUI 无框架**：使用字符串模板 + 原生 DOM，事件通过 `ui.$` 绑定 `addEventListener`，不要引入第三方前端库。
 
-## 6. i18n
+## 7. i18n
 
-- LuCI 字符串用 `_()` 包住；`po/zh_Hans/*.po` 是中文翻译源，新增/修改字符串请同步（`po/templates` 是模板）。
-- 现状中文直写与英文 `_()` 混用，跟紧上下文风格即可，但**同一个页面内保持一致**。
+- LuCI 新增/修改英文文案需用 `_()` 包裹，并同步更新 `luci-app-flclash/po/zh_Hans/flclash.po`（模板在 `po/templates/flclash.pot`）。
+- 同一视图内保持语言风格一致；若本机装有 `po2lmo`，可同步生成 `luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo`（CI 在无 `po2lmo` 时会直接打包仓库内预编译的 `.lmo`）。
 
-## 7. 真机验证
+## 8. 真机验证
 
-1. CI 产物是 `luci-app-flclash_<ver>_<arch>_<distro>.apk|ipk`，从 Release 下载并校验 `sha256sums.txt`。
-2. 安装（apk 设备，同版本重装要加 `--force-overwrite`）：
+1. 从 Release 下载对应架构与固件格式的包（`.apk` 或 `.ipk`），核对 `sha256sums.txt`。
+2. 设备安装（`apk` 同版本重装需 `--force-overwrite`）：
 
 ```sh
 apk add --allow-untrusted --force-overwrite /tmp/luci-app-flclash_*.apk
 /etc/init.d/flclash restart
 ```
 
-3. 浏览器强刷（`Ctrl/Cmd+Shift+R`）后再看 WebUI，避免旧缓存误导排查。
-4. 看运行日志：`logread | grep -E "flclash|sing-box"`；nft 规则：`nft list chain inet fw4 input`。
+3. 浏览器强刷（`Ctrl/Cmd+Shift+R`）后验证 LuCI 与 WebUI。
+4. 常用排查命令：
+   - 运行日志：`logread | grep -E "flclash|sing-box"`
+   - 防火墙规则：`nft list chain inet fw4 input`、`nft list table inet flclash`
 
-## 8. 安全
+## 9. 安全与提交规范
 
-- `api.secret`、WebUI 登录密钥、任何 token **不得进仓库**，CI 有 gitleaks 兜底。
-- 提 issue/PR 时贴日志前先脱敏：订阅地址、节点密码、公网 IP、设备序列号。
-- 不要为了「跑通」而关掉证书校验或者临时开 `--allow-untrusted` 之外的降级开关。
-
-## 9. 提交规范
-
-- 前缀：`feat:` / `fix:` / `ui:` / `style:` / `chore:` / `docs:`，一次提交只做一件事。
-- 说明写清「为什么」，代码注释写清「这行为什么不能删」——本项目里大量注释都在记录踩过的坑，别随意精简。
-- 改 UI 的 PR 附手机（≈390px）与桌面（≥1280px）截图，能省掉一轮 review 往返。
+- **严禁入库**：`api.secret`、WebUI 登录密钥、订阅 URL 中的 token 及任何私有凭证不得提交到仓库（CI 配有 `gitleaks` 检查）。
+- **日志脱敏**：贴日志前脱敏订阅地址、节点密码、公网 IP 与设备序列号；不得为图省事关闭 TLS 证书校验。
+- **提交规范**：前缀使用 `feat:` / `fix:` / `ui:` / `style:` / `chore:` / `docs:`，一次提交只做一件事；保留解释“为什么不能删”的历史注释；涉及 UI 改动时建议附手机（≈390px）与桌面（≥1280px）截图。

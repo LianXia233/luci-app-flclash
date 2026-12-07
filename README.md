@@ -4,12 +4,12 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.0-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.1-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
 
-[功能](#功能) · [2.1 变更](#21-变更sing-box-深度优化) · [2.0 变更](#20-变更) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
+[功能](#功能) · [2.2 变更](#22-变更原生-dns-引擎) · [2.1 变更](#21-变更sing-box-深度优化) · [2.0 变更](#20-变更) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
 
 </div>
 
@@ -21,7 +21,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 订阅只需导入一次。后端把订阅归一为 Clash `config.yaml`（仅作中间格式），再结构化转换为 sing-box 原生 JSON（节点、组、规则、DNS、TUN、LAN DNS 入站）。生成结果在应用与启动前都过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
 
-## 22 变更（原生 DNS 引擎）
+## 2.2 变更（原生 DNS 引擎）
 
 2.2 把插件内所有 DNS 处理收敛到 `flclash-api` 里的一个新模块 `dnsengine`（Rust/Tokio）：没有独立的 DNS Guard 代码，不引入任何外部 DNS 程序，shell/ucode 只负责启动与转发。AtomDNS 的分流、上游、缓存、规则订阅与审计能力都在这个模块里重新实现。
 
@@ -37,8 +37,9 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **防火墙引用不再断链**：fw4 include 指向持久文件 `/etc/flclash/fw4-input.nft` 并纳入 `keep.d`；服务停止时只清空不删除，卸载时同步移除 `firewall.flclash` include，避免刷机/重启后“配置引用在、文件已消失”。
 - **界面合并**：原「DNS 进阶」页已删除，内核 DNS 块由「DNS 引擎」页的 UCI 设置统一生成（引擎自动写回 config.yaml 并按需重载内核），不再有第二处 DNS 配置入口。
 - **直连 DNS 上游不再被本机重定向回环**：国内 DoH/DoT（`doh.pub`、`dot.pub`、`223.5.5.5`）此前没有 `detour`，出站连接不带 `route.default_mark`，被路由器 OUTPUT 链的 `redirect to :7893` 捕获并绕回内核，表现为持续 `connection refused` / `i/o timeout`。现在所有直连上游（bootstrap / nameserver / direct-nameserver / provider resolver / nameserver-policy）统一 `detour: "DIRECT"`，携带核心 mark 被 OUTPUT 放行；走代理的国外上游保持原有 detour 不变。国内加密 DNS 可继续正常使用，无需改成明文 UDP 53。
+- **2.2.1 细节完善**：新增 `main.interrupt_connections`（默认 `1`，切换节点/分组时是否中断已有连接）；DNS 引擎 `cache_epoch` 纳入 `mixed_port`、保留 ECS 查询的 DNSSEC `DO` 位并同步 `dns-guard` 回退列表；前端资源改用 `ui-stamp` 基于内容哈希自动生成缓存戳，不再依赖手动 bump 版本号。
 
-## 21 变更（sing-box 深度优化）
+## 2.1 变更（sing-box 深度优化）
 
 2.1 不改架构，只把发给内核的那份 JSON 按 1.15 的真实语义重写了一遍。全部变化都有 `sing-box check`（真机二进制 1.15.0-alpha13）在 CI 里把关。
 
@@ -55,7 +56,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **每个 bootstrap 显式 `strategy`**：DoH 主机名在纯 IPv4 线路上解析出 AAAA 会让整台上游不可达，现在所有 `domain_resolver` 都带上了与全局一致的策略。
 - **CI 增加真机校验**：`rust-tests` 会下载与依赖同版本的 sing-box，把四种形态（fake-ip、fake-ip + 规则集、redir-host 回退链、TUN）的转换结果交给 `sing-box check`，并用同一个二进制现场编译 `.srs` 来验证 `rule_set` 引用。
 
-## 20 变更
+## 2.0 变更
 
 **破坏性变更**，升级前请阅读：
 
@@ -68,11 +69,12 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 ## 功能
 
+- **HTML5 WebUI**（`:9098/flclash/`，与 LuCI 共享同一后端）：主导航包含 **仪表盘 / 代理 / 配置 / 连接 / 工具**，工具页内含 **DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制** 子视图。
 - **原生 LuCI 应用**（Client-side MVC，五视图）：
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。
-  - **高级设置**：`mixin.yaml` 深合并、DNS 引擎（含内核 DNS 进阶）、规则列表检索、快照备份（创建/恢复/删除/上传）、运行时调优（GOMEMLIMIT / GOGC）。
+  - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成）、**配置混入**（`mixin.yaml` 深合并）、**规则与提供者**（规则列表检索与更新）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、结构化实时日志、免密跳转 Dashboard/WebUI。
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底。
@@ -182,13 +184,16 @@ opkg install ./luci-app-flclash_*.ipk
 
 ## 配置项
 
-`/etc/config/flclash`，六个 section：`main` / `proxy` / `dns` / `api` / `webui` / `update`。常用键：
+`/etc/config/flclash`，七个 section：`main` / `probe` / `proxy` / `dns` / `api` / `webui` / `update`。常用键：
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `main.enabled` | `0` | 是否自启核心 |
 | `main.mode` | `rule` | rule / global / direct（转换期烘焙进路由表） |
 | `main.mixed_port` | `7892` | 混合代理端口 |
+| `main.interrupt_connections` | `1` | 切换节点/分组时是否中断已有连接 |
+| `probe.concurrency` | `8` | 异步探针并发数（默认 8，最大 16） |
+| `probe.timeout_ms` | `5000` | 探针默认超时（毫秒） |
 | `proxy.mode` | `off` | off / redirect / tproxy / tun |
 | `proxy.port_mode` | `all` | all / common / custom |
 | `proxy.port_list` | – | `custom` 时的端口列表 |
@@ -200,25 +205,63 @@ opkg install ./luci-app-flclash_*.ipk
 | `dns.guard_port` | `1055` | 原生 DNS 引擎监听端口 |
 | `dns.engine_mode` | `compat` | compat / safe |
 | `dns.foreign_via` | `core` | core（经 sing-box DNS）/ direct（直连 foreign_dns） |
+| `dns.rule_preset` | `loyalsoldier` | none / loyalsoldier / full（规则源预设） |
+| `dns.rule_update_hours` | `12` | 在线 DNS 规则自动更新间隔（小时） |
 | `dns.cache_size` | `20000` | 缓存条数 |
 | `dns.cache_lazy_ttl` | `604800` | 乐观缓存时长（秒） |
+| `dns.block_qtypes` | `1` | 屏蔽非主流/冗余查询类型 |
+| `dns.block_aaaa` | `0` | 屏蔽 AAAA 记录 |
 | `dns.block_ads` | `0` | 广告规则源开关 |
 | `dns.prefer_v4` | `0` | 有 A 记录时不返回 AAAA |
 | `dns.ecs` | – | 国外查询的 EDNS Client Subnet |
 | `api.require_secret` | `1` | 缺失/过短 secret 时拒绝启动 API |
+| `webui.wan_access` | `0` | 是否允许 WAN 侧访问 WebUI/API |
+| `update.geo_auto_update` | `1` | Geo/.srs 自动更新开关 |
+| `update.geo_update_hours` | `24` | Geo/.srs 自动更新间隔（小时） |
 
 ## API 总览
 
 `flclash-api` 在 `9098` 暴露 `/flclash/api/*`（REST + WebSocket），LuCI 的 rpcd 对象只做校验与转发。核心端点：
 
 ```text
-GET  /status /core /health /runtime /versions /logs
-POST /service /apply /config /dns/flush
-GET  /profiles  POST /profiles/import /profiles/import-local /profiles/apply
-GET  /proxies   POST /proxies/{group}/select /proxies/{name}/delay
-GET  /rules /connections /traffic
-POST /system/geo        # 只更新 Geo/.srs；内核随 feed 升级
-GET  /acl  POST /acl
+# 公开 / 实时
+GET  /version                    # 核心与后端版本（免鉴权）
+GET  /ws                         # WebSocket 实时订阅（支持 token/header 鉴权）
+
+# 状态、服务与配置
+GET  /status /core /core/capabilities /memory /system/proxy /diagnostics /ws/stats
+POST /service/{action} /ipinfo/refresh
+GET  /config                     PUT/PATCH /config     POST /config/validate
+GET  /mixin                      PUT/PATCH /mixin
+GET  /client/allow-insecure      PUT /client/allow-insecure
+GET  /tasks /tasks/{id}
+
+# 透明代理与 ACL
+GET  /proxy                      PUT /proxy/mode     POST /proxy/{action}
+GET  /proxy/acl                  PUT /proxy/acl
+
+# 订阅与配置
+GET  /profiles                   POST /profiles/import /profiles/import-local /profiles/update-all
+POST /profiles/{id}/apply /profiles/{id}/update
+PATCH/PUT/DELETE /profiles/{id}  GET/PUT /profiles/{id}/raw
+
+# 代理组、测速与探针
+GET  /proxies                    POST /proxies/select /proxies/delay /proxies/group-delay
+GET  /probe/capabilities         POST /probe/batch /probe/cancel /probe/direct
+
+# 规则、连接与日志
+GET  /rules /providers/proxies /providers/rules
+POST /providers/proxies/{name}/update /providers/rules/{name}/update
+GET  /connections                DELETE /connections/{id}
+GET  /logs /logs/raw             POST /logs/clear
+
+# 备份与 Geo
+GET/POST /backup                 GET /backup/download/{name}  DELETE /backup/{name}
+POST /backup/restore /backup/upload
+GET/POST/PUT /system/geo         # 只更新/配置 Geo/.srs；内核随 feed 升级
+
+# DNS 与原生 DNS 引擎
+GET  /dns/config /dns/resolve /dns/queries     POST /dns/flush
 GET  /dns/engine                 # 引擎状态、缓存、上游、规则、审计计数
 GET  /dns/engine/queries         # 查询审计环（limit/q）
 POST /dns/engine/flush           # 清空缓存
@@ -244,7 +287,11 @@ CI 的 `rust-tests` 作业会下载与依赖同版本的 sing-box 二进制，�
 
 ```sh
 cd flclash-api && cargo test --locked
-for f in ../luci-app-flclash/root/www/flclash/js/**/*.js; do node --check "$f"; done
+for f in ../luci-app-flclash/root/www/flclash/js/*.js \
+         ../luci-app-flclash/root/www/flclash/js/views/*.js \
+         ../luci-app-flclash/htdocs/luci-static/resources/view/flclash/*.js; do
+  node --check "$f"
+done
 sh -n ../luci-app-flclash/root/etc/init.d/flclash
 ```
 
