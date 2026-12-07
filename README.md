@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.1.0-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.0-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -20,6 +20,22 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 **2.0 起只支持 sing-box**，且内核不再随包附带：`sing-box` 是 feed 里的软件包（`+sing-box`，`>= 1.15.0-alpha13`），由固件的包管理器安装与升级。插件只负责生成配置、接管数据面、提供界面。
 
 订阅只需导入一次。后端把订阅归一为 Clash `config.yaml`（仅作中间格式），再结构化转换为 sing-box 原生 JSON（节点、组、规则、DNS、TUN、LAN DNS 入站）。生成结果在应用与启动前都过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
+
+## 22 变更（原生 DNS 引擎）
+
+2.2 把插件内所有 DNS 处理收敛到 `flclash-api` 里的一个新模块 `dnsengine`（Rust/Tokio）：没有独立的 DNS Guard 代码，不引入任何外部 DNS 程序，shell/ucode 只负责启动与转发。AtomDNS 的分流、上游、缓存、规则订阅与审计能力都在这个模块里重新实现。
+
+- **单一前端**：dnsmasq 仍指向 `:1055`，由引擎应答；UDP/TCP 双栈监听，只服务 LAN/回环来源。
+- **分流**：直接解析 sing-box `.srs`，加载 `geosite-cn.srs` 与 `geoip-cn.srs`；`compat` 模式先问国内，答案无地址或全部为非 CN 地址时改走国外，`safe` 模式列表外直接走国外；学习结果按 TTL 记忆。
+- **上游**：`udp://` / `tcp://` / `tls://` / `https://`（保留 DoH 路径），主机名经 bootstrap 解析后固定地址，避免 dnsmasq 回环；同组并发赛跑，按批次故障转移。`foreign_via=core` 时优先走 sing-box DNS（保留代理分流，Fake-IP 已禁用），核心故障后自动回退到 `foreign_dns`。
+- **缓存**：TTL 缓存 + 过期先答后刷新（optimistic），容量与懒缓存时长可调；核心 DNS 掉线时自动清空，避免旧应答残留。
+- **规则**：Clash 文本/YAML、v2ray `domain:/full:/keyword:/regexp:`、hosts、AdGuard `||…^`、sing-box SRS 在线订阅；四类源（国内/国外/屏蔽/广告）+ 自定义 `/etc/flclash/dns-rules.conf`。内置 Loyalsoldier Surge 规则的两套预设（默认「国内+国外」、「再加屏蔽」），留空类别自动填充；支持手动“更新规则”与按小时自动更新。
+- **观测**：查询审计环（客户端、命中规则、实际上游、延迟、应答、缓存/旧缓存）、上游成功率与平均延迟、缓存命中率、规则计数；LuCI「DNS 引擎」页与 HTML5 WebUI 同名页面都可查看、清缓存、重载、更新规则、手动解析。
+- **ECS / IPv4 优先 / AAAA·类型屏蔽 / 广告屏蔽** 均在 UCI、LuCI、WebUI 可调，约 2 秒热生效，无需重启服务。默认使用 Redir-Host（不使用 Fake-IP）。
+- **代理开关自动收敛**：代理开启时 dnsmasq 只指向引擎，客户端 DNS 全部由引擎处理，代理域名再交给核心 `:1053`；关闭代理时 drop-in、nft 表与策略路由自动移除，dnsmasq 回到原生上游，LAN 解析不中断。
+- **UDP/TCP 53 统一劫持**：LAN 的 UDP/53 与 TCP/53（含 IPv6 与 ACL 名单）都重定向到引擎，硬编码解析器的 TCP DNS 不再绕过缓存/规则/审计。
+- **防火墙引用不再断链**：fw4 include 指向持久文件 `/etc/flclash/fw4-input.nft` 并纳入 `keep.d`；服务停止时只清空不删除，卸载时同步移除 `firewall.flclash` include，避免刷机/重启后“配置引用在、文件已消失”。
+- **界面合并**：原「DNS 进阶」页已删除，内核 DNS 块由「DNS 引擎」页的 UCI 设置统一生成（引擎自动写回 config.yaml 并按需重载内核），不再有第二处 DNS 配置入口。
 
 ## 21 变更（sing-box 深度优化）
 
@@ -55,11 +71,11 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。
-  - **高级设置**：`mixin.yaml` 深合并、DNS 进阶、规则列表检索、快照备份（创建/恢复/删除/上传）、运行时调优（GOMEMLIMIT / GOGC）。
+  - **高级设置**：`mixin.yaml` 深合并、DNS 引擎（含内核 DNS 进阶）、规则列表检索、快照备份（创建/恢复/删除/上传）、运行时调优（GOMEMLIMIT / GOGC）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、结构化实时日志、免密跳转 Dashboard/WebUI。
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
-- **DNS 两层兜底**：dnsmasq 指向上游 Guard（`:1055`），Guard 转发给核心（`:1053`），核心未启动或返回 SERVFAIL/REFUSED 时回退到原生上游；dnsmasq 另留 `strict-order` 原生上游作为第二层。
-- **节点地址解析**：优先用订阅自带的 `proxy-server-nameserver`（DoH）解析 A/AAAA 并对结果做 TCP 探活，按 `server_port` 改写 sing-box JSON；不写 fake-ip，不复用其它订阅学到的地址。
+- **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底。
+- **节点地址解析**：订阅自带的 `proxy-server-nameserver` 只用于解析**当前订阅**的节点域名，直连、不经代理，避免“解析节点依赖节点”的循环；端点主机名由国内 DNS 引导。订阅未提供时使用国内/直连 DNS 兜底，且绝不借用其它订阅的解析器或缓存。
 - **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/1053/1055/9098`，WebUI/API 的 WAN 开关独立控制。
 - **`sysupgrade` 保留**：订阅、mixin、`api.secret`、UCI 与 Geo 规则集跨升级保留。
 
@@ -110,7 +126,7 @@ opkg install ./luci-app-flclash_*.ipk
                                         └─ flclash-api（Rust/Tokio）
                                               ├─► 127.0.0.1:9097 sing-box clash_api
                                               ├─► Rust rules engine（nft / 策略路由 / fw4 include）
-                                              └─► Rust DNS Guard（:1055 → :1053 / 原生上游）
+                                              └─► Rust DNS engine（:1055 → 国内 DoH / 核心 :1053 / 国外 DoH）
 
 浏览器 ─► http://<IP>:9098/flclash/    静态 WebUI（与 LuCI 共享同一后端）
 ```
@@ -121,7 +137,7 @@ opkg install ./luci-app-flclash_*.ipk
 | Rust 后端 | `/usr/bin/flclash-api` | REST + WS + 静态 WebUI + 原生 HTTPS（rustls/webpki-roots） |
 | procd 服务 | `/etc/init.d/flclash` | `core` / `api` / `converge` |
 | 规则/DNS 引擎 | `flclash-api --rules` | 三态收敛、ACL、DNS 接管、offload 守护、残留清理 |
-| DNS Guard | `flclash-api` 内置 | `:1055` → `:1053`，失败回退原生上游 |
+| DNS 引擎 | `flclash-api` 内置 `dnsengine` | `:1055` UDP/TCP；分流、缓存、规则、审计、故障转移 |
 | 环境预检 | `flclash-api --rules preflight` | kmod / TUN / IPv6 / CA / 时钟 → `/var/run/flclash/preflight.env` |
 | LuCI | `htdocs/…`、`root/usr/share/{luci,rpcd}` | 原生多视图 + ACL + ubus |
 | WebUI | `/www/flclash/` | HTML5 |
@@ -136,7 +152,7 @@ opkg install ./luci-app-flclash_*.ipk
 | `7893` | `*` | REDIRECT TCP |
 | `7894` | `*` | TPROXY TCP/UDP |
 | `1053` | `*` | 内核 DNS |
-| `1055` | `*` | DNS Guard（dnsmasq 唯一上游） |
+| `1055` | `*` | 原生 DNS 引擎（dnsmasq 唯一上游） |
 | `9098` | `0.0.0.0` | `/flclash/api` + `/flclash/` |
 
 接管时 `allow-lan` 被强制为 `true`（REDIRECT 的目的地址是接口地址），因此 WAN 侧必须由 fw4 include 收口。
@@ -159,7 +175,7 @@ opkg install ./luci-app-flclash_*.ipk
 关键点：
 
 - **`bypass` 是内核级排除**。它只在 Linux + `auto_redirect` 下生效，命中时包根本不进 sing-box 用户态，等价于 nft 的 `accept`，但省掉一次内核/用户态拷贝。在 REDIRECT/TPROXY 下没有 `auto_redirect`，规则被内核跳过，由 nft 决定。
-- **端口策略默认 `all`**，与 1.x 行为一致；`common` 只放行 80/443/8080/8443，并把 `port_list` 之外的端口在预匹配阶段排除。`53` 不进 `common`：filter/mangle 优先级高于 nat，劫持 53 会抢在 DNS Guard 之前；`22` 由 SSH 豁免单独处理。
+- **端口策略默认 `all`**，与 1.x 行为一致；`common` 只放行 80/443/8080/8443，并把 `port_list` 之外的端口在预匹配阶段排除。`53` 不进 `common`：filter/mangle 优先级高于 nat，劫持 53 会抢在 DNS 引擎之前；`22` 由 SSH 豁免单独处理。
 - **失败即回滚**：`apply_plan` 先 `nft -c` 干跑，再落表；TPROXY 的 `fwmark` 规则加不上则整体回退（否则表现成完全断网）；nft 落表失败会同步做 `dns_off`，不留指向死监听器的劫持。
 - **归属判定**：清理只删自己的 `table inet flclash`，且在其他内核（`table 2022`/`Meta`/`inet sing-box`）存在时只做增量更新，不误杀别人的规则。
 
@@ -180,7 +196,14 @@ opkg install ./luci-app-flclash_*.ipk
 | `proxy.acl_mode` | `all` | all / allow / block（两种数据面都生效） |
 | `proxy.local_takeover` | `1` | 路由器自身 TCP 出站接管 |
 | `proxy.auto_disable_offload` | `1` | 接管期间关闭硬件卸载并按快照还原 |
-| `dns.guard_port` | `1055` | DNS Guard 端口 |
+| `dns.guard_port` | `1055` | 原生 DNS 引擎监听端口 |
+| `dns.engine_mode` | `compat` | compat / safe |
+| `dns.foreign_via` | `core` | core（经 sing-box DNS）/ direct（直连 foreign_dns） |
+| `dns.cache_size` | `20000` | 缓存条数 |
+| `dns.cache_lazy_ttl` | `604800` | 乐观缓存时长（秒） |
+| `dns.block_ads` | `0` | 广告规则源开关 |
+| `dns.prefer_v4` | `0` | 有 A 记录时不返回 AAAA |
+| `dns.ecs` | – | 国外查询的 EDNS Client Subnet |
 | `api.require_secret` | `1` | 缺失/过短 secret 时拒绝启动 API |
 
 ## API 总览
@@ -195,6 +218,13 @@ GET  /proxies   POST /proxies/{group}/select /proxies/{name}/delay
 GET  /rules /connections /traffic
 POST /system/geo        # 只更新 Geo/.srs；内核随 feed 升级
 GET  /acl  POST /acl
+GET  /dns/engine                 # 引擎状态、缓存、上游、规则、审计计数
+GET  /dns/engine/queries         # 查询审计环（limit/q）
+POST /dns/engine/flush           # 清空缓存
+POST /dns/engine/reload          # 重载 UCI/规则
+POST /dns/engine/rules/update    # 立即拉取在线规则源
+POST /dns/engine/config          # WebUI 可调项写回 UCI
+GET  /dns/engine/resolve         # 经引擎手动解析
 ```
 
 `/core` 只报告状态（`source=feed`、`singbox_version`、`version_ok`）；2.0 起**没有** `/core/switch` 与 `/core/update`，请求会得到 404。
@@ -222,7 +252,7 @@ sh -n ../luci-app-flclash/root/etc/init.d/flclash
 - **架构**：`aarch64_cortex-a53`、`x86_64`（CI 覆盖 ImmortalWrt 25.12/SNAPSHOT、OpenWrt 25.12/24.10/23.05）。
 - **内核**：只支持 sing-box ≥ 1.15.0-alpha13（feed 包）。mihomo 配置不再能直接运行，导入的 Clash 订阅会转换为 sing-box 文档。
 - **TUN 协议栈不可选**：1.15 内置单一协议栈，`stack` 弃用、1.17 删除；插件不再输出该键，UI 也不再提供选择（`gvisor`/`system` 的差异在这个版本已无意义）。
-- **fake-ip 下 IP 规则退化为域名规则**：合成地址永不匹配 `ip_cidr`，所以 `GEOIP,CN` 会被落到 `geosite-cn`；自定义 `IP-CIDR` 规则同样无法命中，需要域名/规则集表达。
+- **Fake-IP 已禁用**：内核固定 Redir-Host，避免核心重启/下游缓存导致合成地址残留；域名分流由引擎与 sniffer 完成。
 - **`runtimeMode` 不可切换**：sing-box 的 clash_api 没有 global/direct 运行期开关，`main.mode` 在转换时烘焙；改模式需要重新应用配置。
 - **本机 UDP 未接管**：`output_tcp` 只处理路由器自身 TCP；本机发出的 QUIC/UDP 走直连。下挂设备的 UDP 由 `prerouting_udp` 接管。
 - **不提供内核在线更新**：内核由包管理器负责，插件只做版本门槛检查。
@@ -240,6 +270,6 @@ luci-app-flclash/
     ├── usr/libexec/flclash/     # proxy-rules / converge / preflight / service-core
     ├── usr/share/{luci,rpcd}
     └── www/flclash/             # HTML5 WebUI
-flclash-api/                     # Rust 后端 + 规则/DNS 引擎 + 转换器
+flclash-api/                     # Rust 后端 + dnsengine + 规则引擎 + 转换器
 docs/                            # 截图与探针引擎说明
 ```
