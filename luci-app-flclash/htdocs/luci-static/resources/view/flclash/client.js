@@ -440,6 +440,32 @@ return view.extend({
 			applyCoreToggle(!!(ev && ev.target && ev.target.checked));
 		};
 
+		/* 紧跟内核开关的“启用代理”：打开即接管局域网流量，并把接管模式从 off
+		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
+		 * 关闭时把模式退回 off，nft 规则随状态机一起下线。
+		 * 这是虚拟选项（UCI 里没有对应键），写入逻辑自己落到 proxy 段。
+		 * 绝不写 main.enabled：内核开关是独立表单项，回写 1 会在 uci.save()
+		 * 阶段覆盖用户刚关闭的内核状态。 */
+		o = s.taboption('service', form.Flag, '_enable_proxy', _('启用代理'),
+			_('开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。'));
+		o.default = '0';
+		o.rmempty = false;
+		o.cfgvalue = function () {
+			return uci.get('flclash', 'proxy', 'enabled') === '1' ? '1' : '0';
+		};
+		o.write = function (section_id, value) {
+			const on = (value === '1' || value === 'on' || value === 'true' || value === true);
+			uci.set('flclash', 'proxy', 'enabled', on ? '1' : '0');
+			if (on) {
+				const mode = uci.get('flclash', 'proxy', 'mode');
+				if (!mode || mode === 'off')
+					uci.set('flclash', 'proxy', 'mode', 'redirect');
+			}
+			else {
+				uci.set('flclash', 'proxy', 'mode', 'off');
+			}
+		};
+
 		/* Runtime-only control, deliberately a DummyValue: the selection lives
 		 * in the core, not in UCI, so it must never be stageable for Save &
 		 * Apply. It sits right below the on/off switch because that is where
