@@ -278,6 +278,19 @@ function renderMixinPanel() {
 /* ----------------------------------------------------------- Rules panel */
 
 function renderRulesPanel() {
+	const controller = this;
+	const geoBody = E('tbody');
+	const geoTable = E('table', { 'class': 'table flclash-table' }, [
+		E('tr', { 'class': 'tr table-titles' }, [
+			E('th', { 'class': 'th flclash-col-mid' }, _('Geo Rule-Set')),
+			E('th', { 'class': 'th flclash-col-narrow' }, _('Status')),
+			E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
+			E('th', { 'class': 'th' }, _('Updated'))
+		]),
+		geoBody
+	]);
+	const geoStateLabel = E('span', { 'class': 'cbi-section-descr' }, '—');
+
 	const body = E('tbody');
 	const table = E('table', { 'class': 'table flclash-table' }, [
 		E('tr', { 'class': 'tr table-titles' }, [
@@ -292,7 +305,26 @@ function renderRulesPanel() {
 	]);
 	const rulesBody = E('tbody');
 	const search = E('input', { 'class': 'cbi-input-text', 'placeholder': _('Filter rules'), 'style': 'min-width:14rem' });
-	const controller = this;
+
+	function paintGeo(geo) {
+		const files = (geo && geo.files) || [];
+		const stateText = geo && geo.state ? geo.state : 'idle';
+		const autoText = (geo && geo.autoUpdate !== false)
+			? _('Auto update every %d h').format((geo && geo.updateHours) || 24)
+			: _('Auto update off');
+		dom.content(geoStateLabel, '%s · %s'.format(autoText, stateText));
+		const rows = files.map((file) => E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td' }, E('code', {}, file.name || '')),
+			E('td', { 'class': 'td' }, file.exists
+				? E('span', { 'class': 'label success' }, _('Ready'))
+				: E('span', { 'class': 'label warning' }, _('Missing'))),
+			E('td', { 'class': 'td' }, file.bytes ? fc.fmtBytes(file.bytes) : '—'),
+			E('td', { 'class': 'td' }, file.updated ? fc.fmtDate(file.updated) : '—')
+		]));
+		dom.content(geoBody, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
+			E('td', { 'class': 'td flclash-empty', 'colspan': 4 }, _('No Geo rule-set data.'))
+		]) ]);
+	}
 
 	function paintProviders(providers) {
 		const rows = (providers || []).map((provider) => E('tr', { 'class': 'tr' }, [
@@ -342,11 +374,13 @@ function renderRulesPanel() {
 
 	function refresh() {
 		return Promise.all([
+			L.resolveDefault(fc.geoStatus(), {}),
 			L.resolveDefault(fc.ruleProviders(), {}),
 			L.resolveDefault(fc.rules(), {})
 		]).then((res) => {
-			paintProviders((res[0] && res[0].providers) || []);
-			cachedRules = (res[1] && res[1].rules) || [];
+			paintGeo(res[0] || {});
+			paintProviders((res[1] && res[1].providers) || []);
+			cachedRules = (res[2] && res[2].rules) || [];
 			paintRules(cachedRules, search.value.trim().toLowerCase());
 		});
 	}
@@ -364,6 +398,30 @@ function renderRulesPanel() {
 	refresh();
 
 	return E('div', { 'class': 'cbi-map' }, [
+		E('div', { 'class': 'cbi-section' }, [
+			E('div', { 'class': 'flclash-toolbar' }, [
+				E('h3', { 'style': 'margin:0' }, _('GeoIP / GeoSite (.srs)')),
+				geoStateLabel,
+				E('span', { 'class': 'flclash-fill' }),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(controller, () =>
+						fc.run(fc.updateDnsEngineRules, {}, 120000)
+							.then(() => fc.notifyOk(_('DNS rule update started.')))
+							.catch(fc.notifyError))
+				}, [ _('Update DNS rules') ]),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(controller, () =>
+						fc.run(fc.updateGeo, {}, 300000)
+							.then(() => { fc.notifyOk(_('Geo rule sets updated.')); return refresh(); })
+							.catch(fc.notifyError))
+				}, [ _('Update Geo/.srs') ])
+			]),
+			geoTable
+		]),
 		E('div', { 'class': 'cbi-section' }, [ table ]),
 		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:14px' }, [
 			E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Rules')),
@@ -537,6 +595,21 @@ return view.extend({
 		o.datatype = 'range(10,200)';
 		o.rmempty = true;
 
+		o = s.taboption('runtime', form.SectionValue, '_runtime_proxy', form.NamedSection, 'proxy', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Value, 'dns_port', _('Core DNS port'),
+			_('sing-box internal DNS listener port (default 1053).'));
+		so.datatype = 'port';
+		so.placeholder = '1053';
+		so.rmempty = true;
+
+		so = ss.option(form.Value, 'routing_mark', _('Routing mark'),
+			_('Netfilter / TPROXY fwmark (default 333).'));
+		so.datatype = 'uinteger';
+		so.placeholder = '333';
+		so.rmempty = true;
+
 		// No TUN stack selector: sing-box 1.15 replaced the gvisor/system
 		// stacks with one built-in stack and 1.17 removes the option, so the
 		// only honest UI is none.
@@ -593,6 +666,12 @@ return view.extend({
 			_('core: resolve proxied names through sing-box DNS so fake-ip and proxy rules apply. direct: use the foreign DNS list.'));
 		so.value('core', _('sing-box core (fake-ip/proxy)'));
 		so.value('direct', _('Foreign DNS list'));
+
+		so = ss.option(form.Value, 'guard_port', _('DNS engine listen port'),
+			_('UDP/TCP port dnsmasq forwards to (default 1055).'));
+		so.datatype = 'port';
+		so.placeholder = '1055';
+		so.rmempty = true;
 
 		so = ss.option(form.Value, 'cache_size', _('Cache entries'),
 			_('Maximum cached answers. Each entry is roughly 200-400 bytes.'));
@@ -690,6 +769,25 @@ return view.extend({
 
 		o = s.taboption('mixin', form.DummyValue, '_mixin');
 		o.render = L.bind(renderMixinPanel, this);
+
+		o = s.taboption('rules', form.SectionValue, '_geo_update_cfg', form.NamedSection, 'update', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Flag, 'geo_auto_update', _('Auto-update GeoIP / GeoSite (.srs)'),
+			_('Periodically refresh geoip-cn.srs and geosite-cn.srs in the background.'));
+		so.default = '1';
+		so.rmempty = false;
+
+		so = ss.option(form.Value, 'geo_update_hours', _('Geo refresh interval (hours)'));
+		so.datatype = 'range(1,168)';
+		so.placeholder = '24';
+		so.depends('geo_auto_update', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.Value, 'geo_mirror', _('Geo download mirror prefix'),
+			_('Optional prefix such as https://ghproxy.example/; leave empty to use built-in mirrors.'));
+		so.placeholder = 'https://ghproxy.example/';
+		so.rmempty = true;
 
 		o = s.taboption('rules', form.DummyValue, '_rules');
 		o.render = L.bind(renderRulesPanel, this);

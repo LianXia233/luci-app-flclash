@@ -159,3 +159,6 @@ config flclash 'update'
 	# Optional asset mirror prefix, e.g. https://ghproxy.example/
 	option mirror ''
 	option auto_check '0'
+	option geo_auto_update '1'
+	option geo_update_hours '24'
+	option geo_mirror ''

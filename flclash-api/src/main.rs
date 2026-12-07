@@ -454,7 +454,7 @@ async fn main() {
             "/providers/rules/{name}/update",
             post(api::rule_provider_update),
         )
-        .route("/system/geo", post(api::geo_update))
+        .route("/system/geo", get(api::geo_status).post(api::geo_update).put(api::geo_config))
         .route("/core", get(api::core_info))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));
 

@@ -14,7 +14,7 @@
 					"get_dns_config", "query_dns", "list_dns_queries",
 					"get_dns_engine", "dns_engine_queries", "resolve_dns_engine",
 					"list_snapshots", "get_mixin", "get_task",
-					"get_update_status", "get_secret_meta"
+					"get_update_status", "get_geo_status", "get_secret_meta"
 				]
 			},
 			"uci": [ "flclash" ],

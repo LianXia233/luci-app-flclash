@@ -1514,6 +1514,8 @@ impl Engine {
                 "cache_lazy_ttl": settings.cache_lazy_secs,
                 "concurrent": settings.concurrent,
                 "timeout_ms": settings.timeout_ms,
+                "learn_ttl": settings.learn_ttl_secs,
+                "guard_port": settings.listen.port(),
                 "rule_update_hours": settings.rule_update_hours,
             },
             "cache": self.cache.snapshot(),

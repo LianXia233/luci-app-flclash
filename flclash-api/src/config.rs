@@ -371,6 +371,23 @@ pub async fn save_config(
                 }
             }
         }
+        let mut main_touched = false;
+        if let Some(v) = parse_bool(patch, "interruptConnections") {
+            let _ = uci_set_key("flclash.main.interrupt_connections", if v { "1" } else { "0" });
+            main_touched = true;
+        }
+        if let Some(v) = parse_str(patch, "memLimit") {
+            let _ = uci_set_key("flclash.main.mem_limit", v.trim());
+            main_touched = true;
+        }
+        if let Some(v) = parse_str(patch, "gcPercent") {
+            let _ = uci_set_key("flclash.main.gc_percent", v.trim());
+            main_touched = true;
+        }
+        if main_touched {
+            let _ = uci_commit_pkg("flclash");
+            invalidate_uci_cache();
+        }
         if let Err(err) = persist_dns_uci(patch) {
             if let Some(previous) = &previous {
                 let _ = write_atomic(&config_path, previous);
@@ -428,9 +445,19 @@ pub async fn save_config(
         && patch
             .as_object()
             .map(|map| {
-                ["mixedPort", "socksPort", "httpPort", "allowLan", "ipv6", "logLevel"]
-                    .iter()
-                    .any(|key| map.contains_key(*key))
+                [
+                    "mixedPort",
+                    "socksPort",
+                    "httpPort",
+                    "redirPort",
+                    "tproxyPort",
+                    "allowLan",
+                    "ipv6",
+                    "logLevel",
+                    "interruptConnections",
+                ]
+                .iter()
+                .any(|key| map.contains_key(*key))
             })
             .unwrap_or(false);
     if result.is_ok()
@@ -469,6 +496,30 @@ pub async fn save_config(
         }
         if let Some(list) = patch.get("portList") {
             uci_set_list_key("flclash.proxy.port_list", &patch_list(list))?;
+            proxy_touched = true;
+        }
+        if let Some(port) = parse_i64(patch, "redirPort") {
+            if port > 0 {
+                uci_set_key("flclash.proxy.redir_port", &port.to_string())?;
+                proxy_touched = true;
+            }
+        }
+        if let Some(port) = parse_i64(patch, "tproxyPort") {
+            if port > 0 {
+                uci_set_key("flclash.proxy.tproxy_port", &port.to_string())?;
+                proxy_touched = true;
+            }
+        }
+        if let Some(v) = parse_bool(patch, "autoDisableOffload") {
+            uci_set_key("flclash.proxy.auto_disable_offload", if v { "1" } else { "0" })?;
+            proxy_touched = true;
+        }
+        if let Some(v) = parse_bool(patch, "localTakeover") {
+            uci_set_key("flclash.proxy.local_takeover", if v { "1" } else { "0" })?;
+            proxy_touched = true;
+        }
+        if let Some(v) = parse_bool(patch, "webuiWanAccess") {
+            uci_set_key("flclash.webui.wan_access", if v { "1" } else { "0" })?;
             proxy_touched = true;
         }
         if let Some(mode) = &mode {

@@ -62,6 +62,9 @@ set_default flclash.update flclash
 set_default flclash.update.channel 'stable'
 set_default flclash.update.mirror ''
 set_default flclash.update.auto_check '0'
+set_default flclash.update.geo_auto_update '1'
+set_default flclash.update.geo_update_hours '24'
+set_default flclash.update.geo_mirror ''
 
 # Split DNS defaults (the Rust invariant reads these lists).
 if ! uci -q get flclash.dns >/dev/null 2>&1; then

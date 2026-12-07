@@ -1330,18 +1330,38 @@ pub async fn config_get(State(st): State<Arc<AppState>>) -> Response {
             }
         }
     }
+    let uci_bool = |k: &str, def: bool| -> bool {
+        let v = uci_value(k);
+        if v.is_empty() {
+            def
+        } else {
+            matches!(v.trim(), "1" | "true" | "on" | "yes")
+        }
+    };
+    let uci_u16 = |k: &str, def: u16| -> u16 {
+        uci_value(k).trim().parse::<u16>().ok().filter(|p| *p > 0).unwrap_or(def)
+    };
     ok_json(json!({
         "running": running,
         "mode": live.mode,
         "mixedPort": live.mixed_port,
         "socksPort": live.socks_port,
         "httpPort": live.port,
+        "redirPort": uci_u16("flclash.proxy.redir_port", 7893),
+        "tproxyPort": uci_u16("flclash.proxy.tproxy_port", 7894),
         "allowLan": live.allow_lan,
         "ipv6": live.ipv6,
         "tun": live.tun,
         "dnsMode": live.dns_mode,
         "logLevel": live.log_level,
         "systemProxy": proxy_enabled(),
+        "interruptConnections": uci_bool("flclash.main.interrupt_connections", true),
+        "autoDisableOffload": uci_bool("flclash.proxy.auto_disable_offload", true),
+        "localTakeover": uci_bool("flclash.proxy.local_takeover", true),
+        "memLimit": uci_value("flclash.main.mem_limit"),
+        "gcPercent": uci_value("flclash.main.gc_percent"),
+        "webuiEnabled": uci_bool("flclash.webui.enabled", true),
+        "webuiWanAccess": uci_bool("flclash.webui.wan_access", false),
     }))
 }
 
@@ -2564,6 +2584,28 @@ pub async fn rule_provider_update(
             String::from_utf8_lossy(&reply.body).trim()
         )),
         Err(err) => bad_gateway(&err),
+    }
+}
+
+pub async fn geo_status(State(st): State<Arc<AppState>>) -> Response {
+    let data_dir = std::path::PathBuf::from(&st.data_dir);
+    let info = tokio::task::spawn_blocking(move || crate::update::geo_status_json(&data_dir))
+        .await
+        .unwrap_or_else(|_| json!({}));
+    ok_json(info)
+}
+
+pub async fn geo_config(State(st): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
+    match tokio::task::spawn_blocking(move || crate::update::save_geo_config(&body)).await {
+        Ok(Ok(())) => {
+            let data_dir = std::path::PathBuf::from(&st.data_dir);
+            let info = tokio::task::spawn_blocking(move || crate::update::geo_status_json(&data_dir))
+                .await
+                .unwrap_or_else(|_| json!({}));
+            ok_json(info)
+        }
+        Ok(Err(err)) => fail_json(StatusCode::BAD_REQUEST, &err),
+        Err(err) => bad_gateway(&format!("task failed: {err}")),
     }
 }
 

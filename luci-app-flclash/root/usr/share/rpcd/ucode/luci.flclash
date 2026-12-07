@@ -1257,6 +1257,15 @@ const methods = {
 		}
 	},
 
+	get_geo_status: {
+		call: function () {
+			const res = api_get('/system/geo');
+			if (res.error)
+				return { error: res.error, api_down: res.api_down };
+			return res.data || {};
+		}
+	},
+
 	get_update_status: {
 		call: function () {
 			const ctx = uci_cursor();

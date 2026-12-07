@@ -315,6 +315,8 @@ window.FlClashAPI = (function () {
     updateRuleProvider: function (name) {
       return live('updateRuleProvider', { path: '/providers/rules/' + encodeURIComponent(name) + '/update', method: 'POST' }, {});
     },
+    geoStatus: function () { return live('geoStatus', '/system/geo'); },
+    saveGeoConfig: function (patch) { return live('saveGeoConfig', { path: '/system/geo', method: 'PUT' }, patch); },
     geoUpdate: function () { return live('geoUpdate', { path: '/system/geo', method: 'POST' }, {}); },
 
     /* ---- advanced DNS ---- */

@@ -16,7 +16,7 @@
 
     /* Generic switches are saved in one batch. Remember the value from
      * before the user's edit so a failed save can roll it back. */
-    const switchKeys = ['allowLan', 'ipv6', 'tun', 'dnsEnable'];
+    const switchKeys = ['allowLan', 'interruptConnections', 'autoDisableOffload', 'webuiWanAccess'];
     let pendingSwitch = {};
     let serviceBusy = false;
     function paintSaveDirty() {
@@ -25,70 +25,57 @@
     }
 
     root.innerHTML =
-      '<div class="settings-group"><div class="settings-title">网络</div>' +
+      '<div class="settings-group"><div class="settings-title">网络与代理</div>' +
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">出站模式</div><div class="row-desc">规则 / 全局 / 直连</div></div>' +
             '<select class="select" data-cfg="mode"><option value="rule">规则</option><option value="global">全局</option><option value="direct">直连</option></select></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">透明代理模式</div><div class="row-desc">REDIRECT(兼容) / TPROXY / TUN(三层接管)</div></div>' +
-            '<select class="select" data-cfg="proxyMode"><option value="off">关闭</option><option value="redirect">REDIRECT + TPROXY UDP</option><option value="tproxy">TPROXY (TCP+UDP)</option><option value="tun">TUN</option></select></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许不安全连接</div><div class="row-desc">机场节点使用自签/伪装证书时跳过 TLS 校验；导入带 skip-cert-verify 的订阅会自动开启</div></div>' +
-            '<button class="switch" role="switch" aria-checked="false" aria-label="allowInsecure" data-cfg="allowInsecure" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">IPv6 策略</div><div class="row-desc">proxy 双栈代理 / off 阻断防泄漏 / direct 直连</div></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">透明代理模式</div><div class="row-desc" data-role="proxy-desc">off 关闭 / REDIRECT(兼容) / TPROXY(含UDP) / TUN(三层接管)</div></div>' +
+            '<div class="row" style="gap:8px;flex-wrap:nowrap"><span class="chip" data-role="proxy-chip">—</span>' +
+            '<select class="select" data-cfg="proxyMode"><option value="off">关闭</option><option value="redirect">REDIRECT (TCP)</option><option value="tproxy">TPROXY (TCP+UDP)</option><option value="tun">TUN (虚拟网卡)</option></select></div></div>' +
+          '<div class="settings-row" data-role="redir-port-row" hidden><div class="row-copy"><div class="row-title">Redirect 端口</div><div class="row-desc">仅 REDIRECT 模式使用，默认 7893</div></div>' +
+            '<input class="input input-num" type="number" min="1" max="65535" data-cfg="redirPort" placeholder="7893"></div>' +
+          '<div class="settings-row" data-role="tproxy-port-row" hidden><div class="row-copy"><div class="row-title">TProxy 端口</div><div class="row-desc">仅 TPROXY 模式使用，默认 7894</div></div>' +
+            '<input class="input input-num" type="number" min="1" max="65535" data-cfg="tproxyPort" placeholder="7894"></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">混合端口</div><div class="row-desc">HTTP / SOCKS 共用端口</div></div>' +
+            '<input class="input input-num" type="number" min="1" max="65535" data-cfg="mixedPort"></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">IPv6 策略</div><div class="row-desc">proxy 双栈代理 / off 过滤 AAAA 防泄漏 / direct 直连</div></div>' +
             '<select class="select" data-cfg="ipv6Mode"><option value="proxy">proxy</option><option value="off">off</option><option value="direct">direct</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">QUIC / UDP 443</div><div class="row-desc">proxy 代理 / reject 强制回落 TCP / bypass 直连</div></div>' +
             '<select class="select" data-cfg="quic"><option value="proxy">proxy</option><option value="reject">reject</option><option value="bypass">bypass</option></select></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">代理端口范围</div>' +
-            '<div class="row-desc">all 全端口 / common 仅 80·443·8080·8443 / custom 自定义；范围外的流量在内核层就绕过</div></div>' +
+            '<div class="row-desc">all 全端口 / common 仅 80·443·8080·8443 / custom 自定义；范围外在内核层绕过</div></div>' +
             '<select class="select" data-cfg="portMode"><option value="all">all</option><option value="common">common</option><option value="custom">custom</option></select></div>' +
           '<div class="settings-row" data-role="port-list-row" hidden><div class="row-copy"><div class="row-title">自定义端口</div><div class="row-desc">逗号或空格分隔，仅 custom 生效</div></div>' +
             '<input class="input" type="text" data-cfg="portList" placeholder="8080, 9000"></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">混合端口</div><div class="row-desc">HTTP / SOCKS 共用端口</div></div>' +
-            '<input class="input input-num" type="number" min="1" max="65535" data-cfg="mixedPort"></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许局域网连接</div><div class="row-desc">其它设备可经本机代理</div></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许局域网连接</div><div class="row-desc">其它设备可经混合端口代理</div></div>' +
             '<button class="switch" role="switch" aria-checked="false" aria-label="allowLan" data-cfg="allowLan" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">IPv6</div><div class="row-desc">解析并代理 IPv6 流量</div></div>' +
-            '<button class="switch" role="switch" aria-checked="false" aria-label="ipv6" data-cfg="ipv6" type="button"><span class="thumb"></span></button></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">切换节点时中断已有连接</div><div class="row-desc">开启后切换节点/策略组立即断开旧连接</div></div>' +
+            '<button class="switch" role="switch" aria-checked="true" aria-label="interruptConnections" data-cfg="interruptConnections" type="button"><span class="thumb"></span></button></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许不安全连接</div><div class="row-desc">机场节点使用自签/伪装证书时跳过 TLS 校验（即时生效）</div></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="allowInsecure" data-cfg="allowInsecure" type="button"><span class="thumb"></span></button></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">运行期间禁用硬件加速</div><div class="row-desc">避免硬件卸载绕过 netfilter 导致 REDIRECT 失效，停止时自动恢复</div></div>' +
+            '<button class="switch" role="switch" aria-checked="true" aria-label="autoDisableOffload" data-cfg="autoDisableOffload" type="button"><span class="thumb"></span></button></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">DNS 引擎与规则</div><div class="row-desc">分流模式、国内外上游、缓存与规则订阅由原生 DNS 引擎统一管理</div></div>' +
+            '<button class="btn" data-act="goto-dns" type="button">前往配置</button></div>' +
         '</div></div>' +
-      '<div class="settings-group"><div class="settings-title">透明代理(局域网接管)</div>' +
-        '<div class="settings-card">' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">接管局域网流量</div>' +
-            '<div class="row-desc" data-role="proxy-desc">TCP/UDP/DNS 经内核分流;路由器管理面不受影响</div></div>' +
-            '<button class="switch" role="switch" aria-checked="false" aria-label="proxyLan" data-cfg="proxyLan" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">当前状态</div><div class="row-desc" data-role="proxy-state">—</div></div>' +
-            '<span class="chip" data-role="proxy-chip">—</span></div>' +
-        '</div></div>' +
-      '<div class="settings-group"><div class="settings-title">DNS(进阶)</div>' +
-        '<div class="settings-card">' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">启用 DNS 模块</div><div class="row-desc">关闭后由系统 DNS 解析</div></div>' +
-            '<button class="switch" role="switch" aria-checked="false" aria-label="dnsEnable" data-cfg="dnsEnable" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">解析增强模式</div><div class="row-desc">fake-ip 快速 / redir-host 真实 / 混合(嗅探)</div></div>' +
-            '<select class="select" data-cfg="dnsMode"><option value="fake-ip">fake-ip</option><option value="redir-host">redir-host</option><option value="mixed">混合模式</option></select></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">域名解析服务器</div><div class="row-desc">国内域名使用；每行一个，支持 DoH(https://) / DoT(tls://)</div></div>' +
-            '<select class="select" data-cfg="dnsPreset"><option value="">自定义 / 保持</option><option value="ali">阿里 DoH + DoT</option><option value="tencent">腾讯 DoH + DNSPod DoT</option><option value="dnspod">DNSPod DoT</option></select></div>' +
-          '<textarea class="input dns-area" data-cfg="dnsNameservers" rows="4" spellcheck="false"></textarea>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">默认 DNS(bootstrap)</div><div class="row-desc">用于解析 DoH/DoT 域名,每行一个</div></div></div>' +
-          '<textarea class="input dns-area" data-cfg="dnsDefaults" rows="2" spellcheck="false"></textarea>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">fake-ip 范围</div><div class="row-desc">默认 198.18.0.1/16</div></div>' +
-            '<input class="input input-num" type="text" data-cfg="dnsFakeRange"></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">fake-ip 过滤</div><div class="row-desc">不走 fake-ip 的域名,每行一个</div></div></div>' +
-          '<textarea class="input dns-area" data-cfg="dnsFilter" rows="3" spellcheck="false"></textarea>' +
-        '</div></div>' +
-      '<div class="settings-group"><div class="settings-title">内核</div>' +
+      '<div class="settings-group"><div class="settings-title">内核与运行时</div>' +
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">内核（sing-box）</div>' +
             '<div class="row-desc" data-role="core-version">—</div></div>' +
             '<span class="chip chip-plain" data-role="core-source">feed</span></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">升级方式</div>' +
-            '<div class="row-desc">跟随固件软件源升级：apk upgrade sing-box / opkg install sing-box</div></div></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">虚拟网卡(TUN)</div><div class="row-desc">接管全局流量,需内核支持</div></div>' +
-            '<button class="switch" role="switch" aria-checked="false" aria-label="tun" data-cfg="tun" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">防火墙后端</div><div class="row-desc" data-role="firewall-backend">自动检测</div></div>' +
             '<span class="chip chip-plain" data-role="firewall-chip">—</span></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">日志级别</div><div class="row-desc">影响日志详细程度</div></div>' +
-            '<select class="select" data-cfg="logLevel"><option value="debug">debug</option><option value="info">info</option><option value="warning">warning</option><option value="error">error</option></select></div>' +
+            '<select class="select" data-cfg="logLevel"><option value="debug">debug</option><option value="info">info</option><option value="warning">warning</option><option value="error">error</option><option value="silent">silent</option></select></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">内存软上限（GOMEMLIMIT）</div><div class="row-desc">例如 128MiB；留空自动按内存大小检测</div></div>' +
+            '<input class="input input-num" type="text" data-cfg="memLimit" placeholder="auto"></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">GC 目标百分比（GOGC）</div><div class="row-desc">10–200，小内存路由器可适当调低；留空默认</div></div>' +
+            '<input class="input input-num" type="text" data-cfg="gcPercent" placeholder="auto"></div>' +
         '</div></div>' +
-      '<div class="settings-group"><div class="settings-title">外观</div>' +
+      '<div class="settings-group"><div class="settings-title">外观与访问</div>' +
         '<div class="settings-card">' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">允许从 WAN 访问 WebUI</div><div class="row-desc">默认关闭（仅 LAN 访问）；开启后 WAN 客户端也可访问</div></div>' +
+            '<button class="switch" role="switch" aria-checked="false" aria-label="webuiWanAccess" data-cfg="webuiWanAccess" type="button"><span class="thumb"></span></button></div>' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">主题</div><div class="row-desc">亮色 / 暗色 / 跟随系统</div></div>' +
             '<div class="segmented" data-theme-seg role="group" aria-label="主题">' +
               [['light', '亮色'], ['dark', '暗色'], ['auto', '自动']].map(function (item) {
@@ -110,6 +97,8 @@
     const controls = {
       mode: ui.$('[data-cfg="mode"]', root),
       proxyMode: ui.$('[data-cfg="proxyMode"]', root),
+      redirPort: ui.$('[data-cfg="redirPort"]', root),
+      tproxyPort: ui.$('[data-cfg="tproxyPort"]', root),
       allowInsecure: ui.$('[data-cfg="allowInsecure"]', root),
       ipv6Mode: ui.$('[data-cfg="ipv6Mode"]', root),
       quic: ui.$('[data-cfg="quic"]', root),
@@ -117,80 +106,48 @@
       portList: ui.$('[data-cfg="portList"]', root),
       mixedPort: ui.$('[data-cfg="mixedPort"]', root),
       logLevel: ui.$('[data-cfg="logLevel"]', root),
+      memLimit: ui.$('[data-cfg="memLimit"]', root),
+      gcPercent: ui.$('[data-cfg="gcPercent"]', root),
       allowLan: ui.$('[data-cfg="allowLan"]', root),
-      ipv6: ui.$('[data-cfg="ipv6"]', root),
-      tun: ui.$('[data-cfg="tun"]', root),
-      dnsEnable: ui.$('[data-cfg="dnsEnable"]', root),
-      dnsMode: ui.$('[data-cfg="dnsMode"]', root),
-      dnsPreset: ui.$('[data-cfg="dnsPreset"]', root),
-      dnsNameservers: ui.$('[data-cfg="dnsNameservers"]', root),
-      dnsDefaults: ui.$('[data-cfg="dnsDefaults"]', root),
-      dnsFakeRange: ui.$('[data-cfg="dnsFakeRange"]', root),
-      dnsFilter: ui.$('[data-cfg="dnsFilter"]', root),
-      proxyLan: ui.$('[data-cfg="proxyLan"]', root)
+      interruptConnections: ui.$('[data-cfg="interruptConnections"]', root),
+      autoDisableOffload: ui.$('[data-cfg="autoDisableOffload"]', root),
+      webuiWanAccess: ui.$('[data-cfg="webuiWanAccess"]', root)
     };
-
-    /* Vendor presets are just textarea prefill; the exact servers are
-     * persisted in flclash.dns UCI by the backend, so subscription updates
-     * cannot overwrite them. */
-    const DNS_PRESETS = {
-      ali: [
-        'https://223.5.5.5/dns-query',
-        'https://dns.alidns.com/dns-query',
-        'tls://dns.alidns.com'
-      ],
-      tencent: [
-        'https://doh.pub/dns-query',
-        'https://1.12.12.12/dns-query',
-        'tls://dot.pub'
-      ],
-      dnspod: [
-        'https://doh.pub/dns-query',
-        'tls://dot.pub'
-      ]
-    };
-
-    /* Installed cores come from the same-origin REST bridge (binary probe +
-     * UCI), so the row never shows a hard-coded version. */
-    function fillCoreInfo() {
-      const node = ui.$('[data-role="core-version"]', root);
-      if (!node) return;
-      ctx.api.coreInfo().then(function (info) {
-        const version = info.singbox_version || '未安装';
-        const tail = info.version_ok === false
-          ? ' · 需要 >= ' + (info.min_version || '1.15.0-alpha13')
-          : ' · 来源 ' + (info.source || 'feed');
-        node.textContent = version + tail;
-        const chip = ui.$('[data-role="core-source"]', root);
-        if (chip) {
-          chip.textContent = info.version_ok === false ? '版本过低' : (info.source || 'feed');
-          chip.classList.toggle('chip-warn', info.version_ok === false);
-        }
-      }).catch(function () { node.textContent = '读取失败'; });
-    }
 
     function paintPortList() {
       const row = ui.$('[data-role="port-list-row"]', root);
       if (row) row.hidden = controls.portMode.value !== 'custom';
     }
 
+    function paintProxyPorts() {
+      const m = controls.proxyMode.value;
+      const redirRow = ui.$('[data-role="redir-port-row"]', root);
+      const tproxyRow = ui.$('[data-role="tproxy-port-row"]', root);
+      if (redirRow) redirRow.hidden = m !== 'redirect';
+      if (tproxyRow) tproxyRow.hidden = m !== 'tproxy';
+    }
+
     function fill() {
       const cfgNow = ctx.state.config || {};
       const statusNow = ctx.state.status || {};
-      const dns = statusNow.dns || {};
       controls.mode.value = cfgNow.mode || statusNow.mode || 'rule';
-      controls.proxyMode.value = statusNow.proxyMode || cfgNow.proxyMode || 'redirect';
+      controls.proxyMode.value = statusNow.proxyMode || cfgNow.proxyMode || 'off';
+      paintProxyPorts();
+      controls.redirPort.value = cfgNow.redirPort || 7893;
+      controls.tproxyPort.value = cfgNow.tproxyPort || 7894;
       controls.ipv6Mode.value = statusNow.ipv6Mode || cfgNow.ipv6Mode || 'proxy';
       controls.quic.value = statusNow.quic || cfgNow.quic || 'proxy';
       controls.portMode.value = cfgNow.portMode || statusNow.portMode || 'all';
       controls.portList.value = (cfgNow.portList || statusNow.portList || []).join(', ');
       paintPortList();
       controls.mixedPort.value = cfgNow.mixedPort || statusNow.mixedPort || 7892;
-      controls.logLevel.value = cfgNow.logLevel || statusNow.logLevel || 'info';
+      controls.logLevel.value = cfgNow.logLevel || statusNow.logLevel || 'warning';
+      controls.memLimit.value = cfgNow.memLimit || '';
+      controls.gcPercent.value = cfgNow.gcPercent || '';
       switchKeys.forEach(function (key) {
         if (Object.prototype.hasOwnProperty.call(pendingSwitch, key)) return;
-        if (key === 'dnsEnable') { ui.setSwitch(controls[key], dns.enable !== false); return; }
-        const value = cfgNow[key] != null ? cfgNow[key] : statusNow[key];
+        const def = (key === 'interruptConnections' || key === 'autoDisableOffload');
+        const value = cfgNow[key] != null ? cfgNow[key] : (statusNow[key] != null ? statusNow[key] : def);
         ui.setSwitch(controls[key], !!value);
       });
       /* 「允许不安全连接」在 UCI 里，不走 config.yaml：单独读取。 */
@@ -198,13 +155,6 @@
         if (controls.allowInsecure)
           ui.setSwitch(controls.allowInsecure, !!(data && data.allow_insecure));
       }).catch(function () { /* backend not available: leave switch untouched */ });
-      controls.dnsMode.value = cfgNow.dnsMode || dns['enhanced-mode'] || 'fake-ip';
-      controls.dnsNameservers.value = (dns.nameserver || []).join('\n');
-      controls.dnsDefaults.value = (dns['default-nameserver'] || []).join('\n');
-      controls.dnsFakeRange.value = dns['fake-ip-range'] || '198.18.0.1/16';
-      controls.dnsFilter.value = (dns['fake-ip-filter'] || []).join('\n');
-      const core = ui.$('[data-role="core-version"]', root);
-      if (core) core.textContent = statusNow.coreVersion || '—';
       const fw = statusNow.firewallBackend || cfgNow.firewallBackend;
       const fwChip = ui.$('[data-role="firewall-chip"]', root);
       if (fwChip) fwChip.textContent = fw ? fw.toUpperCase() : '—';
@@ -221,17 +171,14 @@
       }
     }
 
-    /* The transparent-proxy switch is driven by the real proxy-status
-     * endpoint, so a page reload reflects the actual nft state (the switch
-     * used to always start off even when takeover was active). */
     function fillProxy() {
       if (!ctx.api.proxyStatus) return;
       ctx.api.proxyStatus().then(function (data) {
         const on = !!(data && (data.enabled || data.rulesActive));
-        if (data && data.proxyMode) controls.proxyMode.value = data.proxyMode;
-        ui.setSwitch(controls.proxyLan, on);
-        const stateNode = ui.$('[data-role="proxy-state"]', root);
-        if (stateNode) stateNode.textContent = on ? '已接管局域网 TCP/UDP/DNS' : '未接管,管理面不受影响';
+        if (data && data.proxyMode) {
+          controls.proxyMode.value = data.proxyMode;
+          paintProxyPorts();
+        }
         const chip = ui.$('[data-role="proxy-chip"]', root);
         if (chip) {
           chip.textContent = on ? '已开启' : '已关闭';
@@ -243,11 +190,6 @@
             ' · REDIR ' + (data.redirPort || 7893) +
             ' · TPROXY ' + (data.tproxyPort || 7894) +
             ' · DNS ' + (data.dnsPort || 1053);
-          // Inbound ports come from the read-only system-proxy contract so
-          // the row shows what clients actually dial, not a guess.
-          ctx.api.systemProxy().then(function (sp) {
-            if (sp) desc.textContent += ' · 混合 ' + (sp.mixed_port || 7892) + ' · 控制 ' + (sp.clash_api_port || 9097);
-          }).catch(function () { /* keep the firewall ports */ });
         }
       }).catch(function () { /* backend not available: leave switch untouched */ });
     }
@@ -262,6 +204,23 @@
         });
       }
       return reply;
+    }
+
+    function fillCoreInfo() {
+      const node = ui.$('[data-role="core-version"]', root);
+      if (!node) return;
+      ctx.api.coreInfo().then(function (info) {
+        const version = info.singbox_version || '未安装';
+        const tail = info.version_ok === false
+          ? ' · 需要 >= ' + (info.min_version || '1.15.0-alpha13')
+          : ' · 来源 ' + (info.source || 'feed');
+        node.textContent = version + tail;
+        const chip = ui.$('[data-role="core-source"]', root);
+        if (chip) {
+          chip.textContent = info.version_ok === false ? '版本过低' : (info.source || 'feed');
+          chip.classList.toggle('chip-warn', info.version_ok === false);
+        }
+      }).catch(function () { node.textContent = '读取失败'; });
     }
 
     api.config().then(function (data) { ctx.state.config = data; fill(); }).catch(function () { fill(); });
@@ -301,14 +260,14 @@
       });
     }
 
-    controls.dnsPreset.addEventListener('change', function () {
-      const preset = DNS_PRESETS[controls.dnsPreset.value];
-      if (preset) controls.dnsNameservers.value = preset.join('\n');
+    ui.$('[data-act="goto-dns"]', root).addEventListener('click', function () {
+      ctx.navigate('dnsEngine');
     });
 
     controls.portMode.addEventListener('change', paintPortList);
     controls.proxyMode.addEventListener('change', function () {
       const mode = controls.proxyMode.value;
+      paintProxyPorts();
       controls.proxyMode.disabled = true;
       ctx.api.setProxyMode(mode)
         .then(function () {
@@ -319,25 +278,6 @@
         .then(function () {
           controls.proxyMode.disabled = false;
         });
-    });
-
-    controls.proxyLan.addEventListener('click', function () {
-      const sw = controls.proxyLan;
-      if (sw.dataset.busy === '1') return;
-      sw.dataset.busy = '1';
-      const on = ui.isSwitchOn(sw);
-      const action = on ? 'stop' : 'start';
-      ui.setSwitch(sw, !on);
-      ctx.api.proxyToggle(action)
-        .then(function () {
-          ui.toast(action === 'start' ? '局域网接管已开启' : '局域网接管已关闭', 'ok');
-          return fillProxy();
-        })
-        .catch(function (error) {
-          ui.setSwitch(sw, on);
-          ui.toast((action === 'start' ? '开启失败: ' : '关闭失败: ') + error.message, 'error');
-        })
-        .then(function () { sw.dataset.busy = ''; });
     });
     /* 3-state theme: the segmented control reflects the *preference*
      * (light/dark/auto), not the resolved palette, and stays in sync when the
@@ -420,6 +360,18 @@
         controls.mixedPort.focus();
         return;
       }
+      const redirPort = Number(controls.redirPort.value || 7893);
+      const tproxyPort = Number(controls.tproxyPort.value || 7894);
+      if (!Number.isInteger(redirPort) || redirPort < 1 || redirPort > 65535) {
+        ui.toast('Redirect 端口需在 1-65535 之间', 'error');
+        controls.redirPort.focus();
+        return;
+      }
+      if (!Number.isInteger(tproxyPort) || tproxyPort < 1 || tproxyPort > 65535) {
+        ui.toast('TProxy 端口需在 1-65535 之间', 'error');
+        controls.tproxyPort.focus();
+        return;
+      }
       button.disabled = true;
       button.classList.add('is-busy');
       button.setAttribute('aria-busy', 'true');
@@ -428,25 +380,19 @@
       const patch = {
         mode: controls.mode.value,
         mixedPort: port,
+        redirPort: redirPort,
+        tproxyPort: tproxyPort,
         logLevel: controls.logLevel.value,
+        memLimit: (controls.memLimit.value || '').trim(),
+        gcPercent: (controls.gcPercent.value || '').trim(),
         allowLan: ui.isSwitchOn(controls.allowLan),
-        ipv6: ui.isSwitchOn(controls.ipv6),
+        interruptConnections: ui.isSwitchOn(controls.interruptConnections),
+        autoDisableOffload: ui.isSwitchOn(controls.autoDisableOffload),
+        webuiWanAccess: ui.isSwitchOn(controls.webuiWanAccess),
         ipv6Mode: controls.ipv6Mode.value,
         quic: controls.quic.value,
         portMode: controls.portMode.value,
-        portList: (controls.portList.value || '').split(/[\s,]+/).filter(Boolean),
-        tun: ui.isSwitchOn(controls.tun),
-        dns: {
-          enable: ui.isSwitchOn(controls.dnsEnable),
-          'enhanced-mode': controls.dnsMode.value,
-          nameserver: (controls.dnsNameservers.value || '').split('\n')
-            .map(function (s) { return s.trim(); }).filter(Boolean),
-          'default-nameserver': (controls.dnsDefaults.value || '').split('\n')
-            .map(function (s) { return s.trim(); }).filter(Boolean),
-          'fake-ip-range': controls.dnsFakeRange.value.trim() || '198.18.0.1/16',
-          'fake-ip-filter': (controls.dnsFilter.value || '').split('\n')
-            .map(function (s) { return s.trim(); }).filter(Boolean)
-        }
+        portList: (controls.portList.value || '').split(/[\s,]+/).filter(Boolean)
       };
       ctx.api.saveConfig(patch)
         .then(function () {
