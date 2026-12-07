@@ -9,7 +9,7 @@
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
 
-[功能](#功能) · [2.2 变更](#22-变更原生-dns-引擎) · [2.1 变更](#21-变更sing-box-深度优化) · [2.0 变更](#20-变更) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
+[功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [防火墙规则](#防火墙规则) · [配置](#配置项) · [API](#api-总览) · [兼容性](#兼容性与限制)
 
 </div>
 
@@ -20,52 +20,6 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 **2.0 起只支持 sing-box**，且内核不再随包附带：`sing-box` 是 feed 里的软件包（`+sing-box`，`>= 1.15.0-alpha13`），由固件的包管理器安装与升级。插件只负责生成配置、接管数据面、提供界面。
 
 订阅只需导入一次。后端把订阅归一为 Clash `config.yaml`（仅作中间格式），再结构化转换为 sing-box 原生 JSON（节点、组、规则、DNS、TUN、LAN DNS 入站）。生成结果在应用与启动前都过 `sing-box check`，被拒绝的配置不会覆盖正在工作的内核。
-
-## 2.2 变更（原生 DNS 引擎）
-
-2.2 把插件内所有 DNS 处理收敛到 `flclash-api` 里的一个新模块 `dnsengine`（Rust/Tokio）：没有独立的 DNS Guard 代码，不引入任何外部 DNS 程序，shell/ucode 只负责启动与转发。AtomDNS 的分流、上游、缓存、规则订阅与审计能力都在这个模块里重新实现。
-
-- **单一前端**：dnsmasq 仍指向 `:1055`，由引擎应答；UDP/TCP 双栈监听，只服务 LAN/回环来源。
-- **分流**：直接解析 sing-box `.srs`，加载 `geosite-cn.srs` 与 `geoip-cn.srs`；`compat` 模式先问国内，答案无地址或全部为非 CN 地址时改走国外，`safe` 模式列表外直接走国外；学习结果按 TTL 记忆。
-- **上游**：`udp://` / `tcp://` / `tls://` / `https://`（保留 DoH 路径），主机名经 bootstrap 解析后固定地址，避免 dnsmasq 回环；同组并发赛跑，按批次故障转移。`foreign_via=core` 时优先走 sing-box DNS（保留代理分流，Fake-IP 已禁用），核心故障后自动回退到 `foreign_dns`。
-- **缓存**：TTL 缓存 + 过期先答后刷新（optimistic），容量与懒缓存时长可调；核心 DNS 掉线时自动清空，避免旧应答残留。
-- **规则**：Clash 文本/YAML、v2ray `domain:/full:/keyword:/regexp:`、hosts、AdGuard `||…^`、sing-box SRS 在线订阅；四类源（国内/国外/屏蔽/广告）+ 自定义 `/etc/flclash/dns-rules.conf`。内置 Loyalsoldier Surge 规则的两套预设（默认「国内+国外」、「再加屏蔽」），留空类别自动填充；支持手动“更新规则”与按小时自动更新。
-- **观测**：查询审计环（客户端、命中规则、实际上游、延迟、应答、缓存/旧缓存）、上游成功率与平均延迟、缓存命中率、规则计数；LuCI「DNS 引擎」页与 HTML5 WebUI 同名页面都可查看、清缓存、重载、更新规则、手动解析。
-- **ECS / IPv4 优先 / AAAA·类型屏蔽 / 广告屏蔽** 均在 UCI、LuCI、WebUI 可调，约 2 秒热生效，无需重启服务。默认使用 Redir-Host（不使用 Fake-IP）。
-- **代理开关自动收敛**：代理开启时 dnsmasq 只指向引擎，客户端 DNS 全部由引擎处理，代理域名再交给核心 `:1053`；关闭代理时 drop-in、nft 表与策略路由自动移除，dnsmasq 回到原生上游，LAN 解析不中断。
-- **UDP/TCP 53 统一劫持**：LAN 的 UDP/53 与 TCP/53（含 IPv6 与 ACL 名单）都重定向到引擎，硬编码解析器的 TCP DNS 不再绕过缓存/规则/审计。
-- **防火墙引用不再断链**：fw4 include 指向持久文件 `/etc/flclash/fw4-input.nft` 并纳入 `keep.d`；服务停止时只清空不删除，卸载时同步移除 `firewall.flclash` include，避免刷机/重启后“配置引用在、文件已消失”。
-- **界面合并**：原「DNS 进阶」页已删除，内核 DNS 块由「DNS 引擎」页的 UCI 设置统一生成（引擎自动写回 config.yaml 并按需重载内核），不再有第二处 DNS 配置入口。
-- **直连 DNS 上游不再被本机重定向回环**：国内 DoH/DoT（`doh.pub`、`dot.pub`、`223.5.5.5`）此前没有 `detour`，出站连接不带 `route.default_mark`，被路由器 OUTPUT 链的 `redirect to :7893` 捕获并绕回内核，表现为持续 `connection refused` / `i/o timeout`。现在所有直连上游（bootstrap / nameserver / direct-nameserver / provider resolver / nameserver-policy）统一 `detour: "DIRECT"`，携带核心 mark 被 OUTPUT 放行；走代理的国外上游保持原有 detour 不变。国内加密 DNS 可继续正常使用，无需改成明文 UDP 53。
-- **2.2.1 细节完善**：新增 `main.interrupt_connections`（默认 `1`，切换节点/分组时是否中断已有连接）；DNS 引擎 `cache_epoch` 纳入 `mixed_port`、保留 ECS 查询的 DNSSEC `DO` 位并同步 `dns-guard` 回退列表；前端资源改用 `ui-stamp` 基于内容哈希自动生成缓存戳，不再依赖手动 bump 版本号。
-
-## 2.1 变更（sing-box 深度优化）
-
-2.1 不改架构，只把发给内核的那份 JSON 按 1.15 的真实语义重写了一遍。全部变化都有 `sing-box check`（真机二进制 1.15.0-alpha13）在 CI 里把关。
-
-- **TUN 改用 1.15 内置协议栈**：不再输出 `stack`。1.15 起 sing-box 自带的新栈在吞吐、功耗和内存上都优于 gvisor/system，而 `stack` 已被标记弃用、1.17 删除；订阅里残留的 `stack: gvisor` 会被忽略，保存配置时还会从 YAML 里剔除，避免每次启动打印弃用告警。UCI/WebUI 的「TUN 协议栈」选择器一并移除（留着就是个假开关）。
-- **`IP-CIDR` / `GEOIP` 真的会命中**：sing-box 1.12+ 只有遇到 `resolve` 动作才会把域名解析成地址，之前这类规则对 TPROXY/TUN 下的域名流量等于死规则。现在会在第一条地址型规则前插入一条 `{"action":"resolve"}`（全局只用一条）。fake-ip 模式下跳过：那里解析出来还是合成地址，只会白花一次 DNS 查询。
-- **fake-ip 下 `GEOIP,CN,DIRECT` 不再失效**：fake-ip 的目标地址永远是 `198.18.0.0/15`，IP 规则集永不命中，等于把大陆流量全推给代理。现在改为落到 `geosite-cn`（域名空间里 fake-ip 才保得住的那份信息），没有 `.srs` 时保持原样丢弃。
-- **规则合并与去重**：相邻、同策略、同匹配类型的域名规则会折叠成一条长数组（300 条 `DOMAIN-SUFFIX` → 1 条），随后再做整条去重。线路订阅常见上万条规则，这一步直接决定内核启动解析和每包匹配的开销。DNS 规则同样处理（`nameserver-policy`、`fake-ip-filter`、内置 CN 规则经常指向同一台服务器）。
-- **上游去重**：`default-nameserver` 与 `nameserver` 常写同一个 IP，以前会建两个 socket、两套缓存；现在按 协议|主机|端口|路径|detour 折叠成一台，并把 tag 归到 `dns-domestic-*` 这种可读名字上。
-- **DoH 路径不再被吃掉**：`https://host/custom/path` 以前只保留 `host`，Path 退回默认 `/dns-query`，AdGuard/NextDNS 这类带账号路径的解析器直接失效；现在 `path` 会原样带进 `servers[]`。
-- **DNS 规则显式化**：所有 DNS 规则补上 `action: "route"`，与路由规则同一套写法，1.16 之后不会因为隐式默认被改掉而翻车。
-- **每次重启不再重新解析全网**：`cache_file` 增加 `store_dns`（1.14+），DNS 缓存随 fake-ip 映射一起落盘，切配置/改 UCI 触发的重启不再从零冷启动。
-- **`tfo` / `smux` 映射**：订阅里的 `tfo: true` → `tcp_fast_open`，`smux.enabled` → `multiplex`（protocol / max_streams / padding 一一对应）。只在订阅显式开启时才写，避免把不支持 mux 的节点打挂。
-- **TUN UDP 保活**：`udp_timeout: 10m`（默认 5m 太短，游戏和 QUIC 的 NAT 表项会被提前清掉）。
-- **每个 bootstrap 显式 `strategy`**：DoH 主机名在纯 IPv4 线路上解析出 AAAA 会让整台上游不可达，现在所有 `domain_resolver` 都带上了与全局一致的策略。
-- **CI 增加真机校验**：`rust-tests` 会下载与依赖同版本的 sing-box，把四种形态（fake-ip、fake-ip + 规则集、redir-host 回退链、TUN）的转换结果交给 `sing-box check`，并用同一个二进制现场编译 `.srs` 来验证 `rule_set` 引用。
-
-## 2.0 变更
-
-**破坏性变更**，升级前请阅读：
-
-- **移除 mihomo 内核支持**：不再附带 `/usr/bin/mihomo`，没有内核切换、没有在线内核更新、没有 MetaCubeX 升级镜像、没有 mihomo 专用规则 Provider 路径。`core_type` / `core_mode` 两个 UCI 键由 `uci-defaults` 自动删除。
-- **内核来自 feed**：`/usr/bin/sing-box` 由 `sing-box` 包提供，升级走 `apk upgrade sing-box` / `opkg install sing-box`。包内不再有第二份二进制，也不存在"插件版本绑死内核版本"的问题。
-- **版本门槛**：`>= 1.15.0-alpha13`。生成的文档用到 `bypass` 路由动作（1.13+，仅 Linux + `auto_redirect`）与 1.15 的 rule-set schema；低于该版本会拒绝启动核心并在状态页给出原因，而不是静默丢规则。
-- **TUN 模式 ACL 生效**：此前 TUN 为三层接管，`inet flclash` 链看不到 LAN 流量，白/黑名单在 TUN 下失效。2.0 把同一份 ACL/绕过策略渲染成 sing-box 的 `bypass` 预匹配规则，两种数据面语义一致。
-- **端口范围可收敛**：新增 `proxy.port_mode`（`all` / `common` / `custom`）+ `port_list`。默认仍是全端口，但 `common` 只代理 80/443/8080/8443，其余在内核层就绕过，避免 P2P、游戏、VoIP、IPTV 被一并劫持。
-- **Geo 数据随 `keep.d` 保留**：`.srs` 不再在每次 sysupgrade 后重新下载。
 
 ## 功能
 
