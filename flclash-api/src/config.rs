@@ -1075,16 +1075,11 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
             apply_split_dns(dns);
         }
     }
-    // DNS mode is owned by this plugin, not by the subscription: real-IP
-    // (redir-host) is the default because it survives core restarts and a
-    // downstream router caching answers, and because fake-IP depends on a
-    // mapping table that dies with the core. `mixed` keeps fake-IP addressing
-    // plus the sniffer; an explicit `fake-ip` choice is still honoured.
-    let uci_dns_mode = uci_get_key("flclash.dns.mode");
-    let dns_mode = match uci_dns_mode.as_str() {
-        "fake-ip" | "mixed" => "fake-ip",
-        _ => "redir-host",
-    };
+    // Fake-IP is disabled by design: its mapping dies with the core and a
+    // downstream router can keep serving synthetic addresses after a restart.
+    // Real IPs (redir-host) always win here, whatever the subscription or a
+    // stale UCI value says.
+    let dns_mode = "redir-host";
     if let Some(dns) = root.get_mut("dns").and_then(|v| v.as_object_mut()) {
         dns.insert(
             "enhanced-mode".into(),
@@ -1093,8 +1088,8 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
     }
     // With real IPs the core only sees the destination address, so domain
     // rules need the inbound sniffer (TLS SNI / HTTP Host) — the same
-    // approach HomeProxy uses. fake-IP alone maps the domain at DNS time.
-    if dns_mode == "redir-host" || uci_dns_mode == "mixed" {
+    // approach HomeProxy uses.
+    if dns_mode == "redir-host" {
         let sniffer = root
             .entry("sniffer".to_string())
             .or_insert_with(|| Value::Object(serde_json::Map::new()));

@@ -29,7 +29,7 @@ mod core;
 mod coremgmt;
 mod ctrl;
 mod diagnostics;
-mod dnsguard;
+mod dnsengine;
 mod events;
 mod ipinfo;
 mod logring;
@@ -361,9 +361,10 @@ async fn main() {
     tokio::spawn(loops::sync_proxy(st.clone()));
     tokio::spawn(loops::auto_update(st.clone()));
     tokio::spawn(ipinfo::refresh_outbound(st.clone()));
-    // dnsmasq is pointed at this failover listener; it forwards to the core
-    // and falls back to the saved native upstreams when the core is down.
-    tokio::spawn(dnsguard::run());
+    // The native DNS engine owns every DNS path of the plugin: dnsmasq points
+    // at its listener, it performs the split itself, forwards proxied names to
+    // the core and falls back to the native upstreams when the core is down.
+    dnsengine::spawn(st.clone());
 
     let protected = Router::new()
         .route("/status", get(api::status))
@@ -378,6 +379,13 @@ async fn main() {
         .route("/dns/resolve", get(api::dns_resolve))
         .route("/dns/queries", get(api::dns_queries))
         .route("/dns/flush", post(api::dns_flush))
+        .route("/dns/engine", get(api::dns_engine_status))
+        .route("/dns/engine/queries", get(api::dns_engine_queries))
+        .route("/dns/engine/flush", post(api::dns_engine_flush))
+        .route("/dns/engine/reload", post(api::dns_engine_reload))
+        .route("/dns/engine/config", post(api::dns_engine_config))
+        .route("/dns/engine/rules/update", post(api::dns_engine_rules_update))
+        .route("/dns/engine/resolve", get(api::dns_engine_resolve))
         .route(
             "/config",
             get(api::config_get)

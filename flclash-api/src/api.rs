@@ -1253,7 +1253,7 @@ pub async fn providers(State(st): State<Arc<AppState>>) -> Response {
 }
 
 pub async fn dns_resolve(
-    State(st): State<Arc<AppState>>,
+    State(_st): State<Arc<AppState>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let Some(name) = query.get("name").cloned() else {
@@ -1263,18 +1263,32 @@ pub async fn dns_resolve(
         return fail_json(StatusCode::BAD_REQUEST, "name is required");
     }
     let qtype = query.get("type").cloned().unwrap_or_else(|| "A".into());
-    if !core_reachable(&st).await {
-        return core_down();
-    }
-    let path = format!(
-        "/dns/query?name={}&type={}",
-        urlencode(&name),
-        urlencode(&qtype)
-    );
-    match req(&st, "GET", &path).await {
-        Ok(reply) => ok_raw(reply.body),
-        Err(err) => bad_gateway(&err),
-    }
+    let Some(qtype_num) = dns_qtype(&qtype) else {
+        return fail_json(StatusCode::BAD_REQUEST, "unsupported record type");
+    };
+    // All DNS answers come from the native engine, never from the core's
+    // controller: the engine applies the same split/cache/rules dnsmasq uses.
+    let Some(engine) = crate::dnsengine::engine() else {
+        return fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running");
+    };
+    ok_json(engine.resolve(&name, qtype_num).await)
+}
+
+fn dns_qtype(value: &str) -> Option<u16> {
+    Some(match value.trim().to_ascii_uppercase().as_str() {
+        "A" => 1,
+        "NS" => 2,
+        "CNAME" => 5,
+        "SOA" => 6,
+        "PTR" => 12,
+        "MX" => 15,
+        "TXT" => 16,
+        "AAAA" => 28,
+        "SRV" => 33,
+        "HTTPS" => 65,
+        "ANY" => 255,
+        _ => return None,
+    })
 }
 
 pub async fn config_get(State(st): State<Arc<AppState>>) -> Response {
@@ -1757,21 +1771,138 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
 /// Marking the access here is what arms the sampler: the core is patched to
 /// log-level=debug while this endpoint keeps being polled (the page is open)
 /// and back to its configured level afterwards.
-pub async fn dns_queries(State(st): State<Arc<AppState>>) -> Response {
-    st.dns_log_active.store(
-        crate::events::now_millis(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    let entries = st.dns_log.lock().unwrap().clone();
-    ok_json(json!(entries
-        .iter()
-        .map(|entry| entry.to_json())
-        .collect::<Vec<_>>()))
+pub async fn dns_queries(State(_st): State<Arc<AppState>>) -> Response {
+    // The WebUI "DNS 查询" view keeps its historical row shape, now fed by
+    // the native engine's audit ring instead of the core debug log.
+    let Some(engine) = crate::dnsengine::engine() else {
+        return ok_json(json!([]));
+    };
+    let rows: Vec<Value> = engine
+        .queries(400, "")
+        .into_iter()
+        .map(|record| {
+            let origin = match record.group.as_str() {
+                "direct" => "直连",
+                "proxy" => "代理",
+                "block" => "屏蔽",
+                _ => "其他",
+            };
+            let result = if !record.answers.is_empty() {
+                record.answers.join(", ")
+            } else {
+                match record.rcode {
+                    0 => "空应答".to_string(),
+                    2 => "SERVFAIL".to_string(),
+                    3 => "NXDOMAIN".to_string(),
+                    5 => "REFUSED".to_string(),
+                    other => format!("RCODE {other}"),
+                }
+            };
+            json!({
+                "time": record.ts * 1000,
+                "domain": record.domain,
+                "qtype": record.qtype,
+                "origin": origin,
+                "result": result,
+                "source": record.upstream,
+                "elapsed": record.latency_ms,
+                "cached": record.cached,
+                "stale": record.stale,
+                "rule": record.rule,
+                "client": record.client,
+            })
+        })
+        .collect();
+    ok_json(json!(rows))
 }
 
 pub async fn dns_flush(State(st): State<Arc<AppState>>) -> Response {
+    if let Some(engine) = crate::dnsengine::engine() {
+        engine.flush();
+    }
     let _ = req(&st, "POST", "/cache/fakeip/flush").await;
     ok_json(json!({"ok": true}))
+}
+
+pub async fn dns_engine_status() -> Response {
+    match crate::dnsengine::engine() {
+        Some(engine) => ok_json(engine.status()),
+        None => fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running"),
+    }
+}
+
+pub async fn dns_engine_queries(
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let limit = query
+        .get("limit")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(200)
+        .clamp(1, 1000);
+    let filter = query.get("q").cloned().unwrap_or_default();
+    let filter = filter.chars().take(64).collect::<String>();
+    let rows = crate::dnsengine::engine()
+        .map(|engine| serde_json::to_value(engine.queries(limit, &filter)).unwrap_or_default())
+        .unwrap_or_else(|| json!([]));
+    ok_json(json!({ "queries": rows }))
+}
+
+pub async fn dns_engine_flush() -> Response {
+    match crate::dnsengine::engine() {
+        Some(engine) => {
+            engine.flush();
+            ok_json(json!({"ok": true}))
+        }
+        None => fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running"),
+    }
+}
+
+pub async fn dns_engine_reload() -> Response {
+    match crate::dnsengine::engine() {
+        Some(engine) => {
+            engine.reload();
+            ok_json(json!({"ok": true}))
+        }
+        None => fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running"),
+    }
+}
+
+pub async fn dns_engine_rules_update() -> Response {
+    match crate::dnsengine::engine() {
+        Some(engine) => {
+            engine.update_rules();
+            ok_json(json!({"ok": true, "accepted": true}))
+        }
+        None => fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running"),
+    }
+}
+
+pub async fn dns_engine_config(Json(body): Json<Value>) -> Response {
+    match tokio::task::spawn_blocking(move || crate::dnsengine::Engine::update_config(&body)).await
+    {
+        Ok(Ok(())) => ok_json(json!({"ok": true})),
+        Ok(Err(error)) => fail_json(StatusCode::BAD_REQUEST, &error),
+        Err(error) => fail_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("task failed: {error}"),
+        ),
+    }
+}
+
+pub async fn dns_engine_resolve(
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(name) = query.get("name").cloned().filter(|value| !value.is_empty()) else {
+        return fail_json(StatusCode::BAD_REQUEST, "name is required");
+    };
+    let qtype = query.get("type").cloned().unwrap_or_else(|| "A".into());
+    let Some(qtype_num) = dns_qtype(&qtype) else {
+        return fail_json(StatusCode::BAD_REQUEST, "unsupported record type");
+    };
+    let Some(engine) = crate::dnsengine::engine() else {
+        return fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running");
+    };
+    ok_json(engine.resolve(&name, qtype_num).await)
 }
 
 pub async fn logs(State(st): State<Arc<AppState>>) -> Response {

@@ -13,8 +13,8 @@
 //!     calls per sync;
 //!   * never treats another proxy addon's core as "ours", so stale rules are
 //!     always removed when *this* core stops;
-//!   * hands DNS to the core through a Rust failover guard with native
-//!     upstream fallbacks (see `dnsguard.rs`) instead of pointing dnsmasq at
+//!   * hands DNS to the native Rust engine with its own split/cache/failover
+//!     (see `dnsengine/`) instead of pointing dnsmasq at
 //!     a socket that may already be dead.
 //!
 //! External binaries still used: `nft` and `ip` (kernel API), `fw4` /
@@ -281,7 +281,12 @@ impl Ctx {
     }
 
     fn fw4_include(&self) -> PathBuf {
-        self.run_dir.join("fw4-input.nft")
+        // Persistent on purpose: `/etc/config/firewall` (kept by sysupgrade)
+        // references this path, so it must live in the same lifecycle. A
+        // /var/run file vanished on reboot/upgrade while the include stayed,
+        // leaving fw4 with a dangling reference and silently dropping the WAN
+        // guard.
+        PathBuf::from("/etc/flclash/fw4-input.nft")
     }
 
     fn guard_state_path(&self) -> PathBuf {
@@ -1308,10 +1313,8 @@ fn prepare_config(ctx: &Ctx) -> bool {
     } else {
         format!("0.0.0.0:{}", ctx.dns_port)
     };
-    let dns_mode = match ctx.flclash.get("dns", "mode").as_deref() {
-        Some("fake-ip" | "mixed") => "fake-ip",
-        _ => "redir-host",
-    };
+    // Fake-IP is disabled plugin-wide: the core always runs redir-host.
+    let dns_mode = "redir-host";
     if doc.top_index("dns").is_none() {
         let block = DEFAULT_DNS_BLOCK
             .replace("0.0.0.0:1053", &dns_listen)
@@ -1447,9 +1450,15 @@ fn dnsmasq_conf_dir(dhcp: &Uci, uci_dir: &Path) -> PathBuf {
             return PathBuf::from(dir);
         }
     }
-    // OpenWrt renders dnsmasq's runtime config to /tmp/etc/dnsmasq.conf.<cfg>;
-    // the first conf-dir= line is authoritative for add-on drop-ins.
-    if let Ok(entries) = fs::read_dir("/tmp/etc") {
+    // OpenWrt renders dnsmasq's runtime config to /var/etc/dnsmasq.conf.<cfg>
+    // (newer releases) or /tmp/etc/dnsmasq.conf.<cfg>; the first conf-dir=
+    // line is authoritative for add-on drop-ins. Older firmware silently used
+    // /tmp/dnsmasq.d even though dnsmasq read a different directory, so the
+    // hand-off never took effect there.
+    for base in ["/var/etc", "/tmp/etc"] {
+        let Ok(entries) = fs::read_dir(base) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !name.starts_with("dnsmasq.conf.") {
@@ -1755,6 +1764,16 @@ fn core_dns_target(ctx: &Ctx) -> Option<String> {
     None
 }
 
+/// Removes the drop-in written by older builds into `/tmp/dnsmasq.d` when the
+/// live confdir is somewhere else, so dnsmasq cannot see two `server=` sets.
+fn remove_legacy_dnsmasq_dropin(active: &Path) -> bool {
+    let legacy = Path::new("/tmp/dnsmasq.d/flclash-dns.conf");
+    if active != legacy && legacy.exists() {
+        return fs::remove_file(legacy).is_ok();
+    }
+    false
+}
+
 fn dns_on(ctx: &Ctx) -> Result<(), String> {
     let changed = prepare_config(ctx);
     if changed && core_alive(ctx) {
@@ -1790,11 +1809,10 @@ fn dns_on(ctx: &Ctx) -> Result<(), String> {
     write_guard_state(ctx, true, &core, &fallbacks);
 
     let conf_path = ctx.dnsmasq_conf_path();
-    let mut restart;
+    let mut restart = remove_legacy_dnsmasq_dropin(&conf_path);
     if ctx.acl.mode != "all" {
         // Only selected clients are hijacked by nft. A global dnsmasq
         // upstream would route everyone else through the proxy resolver.
-        restart = false;
         for path in [
             conf_path.clone(),
             PathBuf::from(format!("{}.new", conf_path.display())),
@@ -1824,7 +1842,7 @@ fn dns_off(ctx: &Ctx) {
 
 fn dns_off_inner(ctx: &Ctx, manage_filter: bool) {
     let conf_path = ctx.dnsmasq_conf_path();
-    let mut changed = false;
+    let mut changed = remove_legacy_dnsmasq_dropin(&conf_path);
     for path in [conf_path.clone(), PathBuf::from(format!("{}.new", conf_path.display()))] {
         if fs::remove_file(&path).is_ok() {
             changed = true;
@@ -2634,7 +2652,14 @@ fn fw4_legacy_cleanup(ctx: &Ctx) {
             }
         }
     }
-    let _ = fs::remove_file(ctx.fw4_include());
+    // The persistent include must never disappear while /etc/config/firewall
+    // still references it (service stop, package upgrade). Truncate it into a
+    // valid empty nftables file instead of unlinking it.
+    let include = ctx.fw4_include();
+    if !write_atomic(&include, "", 0o600) {
+        let _ = fs::create_dir_all(include.parent().unwrap_or(Path::new("/etc/flclash")));
+        let _ = fs::write(&include, "");
+    }
     let _ = fs::write(&marker, "");
 }
 
@@ -3936,6 +3961,8 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         assert!(plan.contains("table inet flclash"));
         assert!(plan.contains("chain prerouting_dns"));
         assert!(plan.contains("udp dport 53 redirect to :1053"));
+        // DNS over TCP must not bypass the local resolver.
+        assert!(plan.contains("tcp dport 53 redirect to :1053"));
         assert!(plan.contains("iifname { \"br-lan\" }"));
         assert!(plan.contains("chain output_tcp"));
         assert!(plan.contains("FlClash SSH bypass"));
