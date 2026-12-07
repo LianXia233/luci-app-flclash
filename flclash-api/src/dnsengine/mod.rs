@@ -85,6 +85,8 @@ pub struct Settings {
     pub rule_sources: Vec<(String, String)>,
     pub rule_update_hours: u64,
     pub mixed_port: u16,
+    /// Native fallback resolvers published by the guard state (saved/dnsmasq).
+    pub fallbacks: Vec<String>,
     /// Hash of the core-side DNS inputs (run mode, proxy mode, IPv6, fake-ip
     /// mode). A change invalidates cached answers even though no engine UCI
     /// key changed.
@@ -129,6 +131,7 @@ impl Default for Settings {
             rule_sources: Vec::new(),
             rule_update_hours: 12,
             mixed_port: DEFAULT_MIXED_PORT,
+            fallbacks: Vec::new(),
             cache_epoch: 0,
             signature: 0,
         };
@@ -265,9 +268,11 @@ impl Settings {
             .filter(|port| *port > 0)
             .unwrap_or(DEFAULT_MIXED_PORT);
 
-        // The rules engine publishes the core target in the guard state file;
-        // fall back to the UCI DNS port when it has not run yet.
-        settings.core = read_core_target().or_else(|| {
+        // The rules engine publishes the core target and native fallbacks in the
+        // guard state file; fall back to the UCI DNS port when it has not run yet.
+        let (guard_core, guard_fallbacks) = read_guard_state();
+        settings.fallbacks = guard_fallbacks;
+        settings.core = guard_core.or_else(|| {
             flclash
                 .get("proxy", "dns_port")
                 .and_then(|value| value.trim().parse::<u16>().ok())
@@ -325,6 +330,8 @@ impl Settings {
         self.fake_ip_filter.hash(&mut hasher);
         self.rule_preset.hash(&mut hasher);
         self.user_rule_sources.hash(&mut hasher);
+        self.mixed_port.hash(&mut hasher);
+        self.fallbacks.hash(&mut hasher);
         self.cache_epoch.hash(&mut hasher);
         hasher.finish()
     }
@@ -370,6 +377,7 @@ impl Settings {
                 specs.push(format!("udp://{ip}:53"));
             }
         }
+        append_fallback_specs(&mut specs, &self.fallbacks);
         specs
     }
 
@@ -386,6 +394,7 @@ impl Settings {
                 specs.push(entry.clone());
             }
         }
+        append_fallback_specs(&mut specs, &self.fallbacks);
         specs
     }
 }
@@ -544,18 +553,53 @@ fn run_dir() -> PathBuf {
     PathBuf::from(std::env::var("FLCLASH_RUN_DIR").unwrap_or_else(|_| "/var/run/flclash".into()))
 }
 
-fn read_core_target() -> Option<String> {
+fn append_fallback_specs(specs: &mut Vec<String>, fallbacks: &[String]) {
+    for raw in fallbacks {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let spec = if trimmed.contains("://") {
+            trimmed.to_string()
+        } else {
+            format!("udp://{trimmed}")
+        };
+        if !specs.contains(&spec) {
+            specs.push(spec);
+        }
+    }
+}
+
+fn read_guard_state() -> (Option<String>, Vec<String>) {
     let path = std::env::var("FLCLASH_DNS_GUARD_STATE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| run_dir().join("dns-guard.json"));
-    let text = std::fs::read_to_string(path).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    value
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return (None, Vec::new());
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return (None, Vec::new());
+    };
+    let core = value
         .get("core")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|core| !core.is_empty())
-        .map(str::to_string)
+        .map(str::to_string);
+    let fallbacks = value
+        .get("fallbacks")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    (core, fallbacks)
 }
 
 fn hash_file(hasher: &mut DefaultHasher, path: &Path) {
@@ -2209,5 +2253,23 @@ mod tests {
             .domestic_specs()
             .iter()
             .any(|spec| spec.contains("223.5.5.5")));
+    }
+
+    #[test]
+    fn signature_tracks_mixed_port_and_fallbacks_join_specs() {
+        let mut a = Settings::default();
+        let sig_a = a.compute_signature();
+        a.mixed_port = 7899;
+        assert_ne!(sig_a, a.compute_signature());
+
+        a.fallbacks = vec!["192.168.1.1:53".into()];
+        assert!(a
+            .foreign_specs()
+            .iter()
+            .any(|spec| spec == "udp://192.168.1.1:53"));
+        assert!(a
+            .domestic_specs()
+            .iter()
+            .any(|spec| spec == "udp://192.168.1.1:53"));
     }
 }

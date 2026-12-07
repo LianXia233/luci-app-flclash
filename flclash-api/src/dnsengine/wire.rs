@@ -372,6 +372,14 @@ pub fn with_ecs(packet: &[u8], client: IpAddr, prefix: u8) -> Option<Vec<u8>> {
     ecs.push(0); // scope prefix
     ecs.extend_from_slice(&addr[..used]);
 
+    let mut opt_ttl = 0u32;
+    let _ = walk_records(packet, |section, record| {
+        if section == 2 && record.rtype == TYPE_OPT {
+            // Preserve the DNSSEC OK (DO) bit (0x8000 in OPT flags).
+            opt_ttl = record.ttl & 0x0000_8000;
+        }
+    });
+
     let mut out = packet[..parsed.question_end].to_vec();
     // qdcount stays; clear an/ns counts, set arcount=1.
     for offset in [6usize, 8] {
@@ -381,7 +389,7 @@ pub fn with_ecs(packet: &[u8], client: IpAddr, prefix: u8) -> Option<Vec<u8>> {
     out.push(0); // root name
     out.extend_from_slice(&TYPE_OPT.to_be_bytes());
     out.extend_from_slice(&1232u16.to_be_bytes()); // UDP payload size
-    out.extend_from_slice(&0u32.to_be_bytes()); // extended rcode / flags
+    out.extend_from_slice(&opt_ttl.to_be_bytes()); // extended rcode / flags (DO preserved)
     out.extend_from_slice(&(ecs.len() as u16).to_be_bytes());
     out.extend_from_slice(&ecs);
     Some(out)
@@ -487,6 +495,23 @@ mod tests {
         assert_eq!(u16::from_be_bytes([with[option + 4], with[option + 5]]), 2);
         assert_eq!(with[option + 6], 56);
         assert_eq!(with[option + 7], 0);
+    }
+
+    #[test]
+    fn ecs_preserves_dnssec_do_bit() {
+        let mut packet = query("dnssec.example.com", TYPE_A);
+        packet[10..12].copy_from_slice(&1u16.to_be_bytes());
+        packet.push(0); // root name
+        packet.extend_from_slice(&TYPE_OPT.to_be_bytes());
+        packet.extend_from_slice(&4096u16.to_be_bytes());
+        packet.extend_from_slice(&0x0000_8000u32.to_be_bytes()); // DO bit set
+        packet.extend_from_slice(&0u16.to_be_bytes());
+
+        let with = with_ecs(&packet, "1.2.3.4".parse().unwrap(), 24).unwrap();
+        let parsed = parse_query(&with).unwrap();
+        let opt = parsed.question_end;
+        let ttl = u32::from_be_bytes([with[opt + 5], with[opt + 6], with[opt + 7], with[opt + 8]]);
+        assert_eq!(ttl & 0x0000_8000, 0x0000_8000);
     }
 
     #[test]
