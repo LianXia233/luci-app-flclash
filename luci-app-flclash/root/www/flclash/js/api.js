@@ -183,6 +183,37 @@ window.FlClashAPI = (function () {
       return live('dnsQueries', '/dns/queries');
     },
 
+    /* Native DNS engine (Rust/Tokio, inside flclash-api). */
+    dnsEngine: function () {
+      if (cfg.mock && mock && typeof mock.dnsEngine === 'function') return mock.dnsEngine();
+      return live('dnsEngine', '/dns/engine');
+    },
+    dnsEngineQueries: function (options) {
+      options = options || {};
+      const limit = Math.max(1, Math.min(1000, Number(options.limit) || 200));
+      const filter = String(options.q || '').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64);
+      if (cfg.mock && mock && typeof mock.dnsEngineQueries === 'function')
+        return mock.dnsEngineQueries(limit, filter);
+      return request('/dns/engine/queries?limit=' + limit + (filter ? '&q=' + encodeURIComponent(filter) : ''));
+    },
+    dnsEngineConfig: function (patch) {
+      return live('dnsEngineConfig', { path: '/dns/engine/config', method: 'POST' }, patch || {});
+    },
+    dnsEngineFlush: function () {
+      return live('dnsEngineFlush', { path: '/dns/engine/flush', method: 'POST' });
+    },
+    dnsEngineReload: function () {
+      return live('dnsEngineReload', { path: '/dns/engine/reload', method: 'POST' });
+    },
+    dnsEngineUpdateRules: function () {
+      return live('dnsEngineUpdateRules', { path: '/dns/engine/rules/update', method: 'POST' });
+    },
+    dnsEngineResolve: function (name, type) {
+      if (cfg.mock && mock && typeof mock.dnsEngineResolve === 'function')
+        return mock.dnsEngineResolve(name, type);
+      return request('/dns/engine/resolve?name=' + encodeURIComponent(name) + '&type=' + encodeURIComponent(type || 'A'));
+    },
+
     systemProxy: function () {
       if (cfg.mock && mock && typeof mock.systemProxy === 'function') {
         return mock.systemProxy();
@@ -284,6 +315,8 @@ window.FlClashAPI = (function () {
     updateRuleProvider: function (name) {
       return live('updateRuleProvider', { path: '/providers/rules/' + encodeURIComponent(name) + '/update', method: 'POST' }, {});
     },
+    geoStatus: function () { return live('geoStatus', '/system/geo'); },
+    saveGeoConfig: function (patch) { return live('saveGeoConfig', { path: '/system/geo', method: 'PUT' }, patch); },
     geoUpdate: function () { return live('geoUpdate', { path: '/system/geo', method: 'POST' }, {}); },
 
     /* ---- advanced DNS ---- */

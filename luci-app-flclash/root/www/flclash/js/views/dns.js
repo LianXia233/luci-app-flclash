@@ -1,11 +1,9 @@
-/* View: DNS 查询 — live mihomo DNS query log.
+/* View: DNS 查询 — live resolver audit log.
  *
- * Data source: the backend distils the core's debug log ([DNS] resolve /
- * cache hit / answer lines) into GET /dns/queries while this page polls it.
- * The core is temporarily switched to log-level=debug while the page is open
- * and restored afterwards — passive logging without flooding syslog.
- * A manual resolver is kept in the toolbar: those queries go through the
- * core resolver too, so they show up in the same log.
+ * Data source: the native Rust/Tokio DNS engine keeps a bounded in-memory
+ * audit ring and GET /dns/queries returns it in this view's historical row
+ * shape. The manual resolver in the toolbar goes through the same engine
+ * pipeline (split + cache + rules), so it shows up here too.
  */
 (function () {
   'use strict';
@@ -34,7 +32,7 @@
           '<option value="CNAME">CNAME</option><option value="TXT">TXT</option></select>' +
         '<button class="btn is-primary" data-act="resolve" type="button">' + icon('bolt', 16) + '查询</button>' +
       '</div>' +
-      '<div class="dns-note">查看本页时内核会临时开启 DNS 查询日志（debug），离开页面自动恢复；「发起」= 该解析使用的出站路径。</div>' +
+      '<div class="dns-note">数据来自原生 DNS 引擎的查询审计（内存环形缓冲，约 4000 条）；「发起」= 本次解析实际使用的路径（直连 / 代理 / 屏蔽）。</div>' +
       '<div class="seg-chips" data-role="tabs" role="tablist" aria-label="过滤"></div>' +
       '<section class="card is-flush"><div class="table-wrap" data-role="table"></div></section>';
 
@@ -75,7 +73,13 @@
     function renderRows() {
       const list = rowsOf();
       if (!list.length) {
-        table.innerHTML = ui.empty('暂无 DNS 查询记录 — 打开本页后内核会开始记录', 'dns');
+        const proxyOff = ctx.state.status && ctx.state.status.proxyMode === 'off';
+        table.innerHTML = ui.empty(
+          proxyOff
+            ? '暂无 DNS 查询记录 — 当前透明代理已关闭（局域网 DNS 未接入引擎）；可使用上方手动查询或开启透明代理'
+            : '暂无 DNS 查询记录 — 有新的 DNS 请求经过引擎后会实时显示',
+          'dns'
+        );
         return;
       }
       table.innerHTML = '<table class="data"><thead><tr>' +
@@ -135,9 +139,16 @@
       button.disabled = true;
       api.dnsResolve(name, typeSel.value)
         .then(function (reply) {
-          const answers = ((reply && (reply.answer || reply.Answer)) || [])
-            .map(function (record) { return record.data; });
-          ui.toast(name + ' → ' + (answers.length ? answers.join(', ') : '无记录'), answers.length ? 'ok' : 'error');
+          let answers = [];
+          if (reply && Array.isArray(reply.answers)) {
+            answers = reply.answers;
+          } else if (reply && Array.isArray(reply.answer || reply.Answer)) {
+            answers = (reply.answer || reply.Answer).map(function (record) { return record.data; });
+          }
+          const summary = answers.length
+            ? answers.join(', ')
+            : (reply && reply.rcode === 3 ? 'NXDOMAIN' : (reply && reply.error ? reply.error : '无记录'));
+          ui.toast(name + ' → ' + summary, answers.length ? 'ok' : 'error');
           return refresh();
         })
         .catch(function (error) { ui.toast('查询失败: ' + (error.message || error), 'error'); })

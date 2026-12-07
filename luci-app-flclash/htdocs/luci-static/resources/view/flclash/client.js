@@ -418,6 +418,7 @@ return view.extend({
 		s = m.section(form.NamedSection, 'main', 'flclash');
 		s.anonymous = true;
 		s.tab('service', _('Service'));
+		s.tab('dns', _('Split DNS'));
 		s.tab('access', _('Access Control'));
 
 		o = s.taboption('service', form.DummyValue, '_status_strip');
@@ -439,33 +440,6 @@ return view.extend({
 			applyCoreToggle(!!(ev && ev.target && ev.target.checked));
 		};
 
-		/* 紧跟内核开关的“启用代理”：打开即接管局域网流量，并把接管模式从 off
-		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
-		 * 关闭时把模式退回 off，nft 规则随 state machine 一起下线。
-		 * 这是虚拟选项（UCI 里没有对应键），写入逻辑自己落到 proxy 段。 */
-		o = s.taboption('service', form.Flag, '_enable_proxy', _('启用代理'),
-			_('开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。'));
-		o.default = '0';
-		o.rmempty = false;
-		o.cfgvalue = function () {
-			return uci.get('flclash', 'proxy', 'enabled') === '1' ? '1' : '0';
-		};
-		o.write = function (section_id, value) {
-			const on = (value === '1' || value === 'on' || value === 'true' || value === true);
-			uci.set('flclash', 'proxy', 'enabled', on ? '1' : '0');
-			if (on) {
-				const mode = uci.get('flclash', 'proxy', 'mode');
-				if (!mode || mode === 'off')
-					uci.set('flclash', 'proxy', 'mode', 'redirect');
-			}
-			else {
-				uci.set('flclash', 'proxy', 'mode', 'off');
-			}
-			/* 绝不写 main.enabled：内核开关是独立项，由上方 'enabled' 表单项
-			 * 单独暂存。这里回写 1 会在 Save/Save & Apply 的 uci.save() 阶段
-			 * 覆盖用户刚关闭的内核状态。 */
-		};
-
 		/* Runtime-only control, deliberately a DummyValue: the selection lives
 		 * in the core, not in UCI, so it must never be stageable for Save &
 		 * Apply. It sits right below the on/off switch because that is where
@@ -482,12 +456,6 @@ return view.extend({
 			_('Key required by every WebUI client; rotating it signs out open sessions.'));
 		o.cfgvalue = function () {
 			return secretBox.element;
-		};
-
-		o = s.taboption('service', form.DummyValue, '_core', _('Core'),
-			_('sing-box from the feed package (>= 1.15.0-alpha13). There is no bundled second core and no switch; upgrade it with the firmware package manager.'));
-		o.cfgvalue = function () {
-			return 'sing-box';
 		};
 
 		o = s.taboption('service', form.ListValue, 'mode', _('Routing mode'));
@@ -600,6 +568,83 @@ return view.extend({
 			_('The fast path bypasses netfilter and makes REDIRECT fail for LAN TCP; the original value is restored on stop.'));
 		so.default = '1';
 		so.rmempty = false;
+
+		/* ------------------------------------------------------- Split DNS */
+
+		const psnStatus = E('span', { 'class': 'label' }, _('Collecting data...'));
+		o = s.taboption('dns', form.DummyValue, '_psn_status', _('机场下发 proxy-server-nameserver'));
+		o.render = function () {
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('机场下发 proxy-server-nameserver')),
+				E('div', { 'class': 'cbi-value-field' }, [
+					psnStatus,
+					E('div', { 'class': 'cbi-value-description' },
+						_('各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。'))
+				])
+			]);
+		};
+		L.resolveDefault(fc.dnsEngine(), {}).then((res) => {
+			const cfg = (res && res.settings) || {};
+			const ap = cfg.airport_proxy_dns || [];
+			const def = cfg.proxy_dns || [];
+			if (ap.length) {
+				psnStatus.className = 'label success';
+				dom.content(psnStatus, _('已识别机场下发: %s').format(ap.join(', ')));
+			} else if (def.length) {
+				psnStatus.className = 'label';
+				dom.content(psnStatus, _('未下发，使用默认: %s').format(def.join(', ')));
+			} else {
+				psnStatus.className = 'label';
+				dom.content(psnStatus, _('未下发（跟随国内 DNS 直连解析）'));
+			}
+		}).catch(() => {
+			dom.content(psnStatus, _('DNS 引擎未运行'));
+		});
+
+		o = s.taboption('dns', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');
+		ss = o.subsection;
+
+		so = ss.option(form.Flag, 'split', _('启用分流域名解析'),
+			_('国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。'));
+		so.default = '1';
+		so.rmempty = false;
+
+		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
+		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'foreign_dns', _('国外 DNS 服务器'));
+		so.placeholder = 'https://1.1.1.1/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS（纯 IP）'));
+		so.placeholder = '223.5.5.5';
+		so.validate = function (section_id, value) {
+			return (!value || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('plain IP address'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
+
+		so = ss.option(form.DynamicList, 'proxy_dns', _('节点域名默认 DNS（proxy-server-nameserver）'),
+			_('机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。'));
+		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.validate = function (section_id, value) {
+			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
+				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
+		};
+		so.depends('split', '1');
+		so.rmempty = true;
 
 		/* ------------------------------------------------------- Access Control */
 

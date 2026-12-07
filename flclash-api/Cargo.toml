@@ -1,6 +1,6 @@
 [package]
 name = "flclash-api"
-version = "2.1.0"
+version = "2.2.1"
 edition = "2021"
 description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local mihomo controller and serves the static WebUI from the same origin."
 
@@ -22,6 +22,8 @@ serde_yaml = "0.9"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 flate2 = "1"
+# Domain rule matching (DOMAIN-REGEX and v2ray `regexp:` lines).
+regex = "1"
 # Native HTTP(S) for the IP profile lookup and subscription downloads:
 # rustls + webpki-roots (no system CA dependency, no curl binary).
 # Compiled in WSL — ring needs a C cross toolchain that the plain Windows

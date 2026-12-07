@@ -110,10 +110,12 @@
         return (a.name === 'GLOBAL' ? 1 : 0) - (b.name === 'GLOBAL' ? 1 : 0);
       });
       if (!groups.length) {
-        groupsBar.innerHTML = ui.empty(coreStopped() ? '当前配置没有可切换的策略组' : '内核停止或无策略组', 'layers');
+        groupsBar.hidden = true;
+        groupsBar.innerHTML = '';
         renderNote();
         return;
       }
+      groupsBar.hidden = false;
       const all = '<button class="seg-chip' + (activeGroup ? '' : ' is-active') + '" data-group="" type="button">' +
         '<span class="seg-chip-name">全部</span>' +
         '<span class="seg-chip-now">' + groups.length + ' 组</span></button>';

@@ -12,8 +12,9 @@
 					"list_profiles", "get_profile_raw",
 					"list_proxies", "list_rules", "list_rule_providers",
 					"get_dns_config", "query_dns", "list_dns_queries",
+					"get_dns_engine", "dns_engine_queries", "resolve_dns_engine",
 					"list_snapshots", "get_mixin", "get_task",
-					"get_update_status", "get_secret_meta"
+					"get_update_status", "get_geo_status", "get_secret_meta"
 				]
 			},
 			"uci": [ "flclash" ],
@@ -32,6 +33,7 @@
 					"select_proxy", "test_proxy", "test_group", "refresh_ipinfo",
 					"update_rule_provider", "update_proxy_provider",
 					"save_acl", "save_mixin", "validate_config", "flush_dns",
+					"flush_dns_engine", "reload_dns_engine", "update_dns_engine_rules",
 					"close_connection",
 					"create_snapshot", "restore_snapshot", "delete_snapshot",
 					"upload_snapshot", "clean_logs",

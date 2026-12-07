@@ -9,15 +9,15 @@
     const root = document.createElement('div');
     root.className = 'view page';
     const items = [
-      ['dns', 'DNS 查询', '内核 DNS 解析日志与手动查询', 'dns'],
+      ['dnsEngine', 'DNS 引擎', '原生分流、缓存、规则订阅与查询审计', 'dns'],
+      ['dns', 'DNS 查询', '引擎查询日志与手动解析', 'dns'],
       ['logs', '运行日志', '内核事件与排障信息', 'logs'],
       ['rules', '规则', '当前生效的分流规则', 'split'],
       ['requests', '实时连接', '当前活动连接与流量', 'requests'],
       ['settings', '设置', '网络、内核与外观参数', 'settings'],
       ['backup', '备份与恢复', '快照、下载与一键恢复配置', 'backup'],
       ['mixin', '配置混入', '规则/DNS 覆写与合并预览', 'tune'],
-      ['acl', '访问控制', '局域网黑白名单与端口/网段排除', 'acl'],
-      ['dnsAdvanced', 'DNS 进阶', 'Fallback、分组解析与分域名策略', 'dns']
+      ['acl', '访问控制', '局域网黑白名单与端口/网段排除', 'acl']
     ];
     root.innerHTML = '<div class="tool-grid">' + items.map(function (item) {
       return '<button class="tool-card" data-go="' + item[0] + '" type="button">' +
@@ -48,7 +48,7 @@
         '<div class="settings-row"><label class="row-copy" for="probe-target"><span class="row-title">目标</span><span class="row-desc" data-role="probe-hint">URL / host:port / 域名</span></label>' +
           '<input class="input" id="probe-target" data-role="probe-target" placeholder="https://www.gstatic.com/generate_204" style="max-width:280px"></div>' +
         '<div class="settings-row" data-role="dns-row" hidden><label class="row-copy" for="probe-dns"><span class="row-title">DNS 服务器 / 类型</span></label>' +
-          '<span class="col" style="gap:6px;align-items:flex-end"><input class="input" id="probe-dns" data-role="probe-dns" value="127.0.0.1:1053" style="max-width:190px">' +
+          '<span class="col" style="gap:6px;align-items:flex-end"><input class="input" id="probe-dns" data-role="probe-dns" value="127.0.0.1:1055" style="max-width:190px">' +
           '<select class="input" data-role="probe-qtype" style="max-width:190px"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>SRV</option><option>PTR</option></select></span></div>' +
         '<div class="settings-row"><div class="row-copy"><div class="row-title">结果</div><div class="row-desc" data-role="probe-result">尚未运行</div></div>' +
           '<button class="btn is-primary" data-act="probe" type="button">开始探测</button></div>' +
@@ -200,8 +200,11 @@
     ui.$('[data-act="probe"]', root).addEventListener('click', function () {
       const button = this;
       const mode = modeSelect.value;
-      const target = targetInput.value.trim();
+      let target = targetInput.value.trim();
       if (!target) { ui.toast('请输入目标', 'error'); return; }
+      if ((mode === 'https' || mode === 'http') && !/^https?:\/\//i.test(target)) {
+        target = mode + '://' + target;
+      }
       const body = { target: target, mode: mode, timeoutMs: 5000 };
       if (mode === 'dns') {
         body.dnsServer = ui.$('[data-role="probe-dns"]', root).value.trim();

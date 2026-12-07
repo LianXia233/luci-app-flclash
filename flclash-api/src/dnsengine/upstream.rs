@@ -1,0 +1,708 @@
+//! Upstream transports: UDP, TCP, DoT and DoH.
+//!
+//! AtomDNS's upstream set in the formats its WebUI accepts (`udp://`,
+//! `tcp://`, `tls://`, `https://`) is mapped onto Tokio. A group issues the
+//! first N requests concurrently and returns the first usable answer; the
+//! losers are cancelled. Health (success/failure counts and latency) is
+//! recorded per entry for the status page and for future ordering.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
+
+use super::wire;
+
+const BOOTSTRAP_TTL_SECS: i64 = 600;
+
+/// Resolved bootstrap hostnames, kept process-wide so every upstream in a
+/// group shares the answer. Entries are short-lived; DoH endpoints change IPs.
+fn bootstrap_cache() -> &'static Mutex<HashMap<String, (IpAddr, i64)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (IpAddr, i64)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Default)]
+pub struct Health {
+    pub success: AtomicU64,
+    pub failure: AtomicU64,
+    pub total_ms: AtomicU64,
+    pub last_ms: AtomicU64,
+    pub last_error: Mutex<String>,
+}
+
+impl Health {
+    pub fn record_ok(&self, elapsed: Duration) {
+        self.success.fetch_add(1, Ordering::Relaxed);
+        let ms = elapsed.as_millis() as u64;
+        self.total_ms.fetch_add(ms, Ordering::Relaxed);
+        self.last_ms.store(ms, Ordering::Relaxed);
+        if let Ok(mut error) = self.last_error.lock() {
+            error.clear();
+        }
+    }
+
+    pub fn record_error(&self, error: &str) {
+        self.failure.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = error.chars().take(160).collect();
+        }
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        let success = self.success.load(Ordering::Relaxed);
+        let failure = self.failure.load(Ordering::Relaxed);
+        let total = success + failure;
+        let avg = if success > 0 {
+            self.total_ms.load(Ordering::Relaxed) / success
+        } else {
+            0
+        };
+        let last_error = self
+            .last_error
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default();
+        serde_json::json!({
+            "success": success,
+            "failure": failure,
+            "total": total,
+            "avg_ms": avg,
+            "last_ms": self.last_ms.load(Ordering::Relaxed),
+            "last_error": last_error,
+        })
+    }
+}
+
+#[derive(Clone)]
+enum Kind {
+    Udp,
+    Tcp,
+    Tls { sni: String },
+    Https { url: reqwest::Url },
+}
+
+#[derive(Clone)]
+pub struct Upstream {
+    pub tag: String,
+    /// The address as configured, for the status page.
+    pub addr: String,
+    kind: Kind,
+    endpoint: Endpoint,
+    timeout: Duration,
+    pub health: Arc<Health>,
+}
+
+#[derive(Clone)]
+enum Endpoint {
+    /// No name resolution needed.
+    Addr(SocketAddr),
+    /// Resolve through the bootstrap upstreams before every fresh connect.
+    Host { host: String, port: u16 },
+}
+
+/// Parses one UCI DNS entry. Returns a descriptive error for protocols the
+/// engine does not implement (DoQ/DoH3), so the UI can show why an entry was
+/// dropped instead of silently ignoring it.
+pub fn parse_upstream(raw: &str, timeout_ms: u64) -> Result<Upstream, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("empty upstream".into());
+    }
+    let timeout = Duration::from_millis(timeout_ms.clamp(200, 10_000));
+    let normalized = if raw.starts_with("udp://")
+        || raw.starts_with("tcp://")
+        || raw.starts_with("tls://")
+        || raw.starts_with("dot://")
+        || raw.starts_with("https://")
+        || raw.starts_with("doh://")
+        || raw.starts_with("h3://")
+        || raw.starts_with("quic://")
+        || raw.starts_with("doq://")
+        || raw.starts_with("dhcp://")
+    {
+        raw.to_string()
+    } else if let Some((host, port)) = raw.rsplit_once('#') {
+        // dnsmasq syntax: 223.5.5.5#53
+        format!("udp://{}:{}", host.trim(), port.trim())
+    } else if raw.starts_with('[') {
+        format!("udp://{raw}")
+    } else if raw.matches(':').count() > 1 {
+        // Bare IPv6 without a port.
+        format!("udp://[{raw}]:53")
+    } else if raw.contains(':') {
+        format!("udp://{raw}")
+    } else if raw.parse::<IpAddr>().is_ok() {
+        format!("udp://{raw}:53")
+    } else {
+        format!("udp://{raw}:53")
+    };
+
+    let scheme_end = normalized.find("://").ok_or("missing scheme")?;
+    let scheme = normalized[..scheme_end].to_ascii_lowercase();
+    let rest = &normalized[scheme_end + 3..];
+    match scheme.as_str() {
+        "h3" | "quic" | "doq" => Err(format!(
+            "{} is not supported by the native engine (use tls:// or https://)",
+            scheme
+        )),
+        "dhcp" => Err("dhcp:// upstreams are not supported".into()),
+        "udp" | "tcp" | "tls" | "dot" => {
+            let (host, port) = split_host_port(
+                rest,
+                if scheme == "udp" || scheme == "tcp" {
+                    53
+                } else {
+                    853
+                },
+            )?;
+            let (endpoint, display) = endpoint_for(&host, port)?;
+            let kind = match scheme.as_str() {
+                "udp" => Kind::Udp,
+                "tcp" => Kind::Tcp,
+                _ => Kind::Tls {
+                    sni: host
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .to_string(),
+                },
+            };
+            Ok(Upstream {
+                tag: display.clone(),
+                addr: normalized.clone(),
+                kind,
+                endpoint,
+                timeout,
+                health: Arc::new(Health::default()),
+            })
+        }
+        "https" | "doh" => {
+            let url_text = if scheme == "doh" {
+                format!("https://{rest}")
+            } else {
+                normalized.clone()
+            };
+            let mut url = reqwest::Url::parse(&url_text)
+                .map_err(|error| format!("invalid DoH URL: {error}"))?;
+            if url.path().is_empty() || url.path() == "/" {
+                let _ = url.set_path("/dns-query");
+            }
+            let host = url.host_str().ok_or("DoH URL without host")?.to_string();
+            let port = url.port_or_known_default().unwrap_or(443);
+            let (endpoint, display) = endpoint_for(&host, port)?;
+
+            Ok(Upstream {
+                tag: display,
+                addr: normalized.clone(),
+                kind: Kind::Https { url },
+                endpoint,
+                timeout,
+                health: Arc::new(Health::default()),
+            })
+        }
+        _ => Err(format!("unknown upstream scheme `{scheme}`")),
+    }
+}
+
+fn endpoint_for(host: &str, port: u16) -> Result<(Endpoint, String), String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let bare = host.split('%').next().unwrap_or(host);
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        let addr = SocketAddr::new(ip, port);
+        return Ok((Endpoint::Addr(addr), addr.to_string()));
+    }
+    if host.is_empty() || host.contains('/') {
+        return Err(format!("invalid upstream host `{host}`"));
+    }
+    Ok((
+        Endpoint::Host {
+            host: host.to_string(),
+            port,
+        },
+        format!("{host}:{port}"),
+    ))
+}
+
+fn split_host_port(value: &str, default_port: u16) -> Result<(String, u16), String> {
+    let value = value.trim();
+    if let Some(rest) = value.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']').ok_or("invalid IPv6 upstream")?;
+        let port = tail
+            .strip_prefix(':')
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse::<u16>().map_err(|_| "invalid port".to_string()))
+            .transpose()?
+            .unwrap_or(default_port);
+        return Ok((format!("[{host}]"), port));
+    }
+    if value.matches(':').count() > 1 {
+        return Ok((value.to_string(), default_port));
+    }
+    if let Some((host, port)) = value.rsplit_once(':') {
+        if !host.is_empty() && !port.is_empty() {
+            return Ok((
+                host.to_string(),
+                port.parse::<u16>()
+                    .map_err(|_| "invalid port".to_string())?,
+            ));
+        }
+    }
+    Ok((value.to_string(), default_port))
+}
+
+// ------------------------------------------------------------------ groups
+
+pub struct Group {
+    pub entries: Vec<Arc<Upstream>>,
+    pub concurrent: usize,
+    pub errors: Vec<String>,
+}
+
+impl Group {
+    pub fn new(specs: &[String], timeout_ms: u64, concurrent: usize) -> Group {
+        let mut entries = Vec::new();
+        let mut errors = Vec::new();
+        for spec in specs {
+            match parse_upstream(spec, timeout_ms) {
+                Ok(upstream) => entries.push(Arc::new(upstream)),
+                Err(error) => errors.push(format!("{spec}: {error}")),
+            }
+        }
+        Group {
+            entries,
+            concurrent: concurrent.clamp(1, 4),
+            errors,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Race the first `concurrent` entries; cancel the rest on the first
+    /// usable answer. `ecs` is applied to every request (the caller only sets
+    /// it for the foreign group).
+    pub async fn query(
+        &self,
+        wire: &[u8],
+        ecs: Option<(IpAddr, u8)>,
+        bootstrap: &[SocketAddr],
+    ) -> Result<(Vec<u8>, String), String> {
+        if self.entries.is_empty() {
+            return Err(self
+                .errors
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "no upstream configured".into()));
+        }
+        let packet = match ecs {
+            Some((ip, prefix)) => wire::with_ecs(wire, ip, prefix).unwrap_or_else(|| wire.to_vec()),
+            None => wire.to_vec(),
+        };
+        // Race `concurrent` entries at a time. The order matters: with
+        // `foreign_via=core` the core entries sit first and the configured
+        // foreign resolvers are only tried after the core failed, so a direct
+        // resolver can never leak ahead of the proxy path.
+        let mut last_error = String::new();
+        let mut start = 0usize;
+        while start < self.entries.len() {
+            let end = (start + self.concurrent).min(self.entries.len());
+            let mut set = tokio::task::JoinSet::new();
+            for upstream in &self.entries[start..end] {
+                let upstream = upstream.clone();
+                let packet = packet.clone();
+                let bootstrap = bootstrap.to_vec();
+                set.spawn(async move {
+                    (
+                        upstream.tag.clone(),
+                        upstream.query(&packet, &bootstrap).await,
+                    )
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                match joined {
+                    Ok((tag, Ok(response))) if !wire::is_bad_response(&response) => {
+                        set.abort_all();
+                        return Ok((response, tag));
+                    }
+                    Ok((_tag, Ok(_))) => last_error = "upstream returned SERVFAIL/REFUSED".into(),
+                    Ok((tag, Err(error))) => last_error = format!("{tag}: {error}"),
+                    Err(error) => last_error = format!("task failed: {error}"),
+                }
+            }
+            start = end;
+        }
+        Err(if last_error.is_empty() {
+            "all upstreams failed".into()
+        } else {
+            last_error
+        })
+    }
+
+    pub fn snapshot(&self) -> Vec<serde_json::Value> {
+        self.entries
+            .iter()
+            .map(|upstream| {
+                let mut value = upstream.health.snapshot();
+                value["tag"] = upstream.tag.clone().into();
+                value["addr"] = upstream.addr.clone().into();
+                value
+            })
+            .collect()
+    }
+}
+
+impl Upstream {
+    async fn query(&self, wire: &[u8], bootstrap: &[SocketAddr]) -> Result<Vec<u8>, String> {
+        let started = Instant::now();
+        let result = match &self.kind {
+            Kind::Udp => self.query_udp(wire, bootstrap).await,
+            Kind::Tcp => self.query_tcp(wire, bootstrap, None).await,
+            Kind::Tls { sni } => self.query_tcp(wire, bootstrap, Some(sni)).await,
+            Kind::Https { url } => self.query_doh(wire, url, bootstrap).await,
+        };
+        match &result {
+            Ok(_) => self.health.record_ok(started.elapsed()),
+            Err(error) => self.health.record_error(error),
+        }
+        result
+    }
+
+    async fn resolve(&self, bootstrap: &[SocketAddr]) -> Result<SocketAddr, String> {
+        match &self.endpoint {
+            Endpoint::Addr(addr) => Ok(*addr),
+            Endpoint::Host { host, port } => {
+                let cached = {
+                    let cache = bootstrap_cache().lock().ok();
+                    cache
+                        .and_then(|cache| cache.get(host).copied())
+                        .filter(|(_, stamp)| now_secs() - *stamp < BOOTSTRAP_TTL_SECS)
+                };
+                if let Some((ip, _)) = cached {
+                    return Ok(SocketAddr::new(ip, *port));
+                }
+                let ip = resolve_host(host, bootstrap, self.timeout).await?;
+                if let Ok(mut cache) = bootstrap_cache().lock() {
+                    if cache.len() > 128 {
+                        cache.clear();
+                    }
+                    cache.insert(host.clone(), (ip, now_secs()));
+                }
+                Ok(SocketAddr::new(ip, *port))
+            }
+        }
+    }
+
+    async fn query_udp(&self, wire: &[u8], bootstrap: &[SocketAddr]) -> Result<Vec<u8>, String> {
+        let addr = self.resolve(bootstrap).await?;
+        transmit_udp(addr, wire, self.timeout).await
+    }
+
+    async fn query_tcp(
+        &self,
+        wire: &[u8],
+        bootstrap: &[SocketAddr],
+        sni: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        let addr = self.resolve(bootstrap).await?;
+        let connect = TcpStream::connect(addr);
+        let stream = tokio::time::timeout(self.timeout, connect)
+            .await
+            .map_err(|_| "connect timeout".to_string())?
+            .map_err(|error| format!("connect: {error}"))?;
+        let _ = stream.set_nodelay(true);
+        match sni {
+            Some(sni) => {
+                let config = tls_config()?;
+                let connector = tokio_rustls::TlsConnector::from(config);
+                let server_name = match sni.parse::<IpAddr>() {
+                    Ok(ip) => tokio_rustls::rustls::pki_types::ServerName::IpAddress(ip.into()),
+                    Err(_) => {
+                        tokio_rustls::rustls::pki_types::ServerName::try_from(sni.to_string())
+                            .map_err(|_| format!("invalid TLS server name `{sni}`"))?
+                    }
+                };
+                let tls =
+                    tokio::time::timeout(self.timeout, connector.connect(server_name, stream))
+                        .await
+                        .map_err(|_| "TLS handshake timeout".to_string())?
+                        .map_err(|error| format!("TLS handshake: {error}"))?;
+                exchange_stream(tls, wire, self.timeout).await
+            }
+            None => exchange_stream(stream, wire, self.timeout).await,
+        }
+    }
+
+    async fn query_doh(
+        &self,
+        wire: &[u8],
+        url: &reqwest::Url,
+        bootstrap: &[SocketAddr],
+    ) -> Result<Vec<u8>, String> {
+        // Resolve the endpoint through the bootstrap upstreams and pin the
+        // address in the HTTP client: the system resolver on the router is
+        // dnsmasq, which points back at this engine. The client is cached per
+        // (URL, address) so connection pooling still works.
+        let addr = self.resolve(bootstrap).await?;
+        let host = url.host_str().ok_or("DoH URL without host")?.to_string();
+        let client = doh_client(url, &host, addr, self.timeout)?;
+        let request = client
+            .post(url.clone())
+            .header("content-type", "application/dns-message")
+            .header("accept", "application/dns-message")
+            .body(wire.to_vec());
+        let response = tokio::time::timeout(self.timeout, request.send())
+            .await
+            .map_err(|_| "DoH timeout".to_string())?
+            .map_err(|error| format!("DoH: {}", error_chain(&error)))?;
+        if !response.status().is_success() {
+            return Err(format!("DoH HTTP {}", response.status().as_u16()));
+        }
+        let bytes = tokio::time::timeout(self.timeout, response.bytes())
+            .await
+            .map_err(|_| "DoH body timeout".to_string())?
+            .map_err(|error| format!("DoH body: {}", error_chain(&error)))?;
+        if bytes.len() < 12 {
+            return Err("DoH short response".into());
+        }
+        Ok(bytes.to_vec())
+    }
+}
+
+/// Flattens reqwest/rustls error chains: the top-level message ("error
+/// sending request") hides the actual TLS/connect failure.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut out = error.to_string();
+    let mut source = error.source();
+    let mut depth = 0;
+    while let Some(cause) = source {
+        depth += 1;
+        if depth > 6 {
+            break;
+        }
+        out.push_str(" <- ");
+        out.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    out
+}
+
+fn doh_client(
+    url: &reqwest::Url,
+    host: &str,
+    addr: SocketAddr,
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    static CACHE: OnceLock<Mutex<HashMap<String, reqwest::Client>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = format!("{url}|{addr}|{}", timeout.as_millis());
+    if let Ok(map) = cache.lock() {
+        if let Some(client) = map.get(&key) {
+            return Ok(client.clone());
+        }
+    }
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(timeout)
+        // flclash-api runs with HTTP(S)_PROXY=http://127.0.0.1:7892 so its
+        // subscription downloads use the core. DNS upstreams must never be
+        // sent through that proxy: it may be down, and a proxied DNS query is
+        // not the direct resolver the operator configured.
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("flclash-dnsengine/1");
+    if host.parse::<IpAddr>().is_err() {
+        builder = builder.resolve(host, addr);
+    }
+    let client = builder
+        .build()
+        .map_err(|error| format!("DoH client: {error}"))?;
+    if let Ok(mut map) = cache.lock() {
+        if map.len() > 64 {
+            map.clear();
+        }
+        map.insert(key, client.clone());
+    }
+    Ok(client)
+}
+
+async fn transmit_udp(addr: SocketAddr, wire: &[u8], timeout: Duration) -> Result<Vec<u8>, String> {
+    let bind = if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let socket = UdpSocket::bind(bind)
+        .await
+        .map_err(|error| format!("bind: {error}"))?;
+    socket
+        .connect(addr)
+        .await
+        .map_err(|error| format!("connect: {error}"))?;
+    socket
+        .send(wire)
+        .await
+        .map_err(|error| format!("send: {error}"))?;
+    let want_id = u16::from_be_bytes([wire[0], wire[1]]);
+    let mut buffer = vec![0u8; 65535];
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("UDP timeout".into());
+        }
+        let received = tokio::time::timeout(remaining, socket.recv(&mut buffer))
+            .await
+            .map_err(|_| "UDP timeout".to_string())?
+            .map_err(|error| format!("recv: {error}"))?;
+        if received < 12 {
+            continue;
+        }
+        // A connected socket only sees this peer, but a stale transaction ID
+        // from a previous query on a reused port must still be ignored.
+        if u16::from_be_bytes([buffer[0], buffer[1]]) == want_id {
+            buffer.truncate(received);
+            return Ok(buffer);
+        }
+    }
+}
+
+async fn resolve_host(
+    host: &str,
+    bootstrap: &[SocketAddr],
+    timeout: Duration,
+) -> Result<IpAddr, String> {
+    let servers: Vec<SocketAddr> = if bootstrap.is_empty() {
+        vec![
+            SocketAddr::from(([223, 5, 5, 5], 53)),
+            SocketAddr::from(([119, 29, 29, 29], 53)),
+        ]
+    } else {
+        bootstrap.to_vec()
+    };
+    let mut last_error = String::new();
+    let id = (now_secs() as u16) ^ (host.len() as u16) ^ 0x5a5a;
+    for query_type in [wire::TYPE_A, wire::TYPE_AAAA] {
+        let packet = wire::make_query(id, host, query_type);
+        for server in &servers {
+            match transmit_udp(*server, &packet, timeout.min(Duration::from_millis(900))).await {
+                Ok(response) => {
+                    let addresses = wire::answer_addresses(&response);
+                    if let Some(ip) = addresses.into_iter().next() {
+                        return Ok(ip);
+                    }
+                }
+                Err(error) => last_error = error,
+            }
+        }
+    }
+    Err(if last_error.is_empty() {
+        format!("bootstrap couldn't resolve {host}")
+    } else {
+        format!("bootstrap {host}: {last_error}")
+    })
+}
+
+async fn exchange_stream<S>(
+    mut stream: S,
+    wire: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut framed = Vec::with_capacity(wire.len() + 2);
+    framed.extend_from_slice(&(wire.len() as u16).to_be_bytes());
+    framed.extend_from_slice(wire);
+    tokio::time::timeout(timeout, stream.write_all(&framed))
+        .await
+        .map_err(|_| "write timeout".to_string())?
+        .map_err(|error| format!("write: {error}"))?;
+
+    let mut len_buf = [0u8; 2];
+    tokio::time::timeout(timeout, stream.read_exact(&mut len_buf))
+        .await
+        .map_err(|_| "read timeout".to_string())?
+        .map_err(|error| format!("read: {error}"))?;
+    let len = u16::from_be_bytes(len_buf) as usize;
+    if len < 12 {
+        return Err("short response".into());
+    }
+    let mut response = vec![0u8; len];
+    tokio::time::timeout(timeout, stream.read_exact(&mut response))
+        .await
+        .map_err(|_| "read timeout".to_string())?
+        .map_err(|error| format!("read: {error}"))?;
+    Ok(response)
+}
+
+fn tls_config() -> Result<Arc<tokio_rustls::rustls::ClientConfig>, String> {
+    static CONFIG: OnceLock<Arc<tokio_rustls::rustls::ClientConfig>> = OnceLock::new();
+    if let Some(config) = CONFIG.get() {
+        return Ok(config.clone());
+    }
+    // A provider may already be installed by reqwest; installing ring again
+    // fails harmlessly.
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = tokio_rustls::rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let config = Arc::new(config);
+    let _ = CONFIG.set(config.clone());
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_upstream_forms() {
+        for (raw, needle) in [
+            ("udp://223.5.5.5", "223.5.5.5:53"),
+            ("223.5.5.5", "223.5.5.5:53"),
+            ("223.5.5.5#5353", "223.5.5.5:5353"),
+            ("tls://dot.pub", "dot.pub:853"),
+            ("tcp://1.1.1.1:53", "1.1.1.1:53"),
+            ("https://dns.google/dns-query", "dns.google:443"),
+            ("https://223.5.5.5/custom/path", "223.5.5.5:443"),
+        ] {
+            let upstream = parse_upstream(raw, 1500).unwrap();
+            assert_eq!(upstream.tag, needle, "{raw}");
+        }
+    }
+
+    #[test]
+    fn rejects_unimplemented_transports() {
+        for raw in [
+            "h3://dns.google/dns-query",
+            "quic://dns.google",
+            "doq://dns.google",
+            "dhcp://eth0",
+        ] {
+            assert!(parse_upstream(raw, 1500).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn preserves_doh_path() {
+        let upstream = parse_upstream("https://dns.example/custom/dns-query", 1500).unwrap();
+        match upstream.kind {
+            Kind::Https { url, .. } => assert_eq!(url.path(), "/custom/dns-query"),
+            _ => panic!("expected DoH"),
+        }
+    }
+}

@@ -598,6 +598,34 @@ return view.extend({
 
 		/* ------------------------------------------------- versions & updates */
 		const versionNode = E('div', {});
+		let versionSig = null;
+
+		function paintVersions(versions, status) {
+			if (!versions) {
+				dom.content(versionNode, E('span', { 'class': 'flclash-empty' }, _('Collecting data...')));
+				return;
+			}
+			const sig = JSON.stringify([ versions, status && status.core_version ]);
+			if (sig === versionSig)
+				return;
+			versionSig = sig;
+			const fmtFile = (f) => {
+				if (!f)
+					return _('Not installed');
+				return '%s · %s'.format(fc.fmtBytes(f.size), f.mtime ? fc.fmtDate(f.mtime) : '—');
+			};
+			dom.content(versionNode, E('div', { 'class': 'flclash-kv' }, [
+				kv(_('Core'), '%s %s'.format(versions.core || 'sing-box',
+					(status && status.core_version) || versions.singbox || '—'),
+					versions.version_ok === false
+						? E('span', { 'class': 'label warning', 'style': 'margin-left:6px' },
+							_('Need >= %s').format(versions.min_singbox || '1.15.0-alpha13'))
+						: ''),
+				kv(_('API'), versions.api || '—'),
+				kv('geoip-cn.srs', fmtFile(versions.geoip)),
+				kv('geosite-cn.srs', fmtFile(versions.geosite))
+			]));
+		}
 		/* -------------------------------------------------------------- health */
 		const healthNode = E('div', {});
 

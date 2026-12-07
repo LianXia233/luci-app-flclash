@@ -357,6 +357,8 @@ pub async fn auto_update(st: std::sync::Arc<AppState>) {
     // id -> (next_attempt, failures). Kept in memory: a restart simply resets
     // the back-off, which is the safe direction.
     let mut schedule: HashMap<String, (i64, u32)> = HashMap::new();
+    let mut geo_next_attempt: i64 = 0;
+    let mut geo_failures: u32 = 0;
 
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
@@ -401,6 +403,79 @@ pub async fn auto_update(st: std::sync::Arc<AppState>) {
                     st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
                     eprintln!("{line}");
                 }
+            }
+        }
+
+        // GeoIP / GeoSite (.srs) auto-update.
+        if now >= geo_next_attempt {
+            let uci_dir = std::env::var("FLCLASH_UCI_DIR").unwrap_or_else(|_| "/etc/config".into());
+            let uci = crate::uci::Uci::load(&PathBuf::from(uci_dir).join("flclash"));
+            if uci.bool("update", "geo_auto_update", true) {
+                let hours = uci
+                    .get("update", "geo_update_hours")
+                    .and_then(|v| v.trim().parse::<i64>().ok())
+                    .unwrap_or(24)
+                    .clamp(1, 168);
+                let interval = hours * 3600;
+                let data_dir = PathBuf::from(&st.data_dir);
+                let stale = ["geoip-cn.srs", "geosite-cn.srs"].iter().any(|name| {
+                    let p = data_dir.join(name);
+                    match std::fs::metadata(&p).and_then(|m| m.modified()) {
+                        Ok(t) => {
+                            let mtime = t
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            now.saturating_sub(mtime) >= interval
+                        }
+                        Err(_) => true,
+                    }
+                });
+                if stale {
+                    match crate::ctrl::run_command_timeout(
+                        crate::ctrl::RULES_BIN,
+                        &["--geo-update", "sing-box"],
+                        Duration::from_secs(180),
+                    )
+                    .await
+                    {
+                        Ok(out) if out.status.success() => {
+                            geo_failures = 0;
+                            geo_next_attempt = now.saturating_add(interval);
+                            let _ = crate::profiles::refresh_active_singbox(&st);
+                            if crate::ctrl::core_reachable(&st).await {
+                                let _ = crate::profiles::service(&st, "restart").await;
+                            }
+                            if let Some(engine) = crate::dnsengine::engine() {
+                                engine.reload();
+                            }
+                            let line = format!("auto-update: geo rule-sets refreshed (interval {}h)", hours);
+                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
+                            eprintln!("{line}");
+                        }
+                        Ok(out) => {
+                            geo_failures = geo_failures.saturating_add(1);
+                            let backoff = 300i64.saturating_mul(1i64 << geo_failures.min(7)).min(21_600);
+                            geo_next_attempt = now.saturating_add(backoff);
+                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            let line = format!("auto-update: geo failed (retry in {}s): {}", backoff, err);
+                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
+                            eprintln!("{line}");
+                        }
+                        Err(err) => {
+                            geo_failures = geo_failures.saturating_add(1);
+                            let backoff = 300i64.saturating_mul(1i64 << geo_failures.min(7)).min(21_600);
+                            geo_next_attempt = now.saturating_add(backoff);
+                            let line = format!("auto-update: geo failed (retry in {}s): {}", backoff, err);
+                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
+                            eprintln!("{line}");
+                        }
+                    }
+                } else {
+                    geo_next_attempt = now.saturating_add(300);
+                }
+            } else {
+                geo_next_attempt = now.saturating_add(300);
             }
         }
     }

@@ -62,6 +62,9 @@ set_default flclash.update flclash
 set_default flclash.update.channel 'stable'
 set_default flclash.update.mirror ''
 set_default flclash.update.auto_check '0'
+set_default flclash.update.geo_auto_update '1'
+set_default flclash.update.geo_update_hours '24'
+set_default flclash.update.geo_mirror ''
 
 # Split DNS defaults (the Rust invariant reads these lists).
 if ! uci -q get flclash.dns >/dev/null 2>&1; then
@@ -77,10 +80,24 @@ if ! uci -q get flclash.dns >/dev/null 2>&1; then
 	uci add_list flclash.dns.bootstrap_dns='223.5.5.5'
 	uci add_list flclash.dns.bootstrap_dns='119.29.29.29'
 fi
-uci -q get flclash.dns.mode >/dev/null 2>&1 || uci set flclash.dns.mode='redir-host'
+# Fake-IP is disabled plugin-wide: never let an old UCI value resurrect it.
+uci set flclash.dns.mode='redir-host'
 uci -q get flclash.dns.fake_ip_range >/dev/null 2>&1 || uci set flclash.dns.fake_ip_range='198.18.0.1/16'
-# Rust DNS failover guard (dnsmasq → guard → core / native upstreams).
+# Native Rust/Tokio DNS engine (dnsmasq → engine → domestic / core / native).
 uci -q get flclash.dns.guard_port >/dev/null 2>&1 || uci set flclash.dns.guard_port='1055'
+uci -q get flclash.dns.engine_mode >/dev/null 2>&1 || uci set flclash.dns.engine_mode='compat'
+uci -q get flclash.dns.foreign_via >/dev/null 2>&1 || uci set flclash.dns.foreign_via='core'
+uci -q get flclash.dns.cache_size >/dev/null 2>&1 || uci set flclash.dns.cache_size='20000'
+uci -q get flclash.dns.cache_lazy_ttl >/dev/null 2>&1 || uci set flclash.dns.cache_lazy_ttl='604800'
+uci -q get flclash.dns.concurrent >/dev/null 2>&1 || uci set flclash.dns.concurrent='2'
+uci -q get flclash.dns.timeout_ms >/dev/null 2>&1 || uci set flclash.dns.timeout_ms='1800'
+uci -q get flclash.dns.learn_ttl >/dev/null 2>&1 || uci set flclash.dns.learn_ttl='259200'
+uci -q get flclash.dns.rule_update_hours >/dev/null 2>&1 || uci set flclash.dns.rule_update_hours='12'
+uci -q get flclash.dns.rule_preset >/dev/null 2>&1 || uci set flclash.dns.rule_preset='loyalsoldier'
+uci -q get flclash.dns.block_qtypes >/dev/null 2>&1 || uci set flclash.dns.block_qtypes='1'
+uci -q get flclash.dns.block_aaaa >/dev/null 2>&1 || uci set flclash.dns.block_aaaa='0'
+uci -q get flclash.dns.block_ads >/dev/null 2>&1 || uci set flclash.dns.block_ads='0'
+uci -q get flclash.dns.prefer_v4 >/dev/null 2>&1 || uci set flclash.dns.prefer_v4='0'
 
 # Mode / IPv6 schema: derive once from the 1.5.x switches.
 if ! uci -q get flclash.proxy.mode >/dev/null 2>&1; then
@@ -138,7 +155,7 @@ uci -q set flclash.api.require_secret='1'
 uci commit flclash
 chmod 0600 /etc/config/flclash 2>/dev/null
 
-# Persistent fw4 hook: the Rust rules engine renders /var/run/flclash/fw4-input.nft
+# Persistent fw4 hook: the Rust rules engine renders /etc/flclash/fw4-input.nft
 # and fw4 replays it on every reload, so a firewall restart cannot silently
 # drop the WAN guard or the DNAT/mark accepts.
 if [ -f /etc/config/firewall ]; then
@@ -150,14 +167,17 @@ if [ -f /etc/config/firewall ]; then
 	fi
 	uci set "firewall.$inc.enabled=1"
 	uci set "firewall.$inc.type=nftables"
-	uci set "firewall.$inc.path=/var/run/flclash/fw4-input.nft"
+	uci set "firewall.$inc.path=/etc/flclash/fw4-input.nft"
 	uci set "firewall.$inc.position=chain-prepend"
 	uci set "firewall.$inc.chain=input"
 	uci commit firewall
-	mkdir -p /var/run/flclash 2>/dev/null
-	chmod 0700 /var/run/flclash 2>/dev/null
-	: > /var/run/flclash/fw4-input.nft 2>/dev/null
-	chmod 0600 /var/run/flclash/fw4-input.nft 2>/dev/null
+	mkdir -p /etc/flclash /var/run/flclash 2>/dev/null
+	chmod 0700 /etc/flclash /var/run/flclash 2>/dev/null
+	# The include path must exist before fw4 starts on every boot. Keep the
+	# file with the user data (keep.d) and seed it if a fresh install missed it.
+	[ -e /etc/flclash/fw4-input.nft ] || : > /etc/flclash/fw4-input.nft
+	chmod 0600 /etc/flclash/fw4-input.nft 2>/dev/null
+	rm -f /var/run/flclash/fw4-input.nft 2>/dev/null
 fi
 
 # Retire the 1.5.x split services. Their rc.d links and scripts must not fire

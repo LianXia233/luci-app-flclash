@@ -1487,3 +1487,553 @@ msgstr "首尔"
 #: # htdocs/luci-static/resources/view/flclash
 msgid "默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。"
 msgstr "默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "DNS Engine"
+msgstr "DNS 引擎"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Split mode"
+msgstr "分流模式"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "compat: ask domestic first and switch to foreign when the answer has no address or only non-CN addresses. safe: unlisted names go foreign directly."
+msgstr "compat：列表外域名先问国内，答案没有地址或全部为非 CN 地址时改走国外；safe：列表外域名直接走国外。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Compat"
+msgstr "兼容"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Safe"
+msgstr "安全"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign upstream"
+msgstr "国外上游"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "core: resolve proxied names through sing-box DNS so fake-ip and proxy rules apply. direct: use the foreign DNS list."
+msgstr "core：经 sing-box DNS 解析代理域名，保留 fake-ip 与代理分流；direct：直接使用国外 DNS 列表。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box core (fake-ip/proxy)"
+msgstr "sing-box 内核（fake-ip/代理）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign DNS list"
+msgstr "国外 DNS 列表"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache entries"
+msgstr "缓存条数"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Maximum cached answers. Each entry is roughly 200-400 bytes."
+msgstr "最多缓存的应答条数，每条约 200–400 字节。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Optimistic cache (seconds)"
+msgstr "乐观缓存（秒）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Serve an expired answer while refreshing it in the background. 0 disables it."
+msgstr "过期后先返回旧应答并在后台刷新；0 关闭。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Concurrent upstreams"
+msgstr "并发上游数"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "How many upstreams in a group are queried in parallel; the first usable answer wins."
+msgstr "同一组内并发查询的上游数量，最先返回的可用应答生效。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstream timeout (ms)"
+msgstr "上游超时（毫秒）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Learned route TTL (seconds)"
+msgstr "学习结果 TTL（秒）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "How long a compat-mode decision to use the foreign group is remembered. 0 disables learning."
+msgstr "compat 模式判定走国外后的记忆时长；0 关闭学习。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block SOA/PTR/HTTPS queries"
+msgstr "屏蔽 SOA/PTR/HTTPS 查询"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer these request types with an empty NOERROR."
+msgstr "对这些查询类型直接返回空 NOERROR。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block AAAA queries"
+msgstr "屏蔽 AAAA 查询"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer AAAA with an empty NOERROR. Use on IPv4-only networks."
+msgstr "AAAA 查询返回空 NOERROR，适用于纯 IPv4 网络。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Enable ad blocking"
+msgstr "启用广告屏蔽"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer names from the adblock rule sources with NXDOMAIN."
+msgstr "广告规则源命中的域名返回 NXDOMAIN。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Prefer IPv4"
+msgstr "IPv4 优先"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "When an A record exists, answer AAAA with an empty NOERROR."
+msgstr "存在 A 记录时，AAAA 查询返回空 NOERROR。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "EDNS Client Subnet"
+msgstr "EDNS 客户端子网"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Attach this subnet to foreign queries, e.g. 2408:8888::8/56. Empty disables ECS."
+msgstr "为国外查询附加该子网，例如 2408:8888::8/56；留空关闭 ECS。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule refresh interval (hours)"
+msgstr "规则刷新间隔（小时）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic rule sources"
+msgstr "国内规则源"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token."
+msgstr "支持文本 / Clash / sing-box SRS 列表；未带策略标记的条目按 DIRECT 处理。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign rule sources"
+msgstr "国外规则源"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listed names go to the foreign group."
+msgstr "命中的域名走国外分组。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Block rule sources"
+msgstr "屏蔽规则源"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listed names are answered with NXDOMAIN."
+msgstr "命中的域名返回 NXDOMAIN。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Adblock rule sources"
+msgstr "广告规则源"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Only active when \"Enable ad blocking\" is on."
+msgstr "仅在开启「启用广告屏蔽」时生效。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No data yet."
+msgstr "暂无数据。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter"
+msgstr "过滤"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Filter domain / client / upstream"
+msgstr "过滤域名 / 客户端 / 上游"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Running"
+msgstr "运行中"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Stopped"
+msgstr "未运行"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Listen"
+msgstr "监听"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Mode"
+msgstr "模式"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Foreign via"
+msgstr "国外上游"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache"
+msgstr "缓存"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Hit rate"
+msgstr "命中率"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Queries"
+msgstr "查询数"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Blocked"
+msgstr "屏蔽"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "domestic"
+msgstr "国内"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "foreign"
+msgstr "国外"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "block"
+msgstr "屏蔽"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "adblock"
+msgstr "广告"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Learned"
+msgstr "学习记录"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstreams"
+msgstr "上游"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Tag"
+msgstr "标签"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Address"
+msgstr "地址"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Avg"
+msgstr "平均"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fail"
+msgstr "失败"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Last error"
+msgstr "最近错误"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule sources"
+msgstr "规则源"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Category"
+msgstr "类型"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "URL"
+msgstr "URL"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Recent queries"
+msgstr "最近查询"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Client"
+msgstr "客户端"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domain"
+msgstr "域名"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Path"
+msgstr "路径"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Upstream"
+msgstr "上游"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Answer"
+msgstr "应答"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Clear cache"
+msgstr "清空缓存"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Reload"
+msgstr "重载"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Update rules"
+msgstr "更新规则"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolve now"
+msgstr "手动解析"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Resolve"
+msgstr "查询"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "No answer"
+msgstr "无记录"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Cache cleared."
+msgstr "缓存已清空。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Engine reloaded."
+msgstr "引擎已重载。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule update started."
+msgstr "规则更新已开始。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "The native Rust/Tokio engine answers every DNS query of this plugin: split, cache, rules, ad blocking, ECS and failover. Changes apply within ~2 seconds; no service restart is needed."
+msgstr "原生 Rust/Tokio 引擎负责本插件的全部 DNS 查询：分流、缓存、规则、广告屏蔽、ECS 与故障转移。修改约 2 秒内热生效，无需重启服务。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Core DNS mode (fake-ip / redir-host)"
+msgstr "内核 DNS 模式（fake-ip / redir-host）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "These fields are written into the dns: block of config.yaml. They only affect names the core resolves (foreign/proxied); every client query already passes through the native engine above."
+msgstr "这些字段写入 config.yaml 的 dns: 段，只影响内核解析的国外/代理域名；客户端查询已经先经过上面的原生 DNS 引擎。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "sing-box core DNS (proxy / foreign names)"
+msgstr "sing-box 内核 DNS（代理 / 国外域名）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "ms"
+msgstr "毫秒"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP: proxied names get a synthetic address and are routed by domain. Redir-Host: real addresses. Mixed: both."
+msgstr "Fake-IP：代理域名返回合成地址，由域名规则决定走向；Redir-Host：返回真实地址；Mixed：两者混用。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Fake-IP range"
+msgstr "Fake-IP 网段"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Only used when the core DNS mode is Fake-IP or Mixed."
+msgstr "仅在内核 DNS 模式为 Fake-IP 或 Mixed 时生效。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Names matching these entries resolve to real addresses instead of Fake-IP."
+msgstr "命中的域名返回真实地址，而不是 Fake-IP。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Rule preset"
+msgstr "规则预设"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins."
+msgstr "预设只填充下方留空的类别，并自动更新；手动填写的类别优先。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "None"
+msgstr "不启用"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign (Loyalsoldier/jsDelivr)"
+msgstr "国内 + 国外（Loyalsoldier / jsDelivr）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign + block + adblock"
+msgstr "国内 + 国外 + 屏蔽 + 广告"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Default: domestic + foreign (Surge rules)"
+msgstr "默认：国内 + 国外（Surge rules）"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Domestic + foreign + block (Surge rules)"
+msgstr "国内 + 国外 + 屏蔽（Surge rules）"
+
+msgid "Auto update every %d h"
+msgstr "每 %d 小时自动更新"
+
+msgid "Auto update off"
+msgstr "自动更新已关闭"
+
+msgid "Auto-update GeoIP / GeoSite (.srs)"
+msgstr "自动更新 GeoIP / GeoSite (.srs)"
+
+msgid "Core DNS port"
+msgstr "内核 DNS 端口"
+
+msgid "DNS engine listen port"
+msgstr "DNS 引擎监听端口"
+
+msgid "DNS rule update started."
+msgstr "已启动 DNS 规则更新。"
+
+msgid "Geo Rule-Set"
+msgstr "Geo 规则集"
+
+msgid "Geo download mirror prefix"
+msgstr "Geo 下载镜像前缀"
+
+msgid "Geo refresh interval (hours)"
+msgstr "Geo 刷新间隔（小时）"
+
+msgid "GeoIP / GeoSite (.srs)"
+msgstr "GeoIP / GeoSite (.srs)"
+
+msgid "Listed names are answered with NXDOMAIN. Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgstr "命中的域名直接返回 NXDOMAIN。完整预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+
+msgid "Listed names go to the foreign group. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+msgstr "命中的域名走国外分组。预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+
+msgid "Missing"
+msgstr "缺失"
+
+msgid "Need >= %s"
+msgstr "需要 >= %s"
+
+msgid "Netfilter / TPROXY fwmark (default 333)."
+msgstr "Netfilter / TPROXY 路由标记（默认 333）。"
+
+msgid "No Geo rule-set data."
+msgstr "暂无 Geo 规则集数据。"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Notice"
+msgstr "提示"
+
+msgid "Optional prefix such as https://ghproxy.example/; leave empty to use built-in mirrors."
+msgstr "可选前缀，例如 https://ghproxy.example/；留空则使用内置镜像。"
+
+msgid "Periodically refresh geoip-cn.srs and geosite-cn.srs in the background."
+msgstr "在后台定期刷新 geoip-cn.srs 和 geosite-cn.srs。"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Routing mark"
+msgstr "路由标记"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Text / Clash / sing-box SRS lists. Entries are DIRECT unless the line carries a policy token. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+msgstr "支持文本 / Clash / sing-box SRS 列表；未带策略标记的条目按 DIRECT 处理。预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+
+msgid "UDP/TCP port dnsmasq forwards to (default 1055)."
+msgstr "dnsmasq 转发到的 UDP/TCP 端口（默认 1055）。"
+
+msgid "Update DNS rules"
+msgstr "更新 DNS 规则"
+
+msgid "sing-box internal DNS listener port (default 1053)."
+msgstr "sing-box 内部 DNS 监听端口（默认 1053）。"
+
+msgid "Bootstrap DNS（纯 IP）"
+msgstr "Bootstrap DNS（纯 IP）"
+
+msgid "DNS 引擎未运行"
+msgstr "DNS 引擎未运行"
+
+msgid "Redirect 端口"
+msgstr "Redirect 端口"
+
+msgid "TProxy 端口"
+msgstr "TProxy 端口"
+
+msgid "仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。"
+msgstr "仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。"
+
+msgid "仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。"
+msgstr "仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。"
+
+msgid "允许不安全连接"
+msgstr "允许不安全连接"
+
+msgid "关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。"
+msgstr "关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。"
+
+msgid "切换节点时中断已有连接"
+msgstr "切换节点时中断已有连接"
+
+msgid "各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。"
+msgstr "各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。"
+
+msgid "启用 WebUI 面板"
+msgstr "启用 WebUI 面板"
+
+msgid "启用分流域名解析"
+msgstr "启用分流域名解析"
+
+msgid "国内 DNS 服务器"
+msgstr "国内 DNS 服务器"
+
+msgid "国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。"
+msgstr "国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。"
+
+msgid "国外 DNS 服务器"
+msgstr "国外 DNS 服务器"
+
+msgid "已识别机场下发: %s"
+msgstr "已识别机场下发: %s"
+
+msgid "当前未启用预设，仅使用下方手动填写的规则源。"
+msgstr "当前未启用预设，仅使用下方手动填写的规则源。"
+
+msgid "当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+msgstr "当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt"
+
+msgid "当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+msgstr "当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
+
+msgid "当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgstr "当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+
+msgid "当前预设规则回显"
+msgstr "当前预设规则回显"
+
+msgid "未下发（跟随国内 DNS 直连解析）"
+msgstr "未下发（跟随国内 DNS 直连解析）"
+
+msgid "未下发，使用默认: %s"
+msgstr "未下发，使用默认: %s"
+
+msgid "未指定（跟随国内 DNS 直连解析）"
+msgstr "未指定（跟随国内 DNS 直连解析）"
+
+msgid "机场下发 proxy-server-nameserver"
+msgstr "机场下发 proxy-server-nameserver"
+
+msgid "机场下发（直连隔离）: %s"
+msgstr "机场下发（直连隔离）: %s"
+
+msgid "机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。"
+msgstr "机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。"
+
+msgid "机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。"
+msgstr "机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。"
+
+msgid "节点域名默认 DNS（proxy-server-nameserver）"
+msgstr "节点域名默认 DNS（proxy-server-nameserver）"
+
+msgid "默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。"
+msgstr "默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。"
+
+msgid "默认设置: %s"
+msgstr "默认设置: %s"

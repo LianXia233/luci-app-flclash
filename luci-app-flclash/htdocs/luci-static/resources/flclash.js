@@ -81,6 +81,7 @@ const callers = {
 	getMixin: decl('get_mixin'),
 	getTask: decl('get_task', [ 'id' ]),
 	getUpdateStatus: decl('get_update_status'),
+	getGeoStatus: decl('get_geo_status'),
 	webuiToken: decl('webui_token'),
 	secretMeta: decl('get_secret_meta'),
 	setSecret: decl('set_secret', [ 'secret' ]),
@@ -106,6 +107,12 @@ const callers = {
 	saveMixin: decl('save_mixin', [ 'text' ]),
 	validateConfig: decl('validate_config', [ 'text' ]),
 	flushDns: decl('flush_dns'),
+	getDnsEngine: decl('get_dns_engine'),
+	dnsEngineQueries: decl('dns_engine_queries', [ 'limit', 'q' ]),
+	flushDnsEngine: decl('flush_dns_engine'),
+	reloadDnsEngine: decl('reload_dns_engine'),
+	updateDnsEngineRules: decl('update_dns_engine_rules'),
+	resolveDnsEngine: decl('resolve_dns_engine', [ 'name', 'type' ]),
 	closeConnection: decl('close_connection', [ 'id' ]),
 	createSnapshot: decl('create_snapshot', [ 'label' ]),
 	restoreSnapshot: decl('restore_snapshot', [ 'name' ]),
@@ -313,7 +320,11 @@ function showBubble(message, type, opts) {
 		return bubbleByKey[key];
 	}
 
-	const el = E('div', { 'class': 'flclash-bubble' });
+	const isModal = !!(opts.content || (opts.actions && opts.actions.length && key !== 'flclash-api'));
+	const el = E('div', { 'class': isModal ? 'flclash-modal' : 'flclash-bubble' });
+	const backdrop = isModal ? E('div', { 'class': 'flclash-modal-backdrop' }, [ el ]) : null;
+	let onEsc = null;
+
 	const handle = {
 		element: el,
 		key: key,
@@ -329,8 +340,13 @@ function showBubble(message, type, opts) {
 				window.clearTimeout(handle.timer);
 				handle.timer = null;
 			}
-			if (el.parentNode)
-				el.parentNode.removeChild(el);
+			if (onEsc) {
+				document.removeEventListener('keydown', onEsc);
+				onEsc = null;
+			}
+			const host = backdrop || el;
+			if (host.parentNode)
+				host.parentNode.removeChild(host);
 			const i = bubbleItems.indexOf(handle);
 			if (i >= 0)
 				bubbleItems.splice(i, 1);
@@ -344,61 +360,116 @@ function showBubble(message, type, opts) {
 		update: function (msg, kind, o) {
 			o = o || {};
 			kind = kind || type || 'info';
-			el.className = 'flclash-bubble flclash-bubble-' + kind +
-				(o.actions && o.actions.length ? ' flclash-bubble-form' : '');
-			const body = E('div', { 'class': 'flclash-bubble-body' });
-			if (o.title)
-				body.appendChild(E('strong', { 'class': 'flclash-bubble-title' }, o.title));
-			if (msg != null && msg !== '') {
-				body.appendChild(E('div', { 'class': 'flclash-bubble-message' },
-					(typeof msg === 'string' || typeof msg === 'number') ? String(msg) : msg));
-			}
-			(o.content || []).forEach((node) => { if (node) body.appendChild(node); });
-			if (o.actions && o.actions.length) {
-				const bar = E('div', { 'class': 'flclash-bubble-actions' });
-				o.actions.forEach((action) => {
-					bar.appendChild(E('button', {
-						'class': 'btn cbi-button ' + (action.cls || ''),
-						'click': (ev) => {
-							ev.preventDefault();
-							if (action.click)
-								action.click(handle);
-						}
-					}, [ action.label ]));
-				});
-				body.appendChild(bar);
-			}
-			dom.content(el, [
-				body,
-				E('button', {
-					'class': 'flclash-bubble-close',
+			if (isModal) {
+				const hasTextarea = (o.content || []).some((n) => n && (n.tagName === 'TEXTAREA' || (n.querySelector && n.querySelector('textarea'))));
+				el.className = 'flclash-modal flclash-modal-' + kind + (hasTextarea ? ' is-wide' : '');
+				const closeBtn = E('button', {
+					'type': 'button',
+					'class': 'flclash-modal-close',
 					'title': _('Close'),
 					'aria-label': _('Close'),
 					'click': (ev) => { ev.preventDefault(); handle.close(); }
-				}, [ '×' ])
-			]);
+				}, [ '×' ]);
+				const head = E('div', { 'class': 'flclash-modal-head' }, [
+					E('strong', { 'class': 'flclash-modal-title' }, o.title || _('Notice')),
+					closeBtn
+				]);
+				const body = E('div', { 'class': 'flclash-modal-body' });
+				if (msg != null && msg !== '') {
+					body.appendChild(E('div', { 'class': 'flclash-bubble-message' },
+						(typeof msg === 'string' || typeof msg === 'number') ? String(msg) : msg));
+				}
+				(o.content || []).forEach((node) => { if (node) body.appendChild(node); });
+				const nodes = [ head, body ];
+				if (o.actions && o.actions.length) {
+					const foot = E('div', { 'class': 'flclash-modal-foot' });
+					o.actions.forEach((action) => {
+						foot.appendChild(E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button ' + (action.cls || ''),
+							'click': (ev) => {
+								ev.preventDefault();
+								if (action.click)
+									action.click(handle);
+							}
+						}, [ action.label ]));
+					});
+					nodes.push(foot);
+				}
+				dom.content(el, nodes);
+			} else {
+				el.className = 'flclash-bubble flclash-bubble-' + kind;
+				const body = E('div', { 'class': 'flclash-bubble-body' });
+				if (o.title)
+					body.appendChild(E('strong', { 'class': 'flclash-bubble-title' }, o.title));
+				if (msg != null && msg !== '') {
+					body.appendChild(E('div', { 'class': 'flclash-bubble-message' },
+						(typeof msg === 'string' || typeof msg === 'number') ? String(msg) : msg));
+				}
+				if (o.actions && o.actions.length) {
+					const bar = E('div', { 'class': 'flclash-bubble-actions' });
+					o.actions.forEach((action) => {
+						bar.appendChild(E('button', {
+							'type': 'button',
+							'class': 'btn cbi-button ' + (action.cls || ''),
+							'click': (ev) => {
+								ev.preventDefault();
+								if (action.click)
+									action.click(handle);
+							}
+						}, [ action.label ]));
+					});
+					body.appendChild(bar);
+				}
+				dom.content(el, [
+					E('span', { 'class': 'flclash-bubble-dot', 'aria-hidden': 'true' }),
+					body,
+					E('button', {
+						'type': 'button',
+						'class': 'flclash-bubble-close',
+						'title': _('Close'),
+						'aria-label': _('Close'),
+						'click': (ev) => { ev.preventDefault(); handle.close(); }
+					}, [ '×' ])
+				]);
+			}
 			handle.onClose = o.onClose || null;
 			if (handle.timer) {
 				window.clearTimeout(handle.timer);
 				handle.timer = null;
 			}
-			/* Interactive bubbles stay until answered; plain notices expire. */
 			const ms = o.timeout != null ? o.timeout
-				: ((o.actions && o.actions.length) ? 0 : (kind === 'error' ? 9000 : 6000));
+				: ((isModal || (o.actions && o.actions.length)) ? 0 : (kind === 'error' ? 9000 : 5000));
 			if (ms > 0)
 				handle.timer = window.setTimeout(handle.close, ms);
 		}
 	};
 
-	bubbleRoot().appendChild(el);
+	if (isModal) {
+		onEsc = (ev) => {
+			if (ev.key === 'Escape' && bubbleItems[bubbleItems.length - 1] === handle)
+				handle.close();
+		};
+		document.addEventListener('keydown', onEsc);
+		backdrop.addEventListener('click', (ev) => {
+			if (ev.target === backdrop && !(opts.content && opts.content.length))
+				handle.close();
+		});
+		document.body.appendChild(backdrop);
+	} else {
+		bubbleRoot().appendChild(el);
+	}
 	bubbleItems.push(handle);
 	if (key)
 		bubbleByKey[key] = handle;
 	handle.update(message, type, opts);
-	/* Drop transient notices first; keyed/status bubbles are kept longer. */
-	while (bubbleItems.length > BUBBLE_LIMIT) {
-		const oldest = bubbleItems.find((item) => item !== handle && !item.key) || bubbleItems[0];
-		oldest.close();
+	if (!isModal) {
+		while (bubbleItems.filter((item) => !item.element.classList.contains('flclash-modal')).length > BUBBLE_LIMIT) {
+			const oldest = bubbleItems.find((item) => item !== handle && !item.key && !item.element.classList.contains('flclash-modal'));
+			if (!oldest)
+				break;
+			oldest.close();
+		}
 	}
 	return handle;
 }
@@ -493,6 +564,7 @@ return baseclass.extend({
 	mixin: callers.getMixin,
 	task: callers.getTask,
 	updateStatus: callers.getUpdateStatus,
+	geoStatus: callers.getGeoStatus,
 	setService: callers.setService,
 	saveClient: callers.saveClient,
 	saveDns: callers.saveDns,
@@ -515,6 +587,12 @@ return baseclass.extend({
 	saveMixin: callers.saveMixin,
 	validateConfig: callers.validateConfig,
 	flushDns: callers.flushDns,
+	dnsEngine: callers.getDnsEngine,
+	dnsEngineQueries: callers.dnsEngineQueries,
+	flushDnsEngine: callers.flushDnsEngine,
+	reloadDnsEngine: callers.reloadDnsEngine,
+	updateDnsEngineRules: callers.updateDnsEngineRules,
+	resolveDnsEngine: callers.resolveDnsEngine,
 	closeConnection: callers.closeConnection,
 	createSnapshot: callers.createSnapshot,
 	restoreSnapshot: callers.restoreSnapshot,

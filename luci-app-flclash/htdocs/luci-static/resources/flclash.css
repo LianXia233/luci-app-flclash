@@ -989,40 +989,59 @@ table.flclash-table td.flclash-actions .btn {
  * small panels, not blocking modal overlays. */
 .flclash-bubbles {
 	position: fixed;
-	right: 16px;
-	bottom: 16px;
+	right: 20px;
+	bottom: 20px;
 	z-index: 1200;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 10px;
 	align-items: flex-end;
-	max-width: min(420px, calc(100vw - 32px));
+	max-width: min(400px, calc(100vw - 32px));
 	pointer-events: none;
+}
+
+@keyframes flclash-toast-in {
+	from { opacity: 0; transform: translateY(10px) scale(0.97); }
+	to { opacity: 1; transform: none; }
 }
 
 .flclash-bubble {
 	position: relative;
 	display: flex;
-	gap: 8px;
+	gap: 10px;
 	align-items: flex-start;
 	box-sizing: border-box;
 	width: 100%;
-	max-width: min(420px, calc(100vw - 32px));
-	padding: 10px 12px;
-	border: 1px solid rgba(0, 0, 0, .15);
-	border-left: 3px solid #2f7cf6;
-	border-radius: 10px;
+	max-width: min(400px, calc(100vw - 32px));
+	padding: 12px 14px;
+	border: 1px solid rgba(128, 128, 128, .22);
+	border-radius: 12px;
 	background: var(--background-color-high, #fff);
-	color: var(--text-color, #222);
-	box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+	color: var(--text-color, #1f2937);
+	box-shadow: 0 10px 28px rgba(0, 0, 0, .16), 0 2px 6px rgba(0, 0, 0, .08);
+	backdrop-filter: blur(12px);
 	font-size: 13px;
-	line-height: 1.45;
+	line-height: 1.5;
 	pointer-events: auto;
+	animation: flclash-toast-in .2s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
-.flclash-bubble-error { border-left-color: #d9534f; }
-.flclash-bubble-success { border-left-color: #2f9e44; }
-.flclash-bubble-warning { border-left-color: #f0ad4e; }
+.flclash-bubble-dot {
+	flex: 0 0 8px;
+	width: 8px;
+	height: 8px;
+	margin-top: 6px;
+	border-radius: 50%;
+	background: #2f7cf6;
+}
+
+.flclash-bubble-error .flclash-bubble-dot { background: #e04f4f; }
+.flclash-bubble-success .flclash-bubble-dot { background: #2fb56b; }
+.flclash-bubble-warning .flclash-bubble-dot { background: #e8a23b; }
+
+.flclash-bubble-error { border-color: rgba(224, 79, 79, .38); }
+.flclash-bubble-success { border-color: rgba(47, 181, 107, .35); }
+.flclash-bubble-warning { border-color: rgba(232, 162, 59, .38); }
 
 .flclash-bubble-body {
 	flex: 1 1 auto;
@@ -1032,47 +1051,124 @@ table.flclash-table td.flclash-actions .btn {
 .flclash-bubble-title {
 	display: block;
 	margin-bottom: 3px;
+	font-weight: 700;
 }
 
 .flclash-bubble-message { overflow-wrap: anywhere; }
 
-.flclash-bubble-form {
-	max-height: min(70vh, 560px);
-	overflow-y: auto;
+.flclash-bubble-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
 }
 
-.flclash-bubble-form .flclash-field { margin-bottom: 8px; }
+.flclash-bubble-close,
+.flclash-modal-close {
+	flex: 0 0 auto;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: inherit;
+	opacity: .55;
+	font-size: 17px;
+	line-height: 26px;
+	text-align: center;
+	cursor: pointer;
+	transition: background .15s ease, opacity .15s ease;
+}
 
-.flclash-bubble-form .flclash-field-input {
+.flclash-bubble-close:hover,
+.flclash-modal-close:hover {
+	opacity: 1;
+	background: rgba(128, 128, 128, .14);
+}
+
+/* Centered modal dialog for confirmations and import/edit forms. */
+@keyframes flclash-modal-in {
+	from { opacity: 0; transform: translateY(8px) scale(0.97); }
+	to { opacity: 1; transform: none; }
+}
+
+.flclash-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 1250;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	background: rgba(0, 0, 0, .42);
+	backdrop-filter: blur(4px);
+}
+
+.flclash-modal {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: min(480px, calc(100vw - 32px));
+	max-height: min(86vh, 720px);
+	border: 1px solid rgba(128, 128, 128, .22);
+	border-radius: 14px;
+	background: var(--background-color-high, #fff);
+	color: var(--text-color, #1f2937);
+	box-shadow: 0 20px 50px rgba(0, 0, 0, .28);
+	overflow: hidden;
+	animation: flclash-modal-in .2s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.flclash-modal.is-wide {
+	max-width: min(720px, calc(100vw - 32px));
+}
+
+.flclash-modal-error {
+	border-top: 3px solid #e04f4f;
+}
+
+.flclash-modal-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 18px;
+	border-bottom: 1px solid rgba(128, 128, 128, .16);
+}
+
+.flclash-modal-title {
+	font-size: 15px;
+	font-weight: 700;
+	margin: 0;
+}
+
+.flclash-modal-body {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	padding: 16px 18px;
+	font-size: 13.5px;
+	line-height: 1.55;
+}
+
+.flclash-modal-body .flclash-field {
+	margin-bottom: 12px;
+}
+
+.flclash-modal-body .flclash-field-input,
+.flclash-modal-body textarea {
 	display: block;
 	width: 100%;
-	box-sizing: border-box;
-}
-
-.flclash-bubble-form textarea {
 	max-width: 100%;
 	box-sizing: border-box;
 }
 
-.flclash-bubble-actions {
+.flclash-modal-foot {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	margin-top: 10px;
+	justify-content: flex-end;
+	gap: 8px;
+	padding: 12px 18px;
+	border-top: 1px solid rgba(128, 128, 128, .16);
+	background: rgba(128, 128, 128, .04);
 }
-
-.flclash-bubble-close {
-	flex: 0 0 auto;
-	width: 22px;
-	height: 22px;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: inherit;
-	opacity: .6;
-	font-size: 16px;
-	line-height: 22px;
-	cursor: pointer;
-}
-
-.flclash-bubble-close:hover { opacity: 1; }

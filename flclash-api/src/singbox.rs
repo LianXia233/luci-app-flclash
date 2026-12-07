@@ -1844,7 +1844,12 @@ fn proxy_server_dns_endpoints(y: &Y) -> Vec<String> {
     for item in list {
         let Some(raw) = item.as_str() else { continue };
         let raw = raw.split('#').next().unwrap_or(raw).trim();
-        if raw.starts_with("https://") && !out.iter().any(|v| v == raw) {
+        if raw.is_empty() {
+            continue;
+        }
+        // Airports publish DoH/DoT/TCP/UDP/bare IP endpoints. Any of them may
+        // answer node names; sing-box builds the matching typed server.
+        if !out.iter().any(|v| v == raw) {
             out.push(raw.to_string());
         }
     }
@@ -2081,6 +2086,12 @@ fn dns_object(
             // or proxied resolver and come back polluted.
             rules.insert(0, json!({"domain": node_domains, "server": tag}));
         }
+    } else if !node_domains.is_empty() {
+        // No airport-provided resolver: resolve node names through the direct
+        // domestic resolver. Falling through to the normal split would ask the
+        // proxy to resolve the proxy's own node (a deadlock) and would leak
+        // another profile's resolver into this subscription.
+        rules.insert(0, json!({"domain": node_domains, "server": real_tag}));
     }
 
     // 5) nameserver-policy: custom domain keys become DNS rules. geosite keys
@@ -4681,6 +4692,68 @@ rules:
             .unwrap();
         assert!(b.get("multiplex").is_none());
         assert!(b.get("tcp_fast_open").is_none());
+    }
+
+    #[test]
+    fn node_domains_use_airport_resolver_or_direct_fallback() {
+        let dir = temp_geo(&[]);
+        let geo = GeoResources::new(&dir);
+        let base = r#"
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver: [223.5.5.5]
+  direct-nameserver: [119.29.29.29]
+proxies:
+  - {name: a, type: ss, server: node.example.com, port: 8388, cipher: aes-256-gcm, password: x}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [a, DIRECT]}
+rules:
+  - MATCH,PROXY
+"#;
+
+        // No airport resolver: node names must go to the direct domestic
+        // resolver, never through the proxy (which needs the node itself).
+        let y: Y = serde_yaml::from_str(base).unwrap();
+        let mut used = HashSet::new();
+        let out = dns_object(&y, &["PROXY".to_string()], &geo, &mut used, true).unwrap();
+        let rules = out.object["rules"].as_array().unwrap();
+        let rule = rules
+            .iter()
+            .find(|rule| rule["domain"] == json!(["node.example.com"]))
+            .expect("node domain rule");
+        assert_eq!(rule["server"], "dns-direct-0");
+        let servers = out.object["servers"].as_array().unwrap();
+        assert!(!servers
+            .iter()
+            .any(|server| server["tag"] == "dns-provider-0"));
+
+        // Airport publishes its own resolver: only that resolver answers the
+        // node names, it is always direct (no detour), and its hostname is
+        // bootstrapped by the domestic resolver.
+        let with_provider = base.replace(
+            "  direct-nameserver: [119.29.29.29]",
+            "  direct-nameserver: [119.29.29.29]\n  proxy-server-nameserver: ['https://doh.airport.example/dns-query']",
+        );
+        let y: Y = serde_yaml::from_str(&with_provider).unwrap();
+        let mut used = HashSet::new();
+        let out = dns_object(&y, &["PROXY".to_string()], &geo, &mut used, true).unwrap();
+        let rule = out.object["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule["domain"] == json!(["node.example.com"]))
+            .expect("node domain rule");
+        assert_eq!(rule["server"], "dns-provider-0");
+        let provider = out.object["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|server| server["tag"] == "dns-provider-0")
+            .expect("provider server");
+        assert!(provider.get("detour").is_none());
+        assert_eq!(provider["domain_resolver"]["server"], "dns-domestic-0");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

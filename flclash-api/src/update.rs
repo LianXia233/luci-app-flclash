@@ -248,7 +248,14 @@ async fn geo_update_inner(logger: &Logger) -> Result<(), String> {
         return Err("sing-box is not installed; refusing to install unverified rule-sets".into());
     }
     let http = client()?;
-    let user_mirror = uci_get("flclash.update.geo_mirror");
+    let user_mirror = {
+        let m = uci_get("flclash.update.geo_mirror");
+        if m.trim().is_empty() {
+            uci_get("flclash.update.mirror")
+        } else {
+            m
+        }
+    };
 
     for (index, (js, raw)) in GEO_CANDIDATES.iter().enumerate() {
         let name = if index == 0 { "geoip-cn" } else { "geosite-cn" };
@@ -296,6 +303,110 @@ async fn geo_update_inner(logger: &Logger) -> Result<(), String> {
         }
         let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
         logger.say(&format!("[geo] installed {} ({size} bytes)", dest.display()));
+    }
+    Ok(())
+}
+
+pub fn geo_file_status(data_dir: &Path, name: &str) -> serde_json::Value {
+    let path = data_dir.join(format!("{name}.srs"));
+    let meta = fs::metadata(&path).ok();
+    let exists = meta.is_some();
+    let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let updated = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    serde_json::json!({
+        "name": format!("{name}.srs"),
+        "exists": exists,
+        "bytes": bytes,
+        "updated": updated,
+    })
+}
+
+pub fn geo_status_json(data_dir: &Path) -> serde_json::Value {
+    let dir = PathBuf::from(env_or("FLCLASH_UCI_DIR", "/etc/config"));
+    let uci = crate::uci::Uci::load(&dir.join("flclash"));
+    let auto_update = uci.bool("update", "geo_auto_update", true);
+    let update_hours = uci
+        .get("update", "geo_update_hours")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(24)
+        .clamp(1, 168);
+    let mirror = uci
+        .get("update", "geo_mirror")
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| uci.get("update", "mirror"))
+        .unwrap_or_default();
+    let state_path = PathBuf::from(env_or("FLCLASH_GEO_STATE", "/tmp/flclash-geo.state"));
+    let state = fs::read_to_string(state_path)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "idle".to_string());
+    serde_json::json!({
+        "autoUpdate": auto_update,
+        "updateHours": update_hours,
+        "mirror": mirror,
+        "state": state,
+        "files": [
+            geo_file_status(data_dir, "geoip-cn"),
+            geo_file_status(data_dir, "geosite-cn"),
+        ]
+    })
+}
+
+pub fn save_geo_config(patch: &serde_json::Value) -> Result<(), String> {
+    let Some(map) = patch.as_object() else {
+        return Err("expected JSON object".into());
+    };
+    let mut changed = false;
+    let set_key = |k: &str, v: &str| -> Result<(), String> {
+        let out = std::process::Command::new("uci")
+            .args(["set", &format!("{k}={v}")])
+            .output()
+            .map_err(|e| format!("uci set {k}: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!("uci set {k}: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        }
+    };
+    if map.contains_key("autoUpdate") || map.contains_key("updateHours") || map.contains_key("mirror") {
+        let _ = set_key("flclash.update", "flclash");
+    }
+    if let Some(v) = map.get("autoUpdate") {
+        let on = v.as_bool().ok_or("autoUpdate must be boolean")?;
+        set_key("flclash.update.geo_auto_update", if on { "1" } else { "0" })?;
+        changed = true;
+    }
+    if let Some(v) = map.get("updateHours") {
+        let hours = v.as_u64().ok_or("updateHours must be number")?;
+        if !(1..=168).contains(&hours) {
+            return Err("updateHours must be between 1 and 168".into());
+        }
+        set_key("flclash.update.geo_update_hours", &hours.to_string())?;
+        changed = true;
+    }
+    if let Some(v) = map.get("mirror") {
+        let m = v.as_str().ok_or("mirror must be string")?.trim();
+        if !m.is_empty() && !m.starts_with("http://") && !m.starts_with("https://") {
+            return Err("mirror must start with http:// or https://".into());
+        }
+        set_key("flclash.update.geo_mirror", m)?;
+        changed = true;
+    }
+    if changed {
+        let out = std::process::Command::new("uci")
+            .args(["commit", "flclash"])
+            .output()
+            .map_err(|e| format!("uci commit flclash: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "uci commit flclash: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        crate::config::invalidate_uci_cache();
     }
     Ok(())
 }

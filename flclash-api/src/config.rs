@@ -371,6 +371,23 @@ pub async fn save_config(
                 }
             }
         }
+        let mut main_touched = false;
+        if let Some(v) = parse_bool(patch, "interruptConnections") {
+            let _ = uci_set_key("flclash.main.interrupt_connections", if v { "1" } else { "0" });
+            main_touched = true;
+        }
+        if let Some(v) = parse_str(patch, "memLimit") {
+            let _ = uci_set_key("flclash.main.mem_limit", v.trim());
+            main_touched = true;
+        }
+        if let Some(v) = parse_str(patch, "gcPercent") {
+            let _ = uci_set_key("flclash.main.gc_percent", v.trim());
+            main_touched = true;
+        }
+        if main_touched {
+            let _ = uci_commit_pkg("flclash");
+            invalidate_uci_cache();
+        }
         if let Err(err) = persist_dns_uci(patch) {
             if let Some(previous) = &previous {
                 let _ = write_atomic(&config_path, previous);
@@ -428,9 +445,19 @@ pub async fn save_config(
         && patch
             .as_object()
             .map(|map| {
-                ["mixedPort", "socksPort", "httpPort", "allowLan", "ipv6", "logLevel"]
-                    .iter()
-                    .any(|key| map.contains_key(*key))
+                [
+                    "mixedPort",
+                    "socksPort",
+                    "httpPort",
+                    "redirPort",
+                    "tproxyPort",
+                    "allowLan",
+                    "ipv6",
+                    "logLevel",
+                    "interruptConnections",
+                ]
+                .iter()
+                .any(|key| map.contains_key(*key))
             })
             .unwrap_or(false);
     if result.is_ok()
@@ -469,6 +496,30 @@ pub async fn save_config(
         }
         if let Some(list) = patch.get("portList") {
             uci_set_list_key("flclash.proxy.port_list", &patch_list(list))?;
+            proxy_touched = true;
+        }
+        if let Some(port) = parse_i64(patch, "redirPort") {
+            if port > 0 {
+                uci_set_key("flclash.proxy.redir_port", &port.to_string())?;
+                proxy_touched = true;
+            }
+        }
+        if let Some(port) = parse_i64(patch, "tproxyPort") {
+            if port > 0 {
+                uci_set_key("flclash.proxy.tproxy_port", &port.to_string())?;
+                proxy_touched = true;
+            }
+        }
+        if let Some(v) = parse_bool(patch, "autoDisableOffload") {
+            uci_set_key("flclash.proxy.auto_disable_offload", if v { "1" } else { "0" })?;
+            proxy_touched = true;
+        }
+        if let Some(v) = parse_bool(patch, "localTakeover") {
+            uci_set_key("flclash.proxy.local_takeover", if v { "1" } else { "0" })?;
+            proxy_touched = true;
+        }
+        if let Some(v) = parse_bool(patch, "webuiWanAccess") {
+            uci_set_key("flclash.webui.wan_access", if v { "1" } else { "0" })?;
             proxy_touched = true;
         }
         if let Some(mode) = &mode {
@@ -1075,16 +1126,11 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
             apply_split_dns(dns);
         }
     }
-    // DNS mode is owned by this plugin, not by the subscription: real-IP
-    // (redir-host) is the default because it survives core restarts and a
-    // downstream router caching answers, and because fake-IP depends on a
-    // mapping table that dies with the core. `mixed` keeps fake-IP addressing
-    // plus the sniffer; an explicit `fake-ip` choice is still honoured.
-    let uci_dns_mode = uci_get_key("flclash.dns.mode");
-    let dns_mode = match uci_dns_mode.as_str() {
-        "fake-ip" | "mixed" => "fake-ip",
-        _ => "redir-host",
-    };
+    // Fake-IP is disabled by design: its mapping dies with the core and a
+    // downstream router can keep serving synthetic addresses after a restart.
+    // Real IPs (redir-host) always win here, whatever the subscription or a
+    // stale UCI value says.
+    let dns_mode = "redir-host";
     if let Some(dns) = root.get_mut("dns").and_then(|v| v.as_object_mut()) {
         dns.insert(
             "enhanced-mode".into(),
@@ -1093,8 +1139,8 @@ pub fn enforce_invariants(yaml: &str) -> Result<String, String> {
     }
     // With real IPs the core only sees the destination address, so domain
     // rules need the inbound sniffer (TLS SNI / HTTP Host) — the same
-    // approach HomeProxy uses. fake-IP alone maps the domain at DNS time.
-    if dns_mode == "redir-host" || uci_dns_mode == "mixed" {
+    // approach HomeProxy uses.
+    if dns_mode == "redir-host" {
         let sniffer = root
             .entry("sniffer".to_string())
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
