@@ -36,6 +36,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **UDP/TCP 53 统一劫持**：LAN 的 UDP/53 与 TCP/53（含 IPv6 与 ACL 名单）都重定向到引擎，硬编码解析器的 TCP DNS 不再绕过缓存/规则/审计。
 - **防火墙引用不再断链**：fw4 include 指向持久文件 `/etc/flclash/fw4-input.nft` 并纳入 `keep.d`；服务停止时只清空不删除，卸载时同步移除 `firewall.flclash` include，避免刷机/重启后“配置引用在、文件已消失”。
 - **界面合并**：原「DNS 进阶」页已删除，内核 DNS 块由「DNS 引擎」页的 UCI 设置统一生成（引擎自动写回 config.yaml 并按需重载内核），不再有第二处 DNS 配置入口。
+- **直连 DNS 上游不再被本机重定向回环**：国内 DoH/DoT（`doh.pub`、`dot.pub`、`223.5.5.5`）此前没有 `detour`，出站连接不带 `route.default_mark`，被路由器 OUTPUT 链的 `redirect to :7893` 捕获并绕回内核，表现为持续 `connection refused` / `i/o timeout`。现在所有直连上游（bootstrap / nameserver / direct-nameserver / provider resolver / nameserver-policy）统一 `detour: "DIRECT"`，携带核心 mark 被 OUTPUT 放行；走代理的国外上游保持原有 detour 不变。国内加密 DNS 可继续正常使用，无需改成明文 UDP 53。
 
 ## 21 变更（sing-box 深度优化）
 
