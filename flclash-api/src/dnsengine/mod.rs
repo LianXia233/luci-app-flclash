@@ -378,6 +378,14 @@ impl Settings {
             }
         }
         append_fallback_specs(&mut specs, &self.fallbacks);
+        // Public UDP recursion roots after everything operator-configured: once
+        // the DoH/DoT entries are all cooling, plain :53 is what still
+        // answers (see upstream::PUBLIC_UDP_FALLBACK).
+        for spec in upstream::PUBLIC_UDP_FALLBACK {
+            if !specs.contains(&spec.to_string()) {
+                specs.push(spec.to_string());
+            }
+        }
         specs
     }
 

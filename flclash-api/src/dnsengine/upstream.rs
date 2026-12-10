@@ -26,6 +26,19 @@ const BOOTSTRAP_TTL_SECS: i64 = 600;
 const FAIL_THRESHOLD: u64 = 5;
 const COOLDOWN: Duration = Duration::from_secs(60);
 
+/// Public UDP resolvers appended to the domestic group: plain :53 UDP is
+/// immune to the 443/853 filtering and TLS breakage that kills DoH/DoT, so
+/// they are what still answers once every configured domestic upstream is
+/// cooling. Operators' own `fallbacks` stay ahead of this pool; these are
+/// provider-independent recursion roots, not subscription DNS.
+pub const PUBLIC_UDP_FALLBACK: [&str; 5] = [
+    "udp://119.29.29.29:53",
+    "udp://180.184.1.1:53",
+    "udp://180.184.2.2:53",
+    "udp://223.5.5.5:53",
+    "udp://223.6.6.6:53",
+];
+
 /// Resolved bootstrap hostnames, kept process-wide so every upstream in a
 /// group shares the answer. Entries are short-lived; DoH endpoints change IPs.
 fn bootstrap_cache() -> &'static Mutex<HashMap<String, (IpAddr, i64)>> {
