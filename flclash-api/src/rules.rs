@@ -2395,6 +2395,32 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
         }
     }
 
+    // DNS upstream DoH/DoT endpoints must bypass the local OUTPUT takeover:
+    // resolver traffic from dnsmasq carries no CORE_MARK and would otherwise be
+    // redirected into the proxy port, losing the upstream connection. Mark it
+    // in the OUTPUT mangle hook, which runs before the nat OUTPUT chain below.
+    if !ctx.dns_ips.is_empty() || !ctx.dns_ips6.is_empty() {
+        let mut dns_direct = Vec::new();
+        if !ctx.dns_ips.is_empty() {
+            dns_direct.push(format!(
+                "ip daddr @dns_servers tcp dport {{ 443, 853 }} meta mark set {CORE_MARK} comment \"FlClash DNS upstream direct\""
+            ));
+        }
+        if !ctx.dns_ips6.is_empty() {
+            dns_direct.push(format!(
+                "ip6 daddr @dns_servers6 tcp dport {{ 443, 853 }} meta mark set {CORE_MARK} comment \"FlClash DNS upstream direct v6\""
+            ));
+        }
+        push_chain(
+            &mut out,
+            "output_dns_direct",
+            "filter",
+            "output",
+            "mangle - 10",
+            &dns_direct,
+        );
+    }
+
     if local_takeover_ready(ctx) {
         push_chain(
             &mut out,
@@ -4114,6 +4140,42 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         assert!(plan.contains("chain prerouting_tcp_tproxy"));
         assert!(plan.contains("meta mark set 0x162 tproxy ip to 127.0.0.1:7894"));
         assert!(plan.contains("type filter hook prerouting priority mangle - 10"));
+    }
+
+    #[test]
+    fn dns_upstream_direct_is_marked_before_output_takeover() {
+        let mut ctx = ctx_for_test();
+        ctx.dns_ips = vec!["223.5.5.5".into(), "120.53.53.53".into()];
+        ctx.dns_ips6.clear();
+        let plan = render_nft(&ctx, NftKind::Tproxy);
+        assert!(plan.contains("chain output_dns_direct"), "{plan}");
+        assert!(plan.contains("type filter hook output priority mangle - 10"), "{plan}");
+        assert!(plan.contains(
+            "ip daddr @dns_servers tcp dport { 443, 853 } meta mark set 0x14d comment \"FlClash DNS upstream direct\""
+        ));
+        // The OUTPUT mangle chain must be declared before the nat OUTPUT chain
+        // so CORE_MARK is visible when output_tcp accepts marked packets.
+        assert!(plan.find("chain output_dns_direct").unwrap() < plan.find("chain output_tcp").unwrap());
+    }
+
+    #[test]
+    fn dns_upstream_direct_v6_follows_ipv6_mode() {
+        let mut ctx = ctx_for_test();
+        ctx.dns_ips.clear();
+        ctx.dns_ips6 = vec!["2400:3200::1".into()];
+        ctx.ipv6_mode = "proxy".into();
+        let plan = render_nft(&ctx, NftKind::Tproxy);
+        assert!(plan.contains("ip6 daddr @dns_servers6 tcp dport { 443, 853 } meta mark set 0x14d"), "{plan}");
+        assert!(!plan.contains("ip daddr @dns_servers tcp dport"), "{plan}");
+    }
+
+    #[test]
+    fn dns_upstream_direct_absent_without_servers() {
+        let mut ctx = ctx_for_test();
+        ctx.dns_ips.clear();
+        ctx.dns_ips6.clear();
+        let plan = render_nft(&ctx, NftKind::Tproxy);
+        assert!(!plan.contains("chain output_dns_direct"), "{plan}");
     }
 
     #[test]
