@@ -2411,6 +2411,13 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
                 "ip6 daddr @dns_servers6 tcp dport {{ 443, 853 }} meta mark set {CORE_MARK} comment \"FlClash DNS upstream direct v6\""
             ));
         }
+        // Domain-based DoT upstreams (e.g. tls://dot.pub) resolve to IPs that
+        // never enter the static @dns_servers set, so their :853 connections
+        // would fall through to the OUTPUT redirect and loop back into the
+        // proxy. TCP/853 is reserved for DNS-over-TLS; mark it unconditionally.
+        dns_direct.push(format!(
+            "tcp dport 853 meta mark set {CORE_MARK} comment \"FlClash DoT upstream direct\""
+        ));
         push_chain(
             &mut out,
             "output_dns_direct",
@@ -4167,6 +4174,22 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         let plan = render_nft(&ctx, NftKind::Tproxy);
         assert!(plan.contains("ip6 daddr @dns_servers6 tcp dport { 443, 853 } meta mark set 0x14d"), "{plan}");
         assert!(!plan.contains("ip daddr @dns_servers tcp dport"), "{plan}");
+    }
+
+    #[test]
+    fn dns_upstream_direct_marks_dot_by_port_without_ip() {
+        // Domain-based DoT (tls://hostname) resolves to an IP absent from the
+        // static set; the :853 rule must still be emitted so it bypasses the
+        // OUTPUT redirect and does not loop back into the proxy.
+        let mut ctx = ctx_for_test();
+        ctx.dns_ips = vec!["223.5.5.5".into()];
+        ctx.dns_ips6.clear();
+        let plan = render_nft(&ctx, NftKind::Tproxy);
+        assert!(plan.contains("chain output_dns_direct"), "{plan}");
+        assert!(
+            plan.contains("tcp dport 853 meta mark set 0x14d comment \"FlClash DoT upstream direct\""),
+            "{plan}"
+        );
     }
 
     #[test]
