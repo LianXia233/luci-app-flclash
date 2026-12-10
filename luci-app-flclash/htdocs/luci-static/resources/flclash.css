@@ -423,7 +423,10 @@ table.flclash-table td.flclash-actions .btn {
 
 .flclash-log-columns {
 	display: grid;
-	grid-template-columns: 5.6rem 6.4rem 8.5rem minmax(0, 1fr);
+	/* Full YYYY-MM-DD HH:MM:SS needs ~10rem; the old 5.6rem (HH:MM:SS only)
+	 * overflowed into the level badge. Source names are short, so give the
+	 * reclaimed width to the timestamp. */
+	grid-template-columns: 10rem 6.4rem 8.5rem minmax(0, 1fr);
 	gap: 0 10px;
 	padding: 0 10px 2px;
 	font-size: .75em;
@@ -455,7 +458,7 @@ table.flclash-table td.flclash-actions .btn {
 
 .flclash-log-row {
 	display: grid;
-	grid-template-columns: 5.6rem 6.4rem 8.5rem minmax(0, 1fr);
+	grid-template-columns: 10rem 6.4rem 8.5rem minmax(0, 1fr);
 	gap: 0 10px;
 	align-items: start;
 	min-width: 0;
