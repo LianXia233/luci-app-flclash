@@ -19,6 +19,13 @@ use super::wire;
 
 const BOOTSTRAP_TTL_SECS: i64 = 600;
 
+/// Circuit breaker: after this many consecutive failures an upstream stops
+/// racing for COOLDOWN so a dead resolver (refused port, filtered DoT, a
+/// node-less proxy group) neither delays every answer nor floods the log.
+/// Queries still reach it as a last resort when every entry is cooling.
+const FAIL_THRESHOLD: u64 = 5;
+const COOLDOWN: Duration = Duration::from_secs(60);
+
 /// Resolved bootstrap hostnames, kept process-wide so every upstream in a
 /// group shares the answer. Entries are short-lived; DoH endpoints change IPs.
 fn bootstrap_cache() -> &'static Mutex<HashMap<String, (IpAddr, i64)>> {
@@ -40,6 +47,10 @@ pub struct Health {
     pub total_ms: AtomicU64,
     pub last_ms: AtomicU64,
     pub last_error: Mutex<String>,
+    /// Consecutive failures; drives the cooldown below.
+    streak: AtomicU64,
+    /// None while the upstream is eligible for racing.
+    cooling: Mutex<Option<Instant>>,
 }
 
 impl Health {
@@ -48,16 +59,39 @@ impl Health {
         let ms = elapsed.as_millis() as u64;
         self.total_ms.fetch_add(ms, Ordering::Relaxed);
         self.last_ms.store(ms, Ordering::Relaxed);
-        if let Ok(mut error) = self.last_error.lock() {
-            error.clear();
+        self.streak.store(0, Ordering::Relaxed);
+        if let Ok(mut slot) = self.last_error.lock() {
+            slot.clear();
+        }
+        if let Ok(mut cooling) = self.cooling.lock() {
+            *cooling = None;
         }
     }
 
     pub fn record_error(&self, error: &str) {
         self.failure.fetch_add(1, Ordering::Relaxed);
+        if self
+            .streak
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
+            >= FAIL_THRESHOLD
+        {
+            if let Ok(mut cooling) = self.cooling.lock() {
+                *cooling = Some(Instant::now() + COOLDOWN);
+            }
+        }
         if let Ok(mut slot) = self.last_error.lock() {
             *slot = error.chars().take(160).collect();
         }
+    }
+
+    /// True while the breaker is open; the caller may still race this upstream
+    /// when every other entry of its group is cooling too.
+    pub fn is_cooling(&self) -> bool {
+        self.cooling
+            .lock()
+            .map(|cooling| cooling.map(|until| until > Instant::now()).unwrap_or(false))
+            .unwrap_or(false)
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
@@ -314,12 +348,27 @@ impl Group {
         // `foreign_via=core` the core entries sit first and the configured
         // foreign resolvers are only tried after the core failed, so a direct
         // resolver can never leak ahead of the proxy path.
+        //
+        // The breaker skips upstreams mid-cooldown so a dead resolver
+        // neither delays the batch nor multiplies its error across every
+        // query; when every entry of the group is cooling there is nothing
+        // better to try, so they are raced anyway (answering slowly beats
+        // failing).
+        let mut racing: Vec<Arc<Upstream>> = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.health.is_cooling())
+            .cloned()
+            .collect();
+        if racing.is_empty() {
+            racing = self.entries.clone();
+        }
         let mut last_error = String::new();
         let mut start = 0usize;
-        while start < self.entries.len() {
-            let end = (start + self.concurrent).min(self.entries.len());
+        while start < racing.len() {
+            let end = (start + self.concurrent).min(racing.len());
             let mut set = tokio::task::JoinSet::new();
-            for upstream in &self.entries[start..end] {
+            for upstream in &racing[start..end] {
                 let upstream = upstream.clone();
                 let packet = packet.clone();
                 let bootstrap = bootstrap.to_vec();
@@ -357,6 +406,8 @@ impl Group {
                 let mut value = upstream.health.snapshot();
                 value["tag"] = upstream.tag.clone().into();
                 value["addr"] = upstream.addr.clone().into();
+                value["cooling"] = upstream.health.is_cooling().into();
+                value["streak"] = upstream.health.streak.load(Ordering::Relaxed).into();
                 value
             })
             .collect()
@@ -704,5 +755,36 @@ mod tests {
             Kind::Https { url, .. } => assert_eq!(url.path(), "/custom/dns-query"),
             _ => panic!("expected DoH"),
         }
+    }
+
+    #[test]
+    fn breaker_cools_down_after_consecutive_failures() {
+        let health = Health::default();
+        assert!(!health.is_cooling());
+        for _ in 0..FAIL_THRESHOLD {
+            health.record_error("connect: connection refused");
+        }
+        assert!(health.is_cooling(), "breaker opens at the threshold");
+        // A single success closes it again.
+        health.record_ok(Duration::from_millis(10));
+        assert!(!health.is_cooling());
+        // And repeated failures re-open it.
+        for _ in 0..FAIL_THRESHOLD {
+            health.record_error("connect: timeout");
+        }
+        assert!(health.is_cooling());
+    }
+
+    #[test]
+    fn stale_cooling_entry_is_eligible_again() {
+        let health = Health::default();
+        for _ in 0..FAIL_THRESHOLD {
+            health.record_error("connect: refused");
+        }
+        // Simulate the cooldown window elapsing.
+        if let Ok(mut cooling) = health.cooling.lock() {
+            *cooling = Some(Instant::now() - Duration::from_secs(1));
+        }
+        assert!(!health.is_cooling());
     }
 }
