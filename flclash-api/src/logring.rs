@@ -29,6 +29,12 @@ const MONTHS: [&str; 12] = [
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+/// Beijing is UTC+8. procd does not export TZ to service processes, and
+/// libc::localtime_r then falls back to UTC even though busybox `date` reads
+/// /etc/TZ. Shifting the epoch before gmtime_r gives a deterministic CST
+/// stamp that matches logread without depending on ambient TZ state.
+const BEIJING_OFFSET_SECS: i64 = 8 * 3600;
+
 /// Push an application log line with a real syslog prefix and a category tag.
 ///
 /// Raw `[flclash-api] …` strings are parsed as continuations of the previous
@@ -41,10 +47,10 @@ pub fn push_app_log(st: &AppState, category: &str, level: &str, message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let mut raw = secs as libc::time_t;
+    let mut raw = (secs + BEIJING_OFFSET_SECS) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe {
-        libc::localtime_r(&raw, &mut tm);
+        libc::gmtime_r(&raw, &mut tm);
     }
     let wday = (tm.tm_wday.max(0) as usize) % 7;
     let mon = (tm.tm_mon.max(0) as usize) % 12;
@@ -331,6 +337,21 @@ pub fn spawn(st: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beijing_stamp_is_eight_hours_ahead_of_utc() {
+        let secs: i64 = 1_760_000_000;
+        let mut utc: libc::tm = unsafe { std::mem::zeroed() };
+        let mut bj: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::gmtime_r(&(secs as libc::time_t), &mut utc);
+            libc::gmtime_r(&((secs + BEIJING_OFFSET_SECS) as libc::time_t), &mut bj);
+        }
+        let diff = (bj.tm_hour + bj.tm_mday * 24)
+            .wrapping_sub(utc.tm_hour + utc.tm_mday * 24)
+            .rem_euclid(24);
+        assert_eq!(diff, 8, "log prefixes must use Beijing time (UTC+8)");
+    }
 
     #[test]
     fn byte_cap_evicts_oldest_first() {
