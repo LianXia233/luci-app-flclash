@@ -2477,12 +2477,25 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         ipv6 = false;
     }
 
+    // Resolved once for the whole document: the TUN inbound decides whether
+    // the core mark pair (default_mark / dns-direct routing_mark) may be
+    // emitted at all (see the route object below).
+    let tun = tun_inbound(&doc, ipv6);
+
     // 1) proxies -> outbounds. Keep a set of valid tags for group filtering.
+    // TUN + auto_redirect: the core installs its own nftables table and marks
+    // redirected LAN traffic itself. Emitting routing_mark / default_mark
+    // here is rejected by sing-box ("routing_mark is conflict with
+    // tun.auto_redirect") and would kill every dns-direct dial, so the
+    // marked outbound degrades to a plain direct one in TUN mode.
     let mut outbounds: Vec<J> = vec![
         json!({"type": "direct", "tag": "DIRECT"}),
-        // Marked direct outbound for DNS upstreams; see DNS_DIRECT_DETOUR.
-        json!({"type": "direct", "tag": DNS_DIRECT_DETOUR, "routing_mark": ROUTE_MARK}),
     ];
+    if tun.is_some() {
+        outbounds.push(json!({"type": "direct", "tag": DNS_DIRECT_DETOUR}));
+    } else {
+        outbounds.push(json!({"type": "direct", "tag": DNS_DIRECT_DETOUR, "routing_mark": ROUTE_MARK}));
+    }
     let mut proxy_tags: HashSet<String> = HashSet::new();
     proxy_tags.insert("DIRECT".to_string());
 
@@ -2671,7 +2684,7 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         }));
         // TUN traffic that dials a DNS server directly (hard-coded :53) must
         // not leak outside the resolver either.
-        if tun_inbound(&doc, ipv6).is_some() {
+        if tun.is_some() {
             pre_rules.push(json!({
                 "inbound": [DNS_INBOUND_TAG, "tun-in"],
                 "action": "hijack-dns",
@@ -2688,8 +2701,8 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     if let Some(rule) = provider_resolver_route(&doc) {
         pre_rules.push(rule);
     }
-    if let Some(tun) = tun_inbound(&doc, ipv6) {
-        inbounds.push(tun);
+    if let Some(t) = &tun {
+        inbounds.push(t.clone());
     }
 
     // 5) Route: the mode is baked in because sing-box's clash_api has no
@@ -2759,18 +2772,25 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         }
     }
 
+    // Matches mihomo's routing-mark / nft CORE_MARK, so the OUTPUT chain can
+    // exempt the core's own traffic (local takeover) — but only when nft
+    // owns interception. In TUN mode sing-box's auto_redirect installs its
+    // own table and marks redirected traffic itself; emitting default_mark
+    // alongside it is rejected outright ("default_mark is conflict with
+    // tun.auto_redirect") and the local-takeover mark has no meaning there.
+    let mut route_obj = json!({
+        "rules": route_rules,
+        "final": final_tag,
+        "auto_detect_interface": true,
+    });
+    if tun.is_none() {
+        route_obj["default_mark"] = json!(ROUTE_MARK);
+    }
     let mut cfg = json!({
         "log": {"level": singbox_log_level(&log_level)},
         "inbounds": inbounds,
         "outbounds": outbounds,
-        "route": {
-            "rules": route_rules,
-            "final": final_tag,
-            "auto_detect_interface": true,
-            // Matches mihomo's routing-mark / nft CORE_MARK, so the OUTPUT
-            // chain can exempt the core's own traffic (local takeover).
-            "default_mark": ROUTE_MARK,
-        },
+        "route": route_obj,
         "experimental": {
             "clash_api": {
                 "external_controller": controller,
@@ -4021,6 +4041,33 @@ rules:
             .find(|r| r["action"] == "hijack-dns")
             .unwrap();
         assert_eq!(hijack["inbound"], json!(["dns-in", "tun-in"]));
+        // The core mark pair must not accompany auto_redirect: sing-box
+        // rejects the document outright ("conflict with tun.auto_redirect")
+        // and every dns-direct dial dies. TUN mode is marked by the core.
+        assert!(v["route"].get("default_mark").is_none());
+        let dns_direct = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "dns-direct")
+            .unwrap();
+        assert!(dns_direct.get("routing_mark").is_none());
+    }
+
+    /// Regression: TUN + routing-mark both being emitted is what bricked DNS
+    /// on live routers (sing-box refuses every marked dial). Assert the
+    /// non-TUN path keeps the marks the nft takeover depends on.
+    #[test]
+    fn nft_mode_keeps_core_mark_for_output_redirect() {
+        let v = parse(&convert(YAML).unwrap());
+        assert_eq!(v["route"]["default_mark"], 333);
+        let dns_direct = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "dns-direct")
+            .unwrap();
+        assert_eq!(dns_direct["routing_mark"], 333);
     }
 
     #[test]
@@ -4047,6 +4094,7 @@ rules:
             .as_array()
             .unwrap()
             .contains(&json!("::/0")));
+        assert!(v["route"].get("default_mark").is_none());
     }
 
     #[test]
@@ -4663,6 +4711,15 @@ rules:
             .find(|i| i["type"] == "tun")
             .unwrap();
         assert!(tun.get("stack").is_none());
+        assert!(v["route"].get("default_mark").is_none());
+        assert!(v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "dns-direct")
+            .unwrap()
+            .get("routing_mark")
+            .is_none());
     }
 
     /// End-to-end schema gate: when a real core is provided, the converter's
