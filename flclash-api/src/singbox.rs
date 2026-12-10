@@ -1953,6 +1953,57 @@ fn provider_resolver_route(y: &Y) -> Option<J> {
 ///     resolves through `geosite-cn.srs` when that local rule-set exists;
 ///   - fake-ip gets an explicit A/AAAA rule (sing-box forbids fakeip as
 ///     `final`), fake-ip-filter entries are answered by the real resolver.
+/// IP literals of the DNS upstreams configured in the dns section plus the
+/// public UDP recursion pool. Traffic to them is never proxied: a client
+/// with a hard-coded Private DNS / DoT resolver (e.g. dot://120.53.53.53:443)
+/// gets its DNS refused when the core dials the resolver from a proxy exit.
+fn dns_server_ips(y: &Y) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(dns) = y.get("dns").and_then(Y::as_mapping) else {
+        return out;
+    };
+    for key in [
+        "default-nameserver",
+        "nameserver",
+        "direct-nameserver",
+        "fallback",
+        "proxy-server-nameserver",
+    ] {
+        // The value may be a sequence or a single string; walk it directly
+        // (ystrings(dns, key) would look the key up *inside* the value).
+        match dns.get(key) {
+            Some(Y::Sequence(seq)) => {
+                for item in seq {
+                    if let Some(addr) = item.as_str() {
+                        let (_, host, _) = parse_dns_addr(addr);
+                        if !host.is_empty() && is_ip(&host) && !out.iter().any(|v| v == &host) {
+                            out.push(host.clone());
+                        }
+                    }
+                }
+            }
+            Some(Y::String(s)) => {
+                let (_, host, _) = parse_dns_addr(s);
+                if !host.is_empty() && is_ip(&host) && !out.iter().any(|v| v == &host) {
+                    out.push(host.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    for spec in crate::dnsengine::upstream::PUBLIC_UDP_FALLBACK {
+        if let Some(tail) = spec.split_once("://").map(|(_, t)| t.trim()) {
+            if let Ok(ip) = tail.parse::<std::net::IpAddr>() {
+                let text = ip.to_string();
+                if !out.contains(&text) {
+                    out.push(text);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn dns_object(
     y: &Y,
     group_names: &[String],
@@ -2711,6 +2762,17 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     if !known.contains(&final_tag) {
         final_tag = "DIRECT".into();
     }
+    // DNS server IPs are never proxied (client Private-DNS/DoT resolvers
+    // refuse a dial from a proxy exit; see dns_server_ips).
+    let dns_ips = dns_server_ips(&doc);
+    if !dns_ips.is_empty() {
+        pre_rules.push(json!({
+            "ip_cidr": dns_ips,
+            "action": "route",
+            "outbound": "DIRECT",
+        }));
+    }
+
     let mut route_rules = pre_rules;
     if mode == "global" || mode == "direct" {
         route_rules.push(json!({
@@ -4069,6 +4131,9 @@ rules:
             .unwrap();
         assert_eq!(dns_direct["routing_mark"], 333);
     }
+
+    /// DNS server IPs are routed DIRECT: a client Private-DNS/DoT resolver
+    /// (dot://120.53.53.53:443) must never be dialed through the proxy.
 
     #[test]
     fn tun_adds_ipv6_only_when_enabled() {

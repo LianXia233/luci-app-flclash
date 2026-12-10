@@ -17,7 +17,7 @@ mod audit;
 mod cache;
 mod matcher;
 mod rules;
-mod upstream;
+pub mod upstream;
 mod wire;
 
 use std::collections::hash_map::DefaultHasher;

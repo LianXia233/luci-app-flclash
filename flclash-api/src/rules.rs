@@ -160,6 +160,83 @@ pub struct Ctx {
     pub lan_if: String,
     pub ssh_port: u16,
     pub acl: Acl,
+    /// DNS server IPs exempted from interception (see dns_server_ips).
+    pub dns_ips: Vec<String>,
+    pub dns_ips6: Vec<String>,
+}
+
+/// IP literals of the DNS upstreams configured in config.yaml's dns section
+/// plus the public UDP recursion pool. Traffic to these addresses must never
+/// be intercepted: a client with a hard-coded Private DNS / DoT resolver
+/// (e.g. dot://120.53.53.53:443) gets its DNS refused when the core dials
+/// the resolver from a proxy exit instead of passing the packet through —
+/// the error floods the log and wastes a dial per lookup.
+fn dns_server_ips(path: &Path) -> (Vec<String>, Vec<String>) {
+    let mut v4: Vec<String> = Vec::new();
+    let mut v6: Vec<String> = Vec::new();
+    let Ok(text) = fs::read_to_string(path) else {
+        return (v4, v6);
+    };
+    // 2-space-style indented `- item` lines under `dns:`; stop at the next
+    // top-level key. Entries carry udp://, tls://, https:// or nothing.
+    let mut in_dns = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("dns:") {
+            in_dns = true;
+            continue;
+        }
+        if in_dns && !trimmed.is_empty() && !line.starts_with(' ') && !line.starts_with('\t') {
+            in_dns = false;
+        }
+        if !in_dns {
+            continue;
+        }
+        let Some(item) = trimmed.strip_prefix('-') else {
+            continue;
+        };
+        let item = item.split('#').next().unwrap_or(item).trim();
+        let item = match item.split_once("://") {
+            Some((_, tail)) => tail,
+            None => item,
+        };
+        let item = item.split('/').next().unwrap_or(item).trim();
+        let item = item.split('@').last().unwrap_or(item).trim();
+        if item.is_empty() {
+            continue;
+        }
+        if let Ok(ip) = item.parse::<IpAddr>() {
+            let text = ip.to_string();
+            if ip.is_ipv4() {
+                if !v4.contains(&text) {
+                    v4.push(text);
+                }
+            } else if !v6.contains(&text) {
+                v6.push(text);
+            }
+        }
+    }
+    for spec in crate::dnsengine::upstream::PUBLIC_UDP_FALLBACK {
+        if let Some(tail) = spec.split_once("://").map(|(_, t)| t.trim()) {
+            // Pool entries are written host:port; try the tail as-is
+            // first, then fall back to the host part before the port.
+            let ip: Option<IpAddr> = tail
+                .parse::<IpAddr>()
+                .ok()
+                .or_else(|| tail.rsplit_once(':').and_then(|(host, _)| host.parse::<IpAddr>().ok()));
+            if let Some(ip) = ip {
+                let text = ip.to_string();
+                if ip.is_ipv4() {
+                    if !v4.contains(&text) {
+                        v4.push(text);
+                    }
+                } else if !v6.contains(&text) {
+                    v6.push(text);
+                }
+            }
+        }
+    }
+    (v4, v6)
 }
 
 impl Ctx {
@@ -242,6 +319,7 @@ impl Ctx {
                 .filter(|p| *p > 0)
                 .collect(),
         };
+        let (dns_ips, dns_ips6) = dns_server_ips(&config_path());
 
         Self {
             run_dir: run_dir(),
@@ -269,6 +347,8 @@ impl Ctx {
             lan_if,
             ssh_port,
             acl,
+            dns_ips,
+            dns_ips6,
         }
     }
 
@@ -2079,10 +2159,17 @@ fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
             ctx.tproxy_port
         )
     };
-    if ctx.acl.mode != "allow" {
-        return vec![format!("iifname {{ {lan} }} {tail}")];
+    // DNS servers pass through un-intercepted (client Private DNS/DoT
+    // resolvers refuse a dial from the proxy exit; see dns_server_ips).
+    // The set only exists when the list is non-empty, so gate the rule too.
+    let mut out: Vec<String> = Vec::new();
+    if !ctx.dns_ips.is_empty() {
+        out.push(format!("iifname {{ {lan} }} ip daddr @dns_servers accept"));
     }
-    let mut out = Vec::new();
+    if ctx.acl.mode != "allow" {
+        out.push(format!("iifname {{ {lan} }} {tail}"));
+        return out;
+    }
     for ip in &ctx.acl.ips {
         out.push(format!("iifname {{ {lan} }} ip saddr {ip} {tail}"));
     }
@@ -2120,10 +2207,15 @@ fn intercept_rules6(ctx: &Ctx, proto: &str) -> Vec<String> {
             ctx.tproxy_port
         )
     };
-    if ctx.acl.mode != "allow" {
-        return vec![format!("iifname {{ {lan} }} {tail}")];
+    // DNS servers pass through un-intercepted (IPv6 mirror of the v4 rule).
+    let mut out: Vec<String> = Vec::new();
+    if !ctx.dns_ips6.is_empty() {
+        out.push(format!("iifname {{ {lan} }} ip6 daddr @dns_servers6 accept"));
     }
-    let mut out = Vec::new();
+    if ctx.acl.mode != "allow" {
+        out.push(format!("iifname {{ {lan} }} {tail}"));
+        return out;
+    }
     for ip in &ctx.acl.ips6 {
         out.push(format!("iifname {{ {lan} }} ip6 saddr {ip} {tail}"));
     }
@@ -2202,6 +2294,16 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
     out.push_str(&format!(
         "\tset private_v6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {PRIVATE_V6} }} }}\n"
     ));
+    if !ctx.dns_ips.is_empty() || !ctx.dns_ips6.is_empty() {
+        out.push_str(&format!(
+            "\tset dns_servers {{ type ipv4_addr; flags interval; elements = {{ {} }} }}\n",
+            ctx.dns_ips.join(", ")
+        ));
+        out.push_str(&format!(
+            "\tset dns_servers6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {} }} }}\n",
+            ctx.dns_ips6.join(", ")
+        ));
+    }
 
     if kind != NftKind::Tun {
         let mut dns_rules = acl_dns_rules(ctx);
@@ -3844,7 +3946,34 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
                 mode: "all".into(),
                 ..Default::default()
             },
+            dns_ips: vec!["223.5.5.5".into()],
+            dns_ips6: Vec::new(),
         }
+    }
+
+    #[test]
+    fn dns_server_ips_from_config_and_pool() {
+        let dir = std::env::temp_dir().join(format!("flclash-dnsips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, "dns:\n  enable: true\n  nameserver:\n    - https://223.5.5.5/dns-query\n    - tls://dot.pub\n  default-nameserver:\n    - 119.29.29.29\n  fallback:\n    - https://1.1.1.1/dns-query\n").unwrap();
+        let (v4, _v6) = dns_server_ips(&path);
+        assert!(v4.contains(&"223.5.5.5".to_string()), "{v4:?}");
+        assert!(v4.contains(&"119.29.29.29".to_string()), "{v4:?}");
+        assert!(v4.contains(&"1.1.1.1".to_string()), "fallback IPs are collected too: {v4:?}");
+        // public UDP pool appended after the configured entries
+        assert!(v4.contains(&"180.184.1.1".to_string()), "{v4:?}");
+    }
+
+    #[test]
+    fn nft_bypasses_dns_server_traffic() {
+        let ctx = ctx_for_test();
+        let rules = intercept_rules(&ctx, "tcp");
+        assert!(rules
+            .iter()
+            .any(|rule| rule.contains("ip daddr @dns_servers accept")), "{rules:?}");
+        let rendered = render_nft(&ctx, NftKind::Tproxy);
+        assert!(rendered.contains("set dns_servers"), "set must exist");
     }
 
     #[test]
