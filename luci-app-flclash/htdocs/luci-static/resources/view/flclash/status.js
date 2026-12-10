@@ -38,6 +38,15 @@ const LOG_SYSLOG_RE = /^(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+
 const LOG_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const LOG_LEVEL_LABEL = { error: 'ERROR', warning: 'WARN', info: 'INFO', debug: 'DEBUG' };
 
+/* Per-connection dial failures are emitted by sing-box at ERROR through
+ * daemon.err: a LAN client retries a CDN edge, a stale DNS answer expires,
+ * or a direct target is momentarily unreachable. They are not a service
+ * fault. Demote ONLY this narrow pattern to WARN so the status page stops
+ * flashing red for routine retries; config errors, panics and API errors
+ * keep their original severity. The message still carries sing-box's
+ * leading `[uptime] [id duration]` tuple, so the pattern is not anchored. */
+const LOG_ROUTINE_DIAL_RE = /connection: open connection to .+ using outbound\/direct\[DIRECT\]: dial (?:tcp|udp) .+: (?:i\/o timeout|connect: connection refused|network is unreachable|connection reset by peer)\s*$/i;
+
 function pad2(n) {
 	return (n < 10 ? '0' : '') + n;
 }
@@ -115,6 +124,10 @@ function parseLogLine(line) {
 			: (/\bwarn(?:ing)?\b/i.test(rawMessage) ? 'warning' : 'info'))
 		: logLevelFromFacility(facility));
 	const message = rawMessage.replace(/^\s*(?:\[\s*)?(?:FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\s*\]?\s*/i, '');
+	/* sing-box labels routine dial failures as ERROR; surface them as WARN. */
+	const finalLevel = (innerLevel === 'error' || (!innerLevel && level === 'error'))
+		&& source === 'sing-box' && LOG_ROUTINE_DIAL_RE.test(message)
+		? 'warning' : level;
 	const tm = stamp.match(/(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})/);
 	const month = tm ? LOG_MONTHS[tm[1]] : 0;
 	const key = tm
@@ -128,7 +141,7 @@ function parseLogLine(line) {
 		facility: facility,
 		source: source,
 		pid: pid,
-		level: level,
+		level: finalLevel,
 		message: message || '—',
 		raw: text
 	};
@@ -164,7 +177,9 @@ function logSourceClass(source) {
 	return 'is-app';
 }
 
-/* Collapse consecutive repeats (the fake-ip errors and direct dial timeouts
+/* Routine dial failures are demoted to WARN in parseLogLine; they fold
+ * below like any other repeated warning. Collapse consecutive repeats (the
+ * fake-ip errors and direct dial timeouts
  * repeat every few seconds) into one row with an xN counter. The sing-box
  * leading `[uptime] [id duration]` tuple differs on every line, so exclude it
  * from the comparison key while keeping it in the displayed message. */
