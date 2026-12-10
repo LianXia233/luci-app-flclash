@@ -790,7 +790,7 @@ const methods = {
 					lines = (int(req.args.lines) > 8000) ? 8000 : int(req.args.lines);
 				if (req.args.keyword != null)
 					keyword = lc(trim('' + req.args.keyword));
-				if (req.args.source != null && match('' + req.args.source, /^(all|core|api)$/))
+				if (req.args.source != null && match('' + req.args.source, /^(all|core|api|profile)$/))
 					source = req.args.source;
 			}
 			let raw = '';
@@ -818,6 +818,8 @@ const methods = {
 					pattern = 'flclash-api';
 				else if (source == 'core')
 					pattern = 'mihomo|sing-box|flclash-core';
+				else if (source == 'profile')
+					pattern = '\\[profile\\.';
 				raw = run('logread 2>/dev/null | grep -E ' + shquote(pattern) + ' | tail -n ' + fetch_lines);
 			}
 			let out = [];

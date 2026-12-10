@@ -23,6 +23,75 @@ use crate::state::AppState;
 pub const LOG_RING_BYTES: usize = 256 * 1024;
 pub const LOG_RING_DEFAULT: &str = "/var/run/flclash/logring.log";
 
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Push an application log line with a real syslog prefix and a category tag.
+///
+/// Raw `[flclash-api] …` strings are parsed as continuations of the previous
+/// syslog row by the LuCI log view, so they never appear as their own line and
+/// cannot be filtered. Writing a full prefix makes update logs visible and
+/// classifiable via the `profile` source filter.
+pub fn push_app_log(st: &AppState, category: &str, level: &str, message: &str) {
+    let message = crate::ctrl::redact_error(message);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut raw = secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::localtime_r(&raw, &mut tm);
+    }
+    let wday = (tm.tm_wday.max(0) as usize) % 7;
+    let mon = (tm.tm_mon.max(0) as usize) % 12;
+    let stamp = format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {}",
+        WEEKDAYS[wday],
+        MONTHS[mon],
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        tm.tm_year + 1900
+    );
+    let facility = if level == "error" { "err" } else { "info" };
+    let line = format!(
+        "{} daemon.{} flclash-api[{}]: [{}] {}",
+        stamp,
+        facility,
+        std::process::id(),
+        category,
+        message
+    );
+    st.log_ring.lock().unwrap().push(line);
+
+    /* The built-in WebUI consumes structured `logs.append` events rather than
+     * syslog text; mirror the same line there so both UIs show one entry. */
+    let msg = format!("[{}] {}", category, message);
+    let entry = crate::state::LogEntry {
+        time: secs,
+        level: level.to_string(),
+        message: msg.clone(),
+    };
+    {
+        let mut hist = st.hist.lock().unwrap();
+        hist.logs.push(entry);
+        if hist.logs.len() > crate::state::MAX_LOGS {
+            let excess = hist.logs.len() - crate::state::MAX_LOGS;
+            hist.logs.drain(..excess);
+        }
+    }
+    st.bus.publish(
+        "logs",
+        "logs.append",
+        serde_json::json!({"lines": [{"time": secs, "level": level, "message": msg}]}),
+    );
+}
+
 pub struct LogRing {
     path: PathBuf,
     lines: VecDeque<String>,
@@ -157,6 +226,7 @@ fn source_matches(line: &str, source: &str) -> bool {
     match source {
         "api" => lower.contains("flclash-api"),
         "core" => lower.contains("sing-box") || lower.contains("flclash-api"),
+        "profile" => lower.contains("[profile."),
         _ => true,
     }
 }

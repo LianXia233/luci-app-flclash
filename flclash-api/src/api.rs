@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Json;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 
 use crate::config::{file_config, save_config};
@@ -1966,7 +1967,7 @@ pub async fn logs_raw(
     let keyword = keyword.chars().take(64).collect::<String>();
     let source = query.get("source").cloned().unwrap_or_else(|| "all".into());
     let source = match source.as_str() {
-        "api" | "core" => source.as_str(),
+        "api" | "core" | "profile" => source.as_str(),
         _ => "all",
     };
     let ring = st.log_ring.lock().unwrap();
@@ -2120,18 +2121,82 @@ pub async fn profiles_import_local(State(st): State<Arc<AppState>>, body: Bytes)
 
 /// POST /profiles/update-all — refresh every URL profile sequentially.
 pub async fn profiles_update_all(State(st): State<Arc<AppState>>) -> Response {
-    let handle = st.tasks.begin("profile.update", "批量更新订阅", None);
+    let handle = st.tasks.begin("profile.update_all", "更新全部订阅", None);
     let task_id = handle.id().to_string();
     let st_bg = st.clone();
     tokio::spawn(async move {
-        let result = profiles::update_all(&st_bg).await;
+        /* The backend owns the whole fan-out: every URL subscription is
+         * attempted in one task, with bounded parallelism so one slow airport
+         * cannot stall the rest. Every attempt writes a classified log line. */
+        let profiles: Vec<_> = profiles::load_profiles(&st_bg)
+            .into_iter()
+            .filter(|item| !item.url.is_empty())
+            .collect();
+        let total = profiles.len();
+        if total == 0 {
+            handle.succeed(json!({"updated": 0, "total": 0, "failed": 0, "results": []}));
+            return;
+        }
+
+        let mut stream = stream::iter(profiles.into_iter().enumerate().map(|(index, item)| {
+            let st = st_bg.clone();
+            let id = item.id;
+            let name = item.name;
+            async move {
+                let outcome = profiles::update_profile(&st, &id).await;
+                (index, id, name, outcome)
+            }
+        }))
+        .buffer_unordered(3);
+
+        let mut results = Vec::with_capacity(total);
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+        let mut done = 0usize;
+        while let Some((index, id, name, outcome)) = stream.next().await {
+            done += 1;
+            let (ok, detail) = match &outcome {
+                Ok(_) => {
+                    succeeded += 1;
+                    (true, "更新成功".to_string())
+                }
+                Err(err) => {
+                    failed += 1;
+                    (false, crate::ctrl::redact_error(err))
+                }
+            };
+            crate::logring::push_app_log(
+                &st_bg,
+                "profile.update",
+                if ok { "info" } else { "error" },
+                &format!("{}：{}", name, detail),
+            );
+            handle.progress(
+                done as f64 * 100.0 / total as f64,
+                &format!("{}/{} {}", done, total, name),
+            );
+            results.push(json!({
+                "index": index,
+                "id": id,
+                "name": name,
+                "ok": ok,
+                "detail": detail
+            }));
+        }
+        results.sort_by_key(|v| v["index"].as_u64().unwrap_or(0));
+
         st_bg.bus.publish(
             "profiles",
             "profiles.changed",
             profiles::list_payload(&st_bg),
         );
         crate::loops::refresh_snapshot(&st_bg).await;
-        handle.succeed(result);
+        handle.succeed(json!({
+            "updated": succeeded,
+            "total": total,
+            "failed": failed,
+            "results": results
+        }));
     });
     accepted(task_id)
 }
@@ -2161,9 +2226,21 @@ pub async fn profiles_update(State(st): State<Arc<AppState>>, Path(id): Path<Str
     let handle = st.tasks.begin("profile.update", "更新订阅", None);
     let task_id = handle.id().to_string();
     let st_bg = st.clone();
+    let name = profiles::load_profiles(&st)
+        .into_iter()
+        .find(|item| item.id == id)
+        .map(|item| item.name)
+        .unwrap_or_else(|| id.clone());
     tokio::spawn(async move {
+        handle.progress(10.0, &format!("正在更新 {}", name));
         match profiles::update_profile(&st_bg, &id).await {
             Ok(result) => {
+                crate::logring::push_app_log(
+                    &st_bg,
+                    "profile.update",
+                    "info",
+                    &format!("{}：更新成功", name),
+                );
                 st_bg.bus.publish(
                     "profiles",
                     "profiles.changed",
@@ -2172,7 +2249,16 @@ pub async fn profiles_update(State(st): State<Arc<AppState>>, Path(id): Path<Str
                 crate::loops::refresh_snapshot(&st_bg).await;
                 handle.succeed(result);
             }
-            Err(err) => handle.fail(&err),
+            Err(err) => {
+                let detail = crate::ctrl::redact_error(&err);
+                crate::logring::push_app_log(
+                    &st_bg,
+                    "profile.update",
+                    "error",
+                    &format!("{}：更新失败：{}", name, detail),
+                );
+                handle.fail(&detail);
+            }
         }
     });
     accepted(task_id)

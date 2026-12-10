@@ -81,6 +81,9 @@ msgstr "API RSS"
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "API backend"
 msgstr "API 后端"
+#: # htdocs/luci-static/resources/view/flclash/status.js
+msgid "Subscription updates"
+msgstr "订阅更新"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 #: # htdocs/luci-static/resources/view/flclash/status.js
 msgid "API running"

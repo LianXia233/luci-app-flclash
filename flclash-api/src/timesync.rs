@@ -53,6 +53,7 @@ fn decode_secs(packet: &[u8], offset: usize) -> Option<i64> {
 
 async fn query(server: &str) -> Option<i64> {
     let addrs: Vec<_> = tokio::net::lookup_host((server, 123))
+        .await
         .ok()?
         .filter(|addr| addr.is_ipv4())
         .collect();

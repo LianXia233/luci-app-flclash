@@ -382,11 +382,10 @@ pub async fn auto_update(st: std::sync::Arc<AppState>) {
                 Ok(_) => {
                     schedule.remove(&item.id);
                     let line = format!(
-                        "auto-update: {} refreshed (interval {}s)",
+                        "{} 更新成功（间隔 {}s）",
                         item.name, item.interval
                     );
-                    st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
-                    eprintln!("{line}");
+                    crate::logring::push_app_log(&st, "profile.auto", "info", &line);
                 }
                 Err(err) => {
                     let entry = schedule.entry(item.id.clone()).or_insert((0, 0));
@@ -397,11 +396,10 @@ pub async fn auto_update(st: std::sync::Arc<AppState>) {
                         .min(21_600);
                     entry.0 = now.saturating_add(backoff);
                     let line = format!(
-                        "auto-update: {} failed (attempt {}, retry in {}s): {}",
+                        "{} 更新失败（第 {} 次，{}s 后重试）：{}",
                         item.name, entry.1, backoff, err
                     );
-                    st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
-                    eprintln!("{line}");
+                    crate::logring::push_app_log(&st, "profile.auto", "error", &line);
                 }
             }
         }
@@ -449,26 +447,23 @@ pub async fn auto_update(st: std::sync::Arc<AppState>) {
                             if let Some(engine) = crate::dnsengine::engine() {
                                 engine.reload();
                             }
-                            let line = format!("auto-update: geo rule-sets refreshed (interval {}h)", hours);
-                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
-                            eprintln!("{line}");
+                            let line = format!("GeoIP/GeoSite 更新成功（间隔 {}h）", hours);
+                            crate::logring::push_app_log(&st, "geo.auto", "info", &line);
                         }
                         Ok(out) => {
                             geo_failures = geo_failures.saturating_add(1);
                             let backoff = 300i64.saturating_mul(1i64 << geo_failures.min(7)).min(21_600);
                             geo_next_attempt = now.saturating_add(backoff);
                             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                            let line = format!("auto-update: geo failed (retry in {}s): {}", backoff, err);
-                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
-                            eprintln!("{line}");
+                            let line = format!("GeoIP/GeoSite 更新失败（{}s 后重试）：{}", backoff, err);
+                            crate::logring::push_app_log(&st, "geo.auto", "error", &line);
                         }
                         Err(err) => {
                             geo_failures = geo_failures.saturating_add(1);
                             let backoff = 300i64.saturating_mul(1i64 << geo_failures.min(7)).min(21_600);
                             geo_next_attempt = now.saturating_add(backoff);
-                            let line = format!("auto-update: geo failed (retry in {}s): {}", backoff, err);
-                            st.log_ring.lock().unwrap().push(format!("[flclash-api] {line}"));
-                            eprintln!("{line}");
+                            let line = format!("GeoIP/GeoSite 更新失败（{}s 后重试）：{}", backoff, err);
+                            crate::logring::push_app_log(&st, "geo.auto", "error", &line);
                         }
                     }
                 } else {

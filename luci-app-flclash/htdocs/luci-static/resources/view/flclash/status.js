@@ -179,6 +179,8 @@ function logSourceClass(source) {
 		return 'is-api';
 	if (/sing-box|mihomo|flclash-core/i.test(source))
 		return 'is-core';
+	if (/profile/i.test(source))
+		return 'is-api';
 	return 'is-app';
 }
 
@@ -771,7 +773,8 @@ return view.extend({
 		} }, [
 			E('option', { 'value': 'all' }, _('All')),
 			E('option', { 'value': 'core' }, _('Core (sing-box)')),
-			E('option', { 'value': 'api' }, _('API backend'))
+			E('option', { 'value': 'api' }, _('API backend')),
+			E('option', { 'value': 'profile' }, _('Subscription updates'))
 		]);
 		const logLevel = E('select', { 'class': 'cbi-input-select flclash-log-level-select', 'change': () => renderLogs() }, [
 			E('option', { 'value': 'all' }, _('All levels')),

@@ -9,11 +9,13 @@
     const root = document.createElement('div');
     root.className = 'view page';
     let level = '';
+    let source = '';
     let paused = false;
 
     root.innerHTML =
       '<div class="page-toolbar">' +
         '<div class="seg-chips" data-role="levels"></div>' +
+        '<div class="seg-chips" data-role="sources"></div>' +
         '<div class="grow"></div>' +
         '<button class="btn" data-act="pause" type="button">' + icon('pause', 16) + '暂停</button>' +
         '<button class="btn is-ghost" data-act="export" type="button">' + icon('down', 16) + '导出</button>' +
@@ -23,6 +25,21 @@
     const list = ui.$('[data-role="list"]', root);
     const levels = [['', '全部'], ['info', 'INFO'], ['warning', 'WARN'], ['error', 'ERROR'], ['debug', 'DEBUG']];
     const bar = ui.$('[data-role="levels"]', root);
+    const sources = ui.$('[data-role="sources"]', root);
+    const sourceList = [['', '全部来源'], ['profile', '订阅更新'], ['geo', 'Geo 更新']];
+
+    function renderSources() {
+      sources.innerHTML = sourceList.map(function (item) {
+        return '<button class="seg-chip' + (source === item[0] ? ' is-active' : '') + '" data-source="' + item[0] + '" type="button">' + item[1] + '</button>';
+      }).join('');
+      ui.$$('[data-source]', sources).forEach(function (button) {
+        button.addEventListener('click', function () {
+          source = button.getAttribute('data-source');
+          renderSources();
+          render(true);
+        });
+      });
+    }
 
     function renderLevels() {
       bar.innerHTML = levels.map(function (item) {
@@ -40,10 +57,18 @@
     function render(force) {
       if (paused && !force) return;
       const data = (ctx.state.logs || []).filter(function (item) {
-        if (!level) return true;
-        const value = String(item.level || '').toLowerCase();
-        if (level === 'warning') return value === 'warning' || value === 'warn';
-        return value === level;
+        if (level) {
+          const value = String(item.level || '').toLowerCase();
+          const ok = level === 'warning'
+            ? (value === 'warning' || value === 'warn')
+            : value === level;
+          if (!ok) return false;
+        }
+        if (source) {
+          const text = String(item.message || '');
+          if (text.indexOf('[' + source + '.') < 0) return false;
+        }
+        return true;
       });
       if (!data.length) { list.innerHTML = ui.empty('暂无日志', 'logs'); return; }
       const atTop = list.scrollTop < 40;
@@ -79,6 +104,7 @@
     });
 
     renderLevels();
+    renderSources();
     render(true);
     ctx.onLogs = function () { render(false); };
     /* Log lines arrive as `logs.append` events; the snapshot poll behind

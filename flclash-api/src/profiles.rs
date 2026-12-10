@@ -711,27 +711,6 @@ pub fn import_local(st: &AppState, name: &str, text: &str) -> Result<Profile, St
     Ok(item)
 }
 
-/// Updates every URL profile sequentially and reports per-profile results.
-pub async fn update_all(st: &AppState) -> Value {
-    let list = load_profiles(st);
-    let mut results = Vec::new();
-    for item in list {
-        if item.url.is_empty() {
-            continue;
-        }
-        let outcome = update_profile(st, &item.id).await;
-        let ok = outcome.is_ok();
-        let error = outcome.err().unwrap_or_default();
-        results.push(serde_json::json!({
-            "id": item.id,
-            "name": item.name,
-            "ok": ok,
-            "error": crate::ctrl::redact_error(&error),
-        }));
-    }
-    serde_json::json!({"updated": results.len(), "results": results})
-}
-
 /// Edits profile metadata (name / url / auto-update interval in seconds).
 pub fn patch_profile(st: &AppState, id: &str, patch: &Value) -> Result<(), String> {
     if !valid_id(id) {
