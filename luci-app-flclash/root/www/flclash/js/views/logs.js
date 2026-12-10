@@ -46,16 +46,17 @@
         return value === level;
       });
       if (!data.length) { list.innerHTML = ui.empty('暂无日志', 'logs'); return; }
-      const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+      const atTop = list.scrollTop < 40;
       /* Enough tail to contain a full crash dump; export below writes all of
-       * ctx.state.logs so a copy is never limited by the rendered window. */
-      list.innerHTML = data.slice(-4000).map(function (item) {
+       * ctx.state.logs so a copy is never limited by the rendered window.
+       * Newest first, so a fresh line is visible without scrolling. */
+      list.innerHTML = data.slice(-4000).reverse().map(function (item) {
         const value = String(item.level || 'info').toLowerCase();
-        return '<div class="log-line"><span class="log-time">' + ui.esc(ui.clock(item.time)) + '</span>' +
+        return '<div class="log-line"><span class="log-time">' + ui.esc(ui.dateTime(item.time)) + '</span>' +
           '<span class="log-level ' + ui.esc(value) + '">' + ui.esc(value) + '</span>' +
           '<span class="log-msg">' + ui.esc(item.message) + '</span></div>';
       }).join('');
-      if (atBottom || force) list.scrollTop = list.scrollHeight;
+      if (atTop || force) list.scrollTop = 0;
     }
 
     ui.$('[data-act="pause"]', root).addEventListener('click', function () {
@@ -67,7 +68,7 @@
 
     ui.$('[data-act="export"]', root).addEventListener('click', function () {
       const text = (ctx.state.logs || []).map(function (item) {
-        return new Date((item.time || 0) * 1000).toISOString() + ' [' + item.level + '] ' + item.message;
+        return ui.dateTime(item.time) + ' [' + item.level + '] ' + item.message;
       }).join('\n');
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const link = document.createElement('a');

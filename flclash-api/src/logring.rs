@@ -1,11 +1,11 @@
-//! 2 MiB file-backed ring of the OpenWrt syslog lines shown by the log page.
+//! 256 KiB file-backed ring of the OpenWrt syslog lines shown by the log page.
 //!
 //! `logread` only keeps `system.log_size` (128 KiB by default) and `procd`
-//! sends core/API stdout to syslog. The ring keeps a larger, restart-surviving
-//! window in memory and mirrors it to `/var/run/flclash/logring.log`; the
-//! LuCI status page asks the API for the tail of this ring instead of relying
-//! on the tiny system buffer. A full Go goroutine dump is ~500 KiB, so 2 MiB
-//! keeps the panic header together with the stack instead of evicting it.
+//! sends core/API stdout to syslog. The ring keeps a restart-surviving window
+//! in memory and mirrors it to `/var/run/flclash/logring.log`; the LuCI status
+//! page asks the API for the tail of this ring instead of relying on the tiny
+//! system buffer. The cap is deliberately fixed at 256 KiB so a crash dump can
+//! never push persistent log storage past that budget.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -20,7 +20,7 @@ use tokio::process::Command;
 
 use crate::state::AppState;
 
-pub const LOG_RING_BYTES: usize = 2 * 1024 * 1024;
+pub const LOG_RING_BYTES: usize = 256 * 1024;
 pub const LOG_RING_DEFAULT: &str = "/var/run/flclash/logring.log";
 
 pub struct LogRing {
@@ -149,7 +149,7 @@ pub(crate) fn write_snapshot(path: &std::path::Path, lines: &[String]) -> std::i
 
 fn source_matches(line: &str, source: &str) -> bool {
     // `all` is the default and the common case. Do not allocate a lowercased
-    // copy of every line in a 2 MiB ring just to answer "yes".
+    // copy of every line in a 256 KiB ring just to answer "yes".
     if source == "all" {
         return true;
     }

@@ -136,7 +136,12 @@ function parseLogLine(line) {
 		: stamp;
 	return {
 		stamp: stamp,
-		time: tm ? tm[3] + ':' + tm[4] + ':' + tm[5] : stamp,
+		/* The router writes syslog stamps in its local zone (Asia/Shanghai by
+		 * default). Render the full Beijing date + time, not just HH:MM:SS. */
+		time: tm
+			? tm[6] + '-' + pad2(month + 1) + '-' + pad2(Number(tm[2])) +
+				' ' + tm[3] + ':' + tm[4] + ':' + tm[5]
+			: stamp,
 		key: key,
 		facility: facility,
 		source: source,
@@ -790,7 +795,7 @@ return view.extend({
 				autoScroll = !autoScroll;
 				paintScrollBtn();
 				if (autoScroll)
-					scrollToBottom();
+					scrollToTop();
 			})
 		});
 		const logCopyBtn = E('button', {
@@ -926,19 +931,21 @@ return view.extend({
 			logScrollBtn.classList.toggle('is-on', autoScroll);
 		}
 
-		function scrollToBottom() {
+		function scrollToTop() {
 			if (!logView.scrollHeight)
 				return;
 			scrollGuard = true;
-			logView.scrollTop = logView.scrollHeight;
+			logView.scrollTop = 0;
 			setTimeout(() => { scrollGuard = false; }, 80);
 		}
 
 		logView.addEventListener('scroll', () => {
 			if (scrollGuard)
 				return;
-			const atBottom = logView.scrollTop + logView.clientHeight >= logView.scrollHeight - 8;
-			if (!atBottom && autoScroll) {
+			/* Newest rows are at the top, so "following live" means staying
+			 * at scrollTop 0 instead of pinning to the bottom. */
+			const atTop = logView.scrollTop <= 8;
+			if (!atTop && autoScroll) {
 				autoScroll = false;
 				paintScrollBtn();
 			}
@@ -976,6 +983,9 @@ return view.extend({
 			const rendered = visible.length > LOG_RENDER_MAX
 				? visible.slice(visible.length - LOG_RENDER_MAX) : visible;
 			paintLogStats(visible, base.length, rendered.length);
+			/* Keep foldEntries on chronological order, then show newest first
+			 * so a newly arrived line is visible without scrolling. */
+			rendered.reverse();
 			logCopyBtn.disabled = visible.length === 0;
 
 			if (!visible.length) {
@@ -1016,9 +1026,10 @@ return view.extend({
 				for (; index < end; index++)
 					frag.appendChild(logRow(rendered[index]));
 				logView.appendChild(frag);
-				/* Keep the newest line in view while older chunks are added. */
+				/* Newest is already the first row; keep the top in view while
+				 * older chunks are appended below it. */
 				if (autoScroll)
-					logView.scrollTop = logView.scrollHeight;
+					logView.scrollTop = 0;
 				else if (keepScroll != null)
 					logView.scrollTop = keepScroll;
 				if (index < rendered.length) {
@@ -1027,7 +1038,7 @@ return view.extend({
 				}
 				renderRaf = null;
 				if (autoScroll)
-					scrollToBottom();
+					scrollToTop();
 			};
 			paintChunk();
 		}

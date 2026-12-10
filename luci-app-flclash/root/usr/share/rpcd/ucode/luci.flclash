@@ -796,8 +796,8 @@ const methods = {
 			let raw = '';
 			let cached_lines = null;
 			let cache_ok = false;
-			/* Prefer the API's 2 MiB file-backed ring; it survives an API
-			 * restart and holds a full crash dump with its panic header. */
+			/* Prefer the API's 256 KiB file-backed ring; it survives an API
+			 * restart and stays within the fixed log storage budget. */
 			/* Only over-fetch when the keyword filter can discard rows. With
 			 * the normal empty keyword (the view filters locally), asking for
 			 * 3x lines moved ~3x the bytes from the API to rpcd for nothing;

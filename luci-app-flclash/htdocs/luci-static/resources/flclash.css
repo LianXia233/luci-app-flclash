@@ -918,6 +918,10 @@ table.flclash-table td.flclash-actions .btn {
 
 	.flclash-log-time {
 		grid-column: 1;
+		/* Full YYYY-MM-DD HH:MM:SS costs width; keep the message readable
+		 * on narrow screens without dropping the date. */
+		font-size: 10px;
+		letter-spacing: -.2px;
 	}
 
 	.flclash-log-level-cell {

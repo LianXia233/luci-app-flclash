@@ -67,6 +67,16 @@ window.FlClashUI = (function () {
     return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
+  /* Log timestamps are always rendered in Beijing time (UTC+8), independent
+   * of the browser's own zone. Using UTC getters on a shifted epoch avoids
+   * relying on IANA tz data inside embedded CEF builds. */
+  function dateTime(ts) {
+    const d = new Date(((Number(ts) || 0) + 8 * 3600) * 1000);
+    const pad = function (x) { return String(x).padStart(2, '0'); };
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) +
+      ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds());
+  }
+
   function delayTone(delay) {
     const v = Number(delay) || 0;
     if (!v) return 'bad';
@@ -527,7 +537,7 @@ window.FlClashUI = (function () {
 
   return {
     $: $, $$: $$, esc: esc, bytes: bytes, splitBytes: splitBytes, rate: rate,
-    count: count, duration: duration, clock: clock, delayTone: delayTone,
+    count: count, duration: duration, clock: clock, dateTime: dateTime, delayTone: delayTone,
     every: every, stop: stop, stopAll: stopAll, debounce: debounce,
     toast: toast, openSheet: openSheet, closeSheet: closeSheet, confirmSheet: confirmSheet,
     showPopover: showPopover, setSwitch: setSwitch, isSwitchOn: isSwitchOn,

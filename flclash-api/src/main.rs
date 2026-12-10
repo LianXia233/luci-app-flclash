@@ -43,6 +43,7 @@ mod rules;
 mod singbox;
 mod state;
 mod tasks;
+mod timesync;
 mod uci;
 mod update;
 mod ws;
@@ -355,6 +356,8 @@ async fn main() {
     tokio::spawn(loops::sample_traffic(st.clone()));
     tokio::spawn(loops::sample_logs(st.clone()));
     logring::spawn(st.clone());
+    // Keep log dates sane even when sysntpd has not run yet (cold boot).
+    timesync::spawn();
     tokio::spawn(loops::sample_dns_log(st.clone()));
     tokio::spawn(loops::sample_proxies(st.clone()));
     tokio::spawn(loops::sample_connections(st.clone()));
