@@ -2294,15 +2294,23 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
     out.push_str(&format!(
         "\tset private_v6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {PRIVATE_V6} }} }}\n"
     ));
-    if !ctx.dns_ips.is_empty() || !ctx.dns_ips6.is_empty() {
-        out.push_str(&format!(
-            "\tset dns_servers {{ type ipv4_addr; flags interval; elements = {{ {} }} }}\n",
-            ctx.dns_ips.join(", ")
-        ));
-        out.push_str(&format!(
-            "\tset dns_servers6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {} }} }}\n",
-            ctx.dns_ips6.join(", ")
-        ));
+    if !ctx.dns_ips.is_empty() {
+        let elements = ctx.dns_ips.join(", ");
+        if !elements.is_empty() {
+            out.push_str(&format!(
+                "\tset dns_servers {{ type ipv4_addr; flags interval; elements = {{ {} }} }}\n",
+                elements
+            ));
+        }
+    }
+    if !ctx.dns_ips6.is_empty() {
+        let elements = ctx.dns_ips6.join(", ");
+        if !elements.is_empty() {
+            out.push_str(&format!(
+                "\tset dns_servers6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {} }} }}\n",
+                elements
+            ));
+        }
     }
 
     if kind != NftKind::Tun {
@@ -3950,6 +3958,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             dns_ips6: Vec::new(),
         }
     }
+
 
     #[test]
     fn dns_server_ips_from_config_and_pool() {
