@@ -10,6 +10,7 @@
 //! an explicit `DIRECT` / `PROXY` / `REJECT` token.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
@@ -73,6 +74,12 @@ impl RuleStore {
                 "adblock" => Action::Adblock,
                 _ => Action::Domestic,
             };
+            // One seen-set per category across every source: plus preset unions
+            // two CN lists that overlap heavily, and re-parsing/re-hashing
+            // the shared entries for each file is pure waste. Entries already
+            // present from an earlier source are skipped before they reach a
+            // matcher at all.
+            let mut seen: HashSet<(Action, RuleKind, String)> = HashSet::new();
             let file = settings.rules_dir.join(source_file_name(url));
             let mut status = SourceStatus {
                 category: category.clone(),
@@ -89,7 +96,7 @@ impl RuleStore {
                     status.exists = true;
                     status.bytes = bytes.len() as u64;
                     status.updated = mtime_secs(&file);
-                    match ingest(&mut store, &bytes, default, category) {
+                    match ingest(&mut store, &bytes, default, category, &mut seen) {
                         Ok(count) => status.rules = count,
                         Err(error) => status.error = error,
                     }
@@ -178,11 +185,15 @@ impl RuleStore {
     }
 }
 
+/// `seen` carries the entries already loaded from earlier sources of the
+/// same category; duplicates are skipped (counted nowhere) so overlapping
+/// lists — the plus preset unions two CN lists — load once.
 fn ingest(
     store: &mut RuleStore,
     bytes: &[u8],
     default: Action,
     category: &str,
+    seen: &mut HashSet<(Action, RuleKind, String)>,
 ) -> Result<u64, String> {
     if bytes.len() >= 4 && &bytes[..3] == b"SRS" {
         let data = matcher::parse_srs(bytes)?;
@@ -201,6 +212,17 @@ fn ingest(
     let entries = matcher::parse_list_entries(bytes, default)?;
     let mut count = 0u64;
     for (action, kind, value) in entries {
+        let normalized = match kind {
+            RuleKind::Exact | RuleKind::Suffix => matcher::normalize_domain(&value),
+            RuleKind::Keyword => value.trim().to_ascii_lowercase(),
+            RuleKind::Regex => value.trim().to_string(),
+        };
+        let key = (action, kind, normalized);
+        // Skip entries an earlier source of this category already loaded.
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.insert(key);
         store.insert(action, kind, &value);
         count += 1;
     }
@@ -241,6 +263,27 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.ends_with(".dat"));
+    }
+
+    // Two overlapping CN sources (the plus preset shape): the second file's
+    // shared entries must not be re-parsed/re-inserted.
+    #[test]
+    fn overlapping_sources_load_once() {
+        let dir = std::env::temp_dir().join(format!("flclash-dedup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.dat");
+        let b = dir.join("b.dat");
+        std::fs::write(&a, b"baidu.com\ntaobao.com\nqq.com\n").unwrap();
+        std::fs::write(&b, b"baidu.com\nqq.com\nxiaohongshu.com\n").unwrap();
+        let mut store = RuleStore::default();
+        let mut seen: HashSet<(Action, RuleKind, String)> = HashSet::new();
+        let first = ingest(&mut store, &std::fs::read(&a).unwrap(), Action::Domestic, "domestic", &mut seen).unwrap();
+        assert_eq!(first, 3);
+        let second = ingest(&mut store, &std::fs::read(&b).unwrap(), Action::Domestic, "domestic", &mut seen).unwrap();
+        assert_eq!(second, 1, "only the non-overlapping entry counts: {second}");
+        assert!(store.direct.matches("baidu.com"));
+        assert!(store.direct.matches("xiaohongshu.com"));
+        assert!((store.direct.len()) == 4, "{}", store.direct.len());
     }
 
     #[test]
