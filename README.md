@@ -199,6 +199,12 @@ GET  /profiles                   POST /profiles/import /profiles/import-local /p
 POST /profiles/{id}/apply /profiles/{id}/update
 PATCH/PUT/DELETE /profiles/{id}  GET/PUT /profiles/{id}/raw
 
+通过 `POST /profiles/{id}/apply` 切换订阅属于**显式操作**：候选配置先经预检，旧配置会备份到
+`/etc/flclash/config.yaml.last-good`。与配置保存/自动更新路径不同，订阅切换不会因内核冷启动慢
+（controller 在 15 秒内未就绪）而自动回滚——切换会给核心最多 45 秒预热，并保留新配置生效；
+需要回退时用 `config.yaml.last-good` 恢复。切换后若旧的预选节点在新订阅中已不存在（策略组名或
+节点名变化），该预选会被自动清除，避免每次启动都报“策略组不存在”。
+
 # 代理组、测速与探针
 GET  /proxies                    POST /proxies/select /proxies/delay /proxies/group-delay
 GET  /probe/capabilities         POST /probe/batch /probe/cancel /probe/direct

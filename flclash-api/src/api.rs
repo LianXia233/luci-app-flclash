@@ -269,6 +269,45 @@ async fn save_pending_selection(group: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Drop a staged node selection that no longer belongs to the active
+/// subscription. A subscription switch replaces every policy-group and node
+/// name, so a pending pick saved under the old profile can never be applied —
+/// keeping it only produces "策略组不存在" errors on every core start.
+/// Deleting the options (instead of setting empty strings) restores the
+/// "no pending selection" state that `pending_selection()` expects.
+async fn clear_pending_selection() -> Result<(), String> {
+    for key in ["flclash.main.pending_group", "flclash.main.pending_node"] {
+        let out = crate::ctrl::run_command_timeout(
+            "uci",
+            &["-q", "delete", key],
+            Duration::from_secs(5),
+        )
+        .await
+        .map_err(|e| format!("清除失效预选节点失败: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("清除失效预选节点失败: uci delete {key}"));
+        }
+    }
+    let out =
+        crate::ctrl::run_command_timeout("uci", &["commit", "flclash"], Duration::from_secs(5))
+            .await
+            .map_err(|e| format!("清除失效预选节点失败: {e}"))?;
+    if !out.status.success() {
+        return Err("清除失效预选节点失败: uci commit".into());
+    }
+    Ok(())
+}
+
+/// True when the error means the staged group/node is absent from the current
+/// core — i.e. the subscription was switched after the selection was saved.
+/// Network/controller failures must NOT be treated this way, otherwise a
+/// transient unreachable core would silently discard the user's pick.
+fn is_stale_pending_error(err: &str) -> bool {
+    err.contains("不存在或内核已重载配置")
+        || err.contains("不属于策略组")
+        || err.contains("无法手动切换")
+}
+
 /// Groups/nodes parsed from the active `config.yaml` while the core is down.
 /// Shape matches the live `/proxies` payload, with `now` taken from the saved
 /// pending choice so the picker can show what will apply on the next start.
@@ -457,7 +496,20 @@ pub async fn apply_pending_selection(st: &AppState) -> Result<Option<Value>, Str
         .get("proxies")
         .and_then(|v| v.as_object())
         .ok_or_else(|| "controller returned an unexpected /proxies payload".to_string())?;
-    let (target, fallback) = resolve_selector(proxies, &group, &name)?;
+    let (target, fallback) = match resolve_selector(proxies, &group, &name) {
+        Ok(resolved) => resolved,
+        Err(err) if is_stale_pending_error(&err) => {
+            // The saved selection refers to a policy group/node from a previous
+            // subscription. It can never match the active core, so drop it once
+            // instead of replaying the same error on every start/reload.
+            eprintln!("flclash: 订阅已切换，清除失效的预选节点「{group} / {name}」: {err}");
+            if let Err(clear_err) = clear_pending_selection().await {
+                eprintln!("flclash: {clear_err}");
+            }
+            return Ok(None);
+        }
+        Err(err) => return Err(err),
+    };
     let path = format!("/proxies/{}", urlencode(&target));
     let reply = req_body(st, "PUT", &path, &json!({"name": name}).to_string())
         .await
@@ -3356,6 +3408,45 @@ mod proxy_tests {
         assert!(resolve_selector(&map, "节点选择", "直连").is_err());
         assert!(resolve_selector(&map, "自动选择", "香港 01").is_ok());
         assert!(resolve_selector(&map, "不存在", "香港 01").is_err());
+    }
+
+    #[test]
+    fn stale_subscription_selection_is_detected_and_recognisable() {
+        // Reproduces the field case: a pending pick saved under the old
+        // subscription ("old-group" / "old-node") is replayed after switching
+        // to a plan with entirely different policy-group and node names.
+        // Synthetic names are used on purpose: no real subscription data.
+        let new_plan = json!({
+            "new-group": {"type": "Selector", "now": "new-node-1",
+                          "all": ["new-node-1", "new-node-2"]},
+            "new-node-1": {"type": "Vmess", "history": []},
+            "new-node-2": {"type": "Vmess", "history": []}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        let err = resolve_selector(&new_plan, "old-group", "old-node").unwrap_err();
+        assert!(
+            is_stale_pending_error(&err),
+            "missing group after a subscription switch must be treated as stale: {err}"
+        );
+
+        // A node missing from the new plan is also stale.
+        let err_member = resolve_selector(&new_plan, "new-group", "GONE").unwrap_err();
+        assert!(is_stale_pending_error(&err_member), "{err_member}");
+
+        // Genuine controller/network failures must never be classified stale,
+        // otherwise a transient outage would silently drop the user's pick.
+        assert!(!is_stale_pending_error("controller connection refused"));
+        assert!(!is_stale_pending_error("failed to apply pending node: dial tcp 127.0.0.1:9097"));
+        assert!(!is_stale_pending_error("controller returned an unexpected /proxies payload"));
+
+        // The valid choice in the new plan still resolves normally.
+        assert_eq!(
+            resolve_selector(&new_plan, "new-group", "new-node-1").unwrap(),
+            ("new-group".to_string(), false)
+        );
     }
 
     #[test]

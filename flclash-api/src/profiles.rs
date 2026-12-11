@@ -825,7 +825,9 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
         Ok(())
     })?;
 
-    reload_core(st).await;
+    // An explicit subscription switch must win over a slow core start; a
+    // manual recovery point (config.yaml.last-good) is kept on disk.
+    reload_core_forced(st).await;
     Ok(())
 }
 
@@ -851,13 +853,41 @@ pub fn delete_profile(st: &AppState, id: &str) -> Result<(), String> {
 /// `config.yaml.last-good` if the freshly applied config never comes up.
 /// The preflight rejects most bad configs, but a runtime-only failure (port
 /// already in use, provider download, TUN permission) still needs a safety net.
-async fn ensure_core(st: &AppState) {
-    if wait_core(st, 15).await {
+///
+/// `force` is used for an explicit subscription switch: the operator asked for
+/// this profile, so a slow controller start (49-node plans routinely need
+/// more than 15 s to warm up DNS rule sets) must not silently undo it. In that
+/// mode we wait longer, keep the `last-good` snapshot for manual recovery, and
+/// leave the newly applied config in place even if the controller is still
+/// warming up. Other reload paths keep the conservative auto-rollback.
+/// Controller warm-up budget. An explicit subscription switch gets a longer
+/// window because 49-node plans compile DNS rule sets on first start.
+fn core_wait_secs(force: bool) -> u64 {
+    if force { 45 } else { 15 }
+}
+
+async fn ensure_core(st: &AppState, force: bool) {
+    let wait_secs = core_wait_secs(force);
+    if wait_core(st, wait_secs).await {
         return;
     }
     let config_path = st.config_path();
     let last_good = config_path.with_file_name("config.yaml.last-good");
     if !last_good.is_file() {
+        if force {
+            eprintln!(
+                "flclash: 强制切换：内核未在 {wait_secs}s 内就绪，保持新配置（无 last-good 可回退）"
+            );
+        }
+        return;
+    }
+    if force {
+        // Keep the rollback point on disk but do not auto-revert: an explicit
+        // subscription switch wins over a slow/wounded controller start.
+        eprintln!(
+            "flclash: 强制切换：内核未在 {wait_secs}s 内就绪，保持新配置；如需回退可使用 {}",
+            last_good.display()
+        );
         return;
     }
     let Ok(previous) = std::fs::read(&last_good) else {
@@ -884,6 +914,18 @@ pub(crate) async fn wait_core(st: &AppState, seconds: u64) -> bool {
 /// Applies config.yaml to a running core, or starts the core. This is why
 /// "启用配置" works while the proxy is stopped.
 pub async fn reload_core(st: &AppState) {
+    reload_core_inner(st, false).await;
+}
+
+/// Subscription-switch variant: keep the new profile even when the core is
+/// slow to expose its controller. The caller has already preflighted the
+/// candidate and saved `config.yaml.last-good`, so auto-rolling-back here only
+/// produced the 4x rollback oscillation seen on 49-node plans.
+pub async fn reload_core_forced(st: &AppState) {
+    reload_core_inner(st, true).await;
+}
+
+async fn reload_core_inner(st: &AppState, force: bool) {
     let cfg_path = st.config_path();
     if crate::core::configured_core() == "sing-box" {
         // Reuse the prebuilt document when it matches config.yaml. If it is
@@ -906,12 +948,12 @@ pub async fn reload_core(st: &AppState) {
         // sing-box's clash_api has no reload endpoint: listeners, route rules,
         // DNS and TUN only change with a process restart.
         let _ = service(st, "restart").await;
-        ensure_core(st).await;
+        ensure_core(st, force).await;
     } else if crate::config::file_config(&cfg_path).tun {
         // The native IPC core can drop TUN on controller PATCH/PUT updates.
         // Re-run listener.start with the complete config instead.
         let _ = service(st, "restart").await;
-        ensure_core(st).await;
+        ensure_core(st, force).await;
     } else {
         let reachable = crate::ctrl::ctrl_req(
             &st.controller,
@@ -942,7 +984,7 @@ pub async fn reload_core(st: &AppState) {
                 let _ = service(st, "start").await;
             }
         }
-        ensure_core(st).await;
+        ensure_core(st, force).await;
     }
 
     // A node chosen while the core was stopped is staged in UCI; this is the
@@ -1032,6 +1074,15 @@ pub fn list_payload(st: &AppState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_switch_waits_longer_and_keeps_the_new_config() {
+        // A forced switch must tolerate a slow 49-node core start instead of
+        // reverting to last-good after the old 15 s budget.
+        assert_eq!(core_wait_secs(false), 15);
+        assert_eq!(core_wait_secs(true), 45);
+        assert!(core_wait_secs(true) > core_wait_secs(false));
+    }
 
     #[test]
     fn profile_ids_reject_path_segments() {
