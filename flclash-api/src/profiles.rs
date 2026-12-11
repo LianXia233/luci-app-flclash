@@ -828,6 +828,10 @@ pub async fn apply_profile(st: &AppState, id: &str) -> Result<(), String> {
     // An explicit subscription switch must win over a slow core start; a
     // manual recovery point (config.yaml.last-good) is kept on disk.
     reload_core_forced(st).await;
+    // Verify the new profile actually reaches the internet. Never rolls back:
+    // a forced switch stays applied, but a failure is logged with the manual
+    // recovery path so the operator is not left guessing why the proxy is dead.
+    let _ = probe_egress_after_switch(st).await;
     Ok(())
 }
 
@@ -909,6 +913,74 @@ pub(crate) async fn wait_core(st: &AppState, seconds: u64) -> bool {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     false
+}
+
+/// After an explicit subscription switch, verify the proxy path actually
+/// reaches the internet through the new profile. A controller that answers
+/// /version is not enough: the old IPv6-literal node problem produced a healthy
+/// controller with every proxied request timing out. This probe is best-effort
+/// and NEVER rolls back (the switch is forced); it only emits a clearly
+/// classified log line naming the manual recovery point.
+pub(crate) async fn probe_egress_after_switch(st: &AppState) -> bool {
+    let port = crate::config::file_config(&st.config_path()).mixed_port;
+    let port = if port > 0 { port } else { 7892 };
+    let proxy = format!("http://127.0.0.1:{port}");
+    let out = crate::ctrl::run_command_timeout(
+        "curl",
+        &[
+            "-sS",
+            "-m",
+            "12",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "-x",
+            &proxy,
+            "https://www.gstatic.com/generate_204",
+        ],
+        std::time::Duration::from_secs(15),
+    )
+    .await;
+    let body = out
+        .as_ref()
+        .map(|r| String::from_utf8_lossy(&r.stdout).into_owned())
+        .unwrap_or_default();
+    let ok = egress_probe_succeeded(
+        out.as_ref().map(|r| r.status.success()).unwrap_or(false),
+        &body,
+    );
+    let last_good = st.config_path().with_file_name("config.yaml.last-good");
+    if ok {
+        crate::logring::push_app_log(
+            st,
+            "profile.apply",
+            "info",
+            "订阅切换后出口探测通过（经 mixed 端口访问外网正常）",
+        );
+    } else {
+        crate::logring::push_app_log(
+            st,
+            "profile.apply",
+            "error",
+            &format!(
+                "订阅切换后出口探测失败：新配置已强制保留，未自动回滚。若确需回退，请恢复 {}（节点若解析为 IPv6 字面量，请检查本机 IPv6 出口）",
+                last_good.display()
+            ),
+        );
+        st.bus.publish(
+            "system",
+            "profile.apply",
+            json!({"ok": false, "egress": "failed", "recovery": last_good.display().to_string()}),
+        );
+    }
+    ok
+}
+
+/// Pure verdict for the post-switch egress probe: curl must exit successfully
+/// and the generate_204 endpoint must answer exactly 204.
+fn egress_probe_succeeded(curl_ok: bool, body: &str) -> bool {
+    curl_ok && body.trim() == "204"
 }
 
 /// Applies config.yaml to a running core, or starts the core. This is why
@@ -1074,6 +1146,16 @@ pub fn list_payload(st: &AppState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn egress_probe_verdict_requires_204_and_success() {
+        assert!(egress_probe_succeeded(true, "204"));
+        assert!(egress_probe_succeeded(true, " 204\n"));
+        assert!(!egress_probe_succeeded(false, "204"), "curl failure must fail");
+        assert!(!egress_probe_succeeded(true, "000"));
+        assert!(!egress_probe_succeeded(true, "200"));
+        assert!(!egress_probe_succeeded(true, ""));
+    }
 
     #[test]
     fn subscription_switch_waits_longer_and_keeps_the_new_config() {

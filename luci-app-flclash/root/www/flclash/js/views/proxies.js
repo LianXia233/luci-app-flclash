@@ -169,8 +169,27 @@
     function delayChip(node) {
       const delay = Number(node.delay) || 0;
       if (node.tested === false) return '<span class="chip chip-plain">未测速</span>';
-      if (!delay) return '<span class="chip is-bad">超时</span>';
+      if (!delay) {
+        // An IPv6-literal node that always times out usually means the router
+        // has no IPv6 egress — say so instead of a generic "timeout".
+        if (node.serverFamily === 'ipv6') {
+          return '<span class="chip is-bad" title="该节点解析为 IPv6 地址，超时可能是本机 IPv6 出口不通（见环境体检）">IPv6 出口?</span>';
+        }
+        return '<span class="chip is-bad">超时</span>';
+      }
       return '<span class="chip is-' + ui.delayTone(delay) + '">' + delay + ' ms</span>';
+    }
+
+    // Show the resolved address family so an ipv6-prefer subscription that
+    // turned a domain into an IPv6 literal is visible in the node grid.
+    function familyChip(node) {
+      const family = node.serverFamily;
+      if (family !== 'ipv6' && family !== 'ipv4') return '';
+      const host = node.serverHost || '';
+      const title = family === 'ipv6'
+        ? 'IPv6 节点 ' + host + '（若超时请检查本机 IPv6 出口）'
+        : 'IPv4 节点 ' + host;
+      return '<span class="chip chip-plain" title="' + ui.esc(title) + '">' + family.toUpperCase() + '</span>';
     }
 
     function nodeCard(node) {
@@ -189,6 +208,7 @@
         ' aria-pressed="' + (active ? 'true' : 'false') + '">' +
         '<div class="node-top"><span class="node-name" title="' + ui.esc(node.name) + '">' + ui.esc(node.name) + '</span></div>' +
         '<div class="node-meta"><span class="chip chip-plain">' + ui.esc(node.type || 'node') + '</span>' +
+          familyChip(node) +
           delayChip(node) +
           (activeGroup ? '' : '<span class="node-group" title="点击将切换到「' + ui.esc(group) + '」">' + ui.esc(group) + '</span>') +
           (node.isGroup ? '' : '<button class="icon-button" data-test="' + ui.esc(node.name) + '" type="button" aria-label="测试此节点延迟">' + icon('bolt', 14) + '</button>') +

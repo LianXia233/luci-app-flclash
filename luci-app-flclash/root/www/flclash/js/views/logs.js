@@ -10,12 +10,14 @@
     root.className = 'view page';
     let level = '';
     let source = '';
+    let category = '';
     let paused = false;
 
     root.innerHTML =
       '<div class="page-toolbar">' +
         '<div class="seg-chips" data-role="levels"></div>' +
         '<div class="seg-chips" data-role="sources"></div>' +
+        '<div class="seg-chips" data-role="categories"></div>' +
         '<div class="grow"></div>' +
         '<button class="btn" data-act="pause" type="button">' + icon('pause', 16) + '暂停</button>' +
         '<button class="btn is-ghost" data-act="export" type="button">' + icon('down', 16) + '导出</button>' +
@@ -27,6 +29,26 @@
     const bar = ui.$('[data-role="levels"]', root);
     const sources = ui.$('[data-role="sources"]', root);
     const sourceList = [['', '全部来源'], ['profile', '订阅更新'], ['geo', 'Geo 更新']];
+    // Core-log categories assigned by the backend. Filtering by dial-ipv6
+    // surfaces the exact field failure (all nodes timing out on IPv6 egress).
+    const categoryList = [
+      ['', '全部类型'], ['dial-ipv6', 'IPv6 连接'], ['dial-ipv4', 'IPv4 连接'],
+      ['dns-ipv6', 'IPv6 DNS'], ['dns', 'DNS'], ['node-error', '节点异常']
+    ];
+    const catBar = ui.$('[data-role="categories"]', root);
+
+    function renderCategories() {
+      catBar.innerHTML = categoryList.map(function (item) {
+        return '<button class="seg-chip' + (category === item[0] ? ' is-active' : '') + '" data-category="' + item[0] + '" type="button">' + item[1] + '</button>';
+      }).join('');
+      ui.$$('[data-category]', catBar).forEach(function (button) {
+        button.addEventListener('click', function () {
+          category = button.getAttribute('data-category');
+          renderCategories();
+          render(true);
+        });
+      });
+    }
 
     function renderSources() {
       sources.innerHTML = sourceList.map(function (item) {
@@ -68,6 +90,10 @@
           const text = String(item.message || '');
           if (text.indexOf('[' + source + '.') < 0) return false;
         }
+        if (category) {
+          // category comes from classify_core_log() on the backend WS push.
+          if (String(item.category || '') !== category) return false;
+        }
         return true;
       });
       if (!data.length) { list.innerHTML = ui.empty('暂无日志', 'logs'); return; }
@@ -105,6 +131,7 @@
 
     renderLevels();
     renderSources();
+    renderCategories();
     render(true);
     ctx.onLogs = function () { render(false); };
     /* Log lines arrive as `logs.append` events; the snapshot poll behind

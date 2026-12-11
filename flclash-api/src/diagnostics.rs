@@ -31,6 +31,42 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// Read-only IPv6 egress probe for the diagnostics bundle. A subscription with
+/// `ipv6-prefer` nodes resolves them to IPv6 literals; if the router has no
+/// working IPv6 egress every node times out and looks "dead" in the UI.
+/// Uses a public anycast resolver over IPv6 with a short timeout, and binds
+/// curl's connect time so the one-shot report can never hang.
+fn ipv6_egress_probe() -> String {
+    let result = run(
+        "timeout",
+        &[
+            "5",
+            "curl",
+            "-6",
+            "-sS",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--max-time",
+            "4",
+            "https://[2606:4700:4700::1111]/",
+        ],
+    );
+    let code = result.trim();
+    if ipv6_code_reachable(code) {
+        format!("ipv6_egress=reachable http={code}")
+    } else {
+        format!(
+            "ipv6_egress=unreachable detail={code} hint=ipv6-prefer 节点会解析为 IPv6 字面量，本机 IPv6 出口不可达会导致所有此类节点超时"
+        )
+    }
+}
+
+fn ipv6_code_reachable(code: &str) -> bool {
+    matches!(code, "200" | "301" | "302" | "204" | "403")
+}
+
 fn has_key_token(text: &str, key: &str) -> bool {
     let bytes = text.as_bytes();
     let mut start = 0usize;
@@ -107,6 +143,8 @@ pub fn generate(st: &AppState) -> String {
     parts.push(run("netstat", &["-lntup"]));
     parts.push("== recent log ==".into());
     parts.push(run("sh", &["-c", "logread 2>/dev/null | tail -n 200"]));
+    parts.push("== ipv6 egress ==".into());
+    parts.push(ipv6_egress_probe());
 
     let text = redact(&parts.join("\n"));
     if text.len() > MAX_OUTPUT {
@@ -122,7 +160,17 @@ pub fn generate(st: &AppState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
+    use super::{ipv6_code_reachable, redact};
+
+    #[test]
+    fn ipv6_egress_codes_are_classified() {
+        for ok in ["200", "204", "301", "302", "403"] {
+            assert!(ipv6_code_reachable(ok), "{ok} should count as reachable");
+        }
+        for bad in ["000", "500", "", "curl: (28) timeout", "028"] {
+            assert!(!ipv6_code_reachable(bad), "{bad} should count as unreachable");
+        }
+    }
 
     #[test]
     fn credentials_are_redacted() {

@@ -18,6 +18,34 @@ fn controller_url(controller: &str, path: &str) -> String {
     format!("http://{}{}", controller, path)
 }
 
+/// Classify a core log line into a stable category so the log page can filter
+/// by failure type. The field case this addresses: every node times out with
+/// `dial tcp [2406:...]:30001: i/o timeout`, which used to look like a generic
+/// node failure — the real cause was an unreachable IPv6 egress. Categories:
+///   dial-ipv6 / dial-ipv4 / dns-ipv6 / dns-ipv4 / node-error / other
+fn classify_core_log(payload: &str) -> &'static str {
+    let lower = payload.to_ascii_lowercase();
+    let is_ipv6 = lower.contains("dial tcp [") || lower.contains("tcp [");
+    let is_dns = lower.contains("dns:") || lower.contains("exchange failed") || lower.contains("lookup failed");
+    let is_dial = lower.contains("dial tcp") || lower.contains("i/o timeout") || lower.contains("connection refused");
+    let is_error = lower.contains("error") || lower.contains("timeout") || lower.contains("failed");
+    if is_dns && is_ipv6 {
+        "dns-ipv6"
+    } else if is_dns && lower.contains("ipv4") {
+        "dns-ipv4"
+    } else if is_dns {
+        "dns"
+    } else if is_dial && is_ipv6 {
+        "dial-ipv6"
+    } else if is_dial && lower.contains("dial tcp") {
+        "dial-ipv4"
+    } else if is_error {
+        "node-error"
+    } else {
+        "other"
+    }
+}
+
 /// curl 的鉴权头写进 0600 临时配置文件，再用 `-K` 传入，避免 secret 出现在
 /// argv（`ps` / `/proc/<pid>/cmdline` 对同机进程可见）。文件随 CurlStream 一起
 /// 消亡：curl 在启动阶段读取配置，流结束前文件一直存在，没有"写完就删"的竞态。
@@ -290,6 +318,7 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                     let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     if payload.is_empty() { continue; }
                     let level = value.get("type").and_then(|v| v.as_str()).unwrap_or("info").to_string();
+                    let category = classify_core_log(&payload);
                     let entry = LogEntry { time: now_secs(), level: level.clone(), message: payload.clone() };
                     {
                         let mut hist = st.hist.lock().unwrap();
@@ -299,7 +328,7 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                             hist.logs.drain(..excess);
                         }
                     }
-                    pending.push(serde_json::json!({"time": now_secs(), "level": level, "message": payload}));
+                    pending.push(serde_json::json!({"time": now_secs(), "level": level, "message": payload, "category": category}));
                 }
                 _ = ticker.tick() => {
                     if !pending.is_empty() {
@@ -827,6 +856,28 @@ pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
 #[cfg(test)]
 mod dns_log_tests {
     use super::*;
+
+    #[test]
+    fn classifies_dial_and_dns_failures_by_address_family() {
+        // The field case: every node timed out dialing an IPv6 literal while
+        // the router had no IPv6 egress. It must be filterable as dial-ipv6.
+        assert_eq!(
+            classify_core_log(
+                "connection: open connection to 203.0.113.9:443 using outbound/vmess[n1]: dial tcp [2001:db8::1]:30001: i/o timeout"
+            ),
+            "dial-ipv6"
+        );
+        assert_eq!(
+            classify_core_log("dns: exchange failed for example.com. IN A: dial tcp [2001:db8::1]:53: i/o timeout"),
+            "dns-ipv6"
+        );
+        assert_eq!(
+            classify_core_log("connection: dial tcp 203.0.113.9:443: connection refused"),
+            "dial-ipv4"
+        );
+        assert_eq!(classify_core_log("inbound connection from 192.168.1.2:1234"), "other");
+        assert_eq!(classify_core_log("health check failed for node-2"), "node-error");
+    }
 
     #[test]
     fn auth_config_is_0600_escaped_and_removed_on_drop() {

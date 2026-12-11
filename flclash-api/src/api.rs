@@ -168,6 +168,51 @@ fn proxy_type(proxy: &Value) -> String {
         .to_lowercase()
 }
 
+/// Classify a node's server address by family. `ipv6-prefer` subscriptions
+/// resolve a domain to an IPv6 literal at conversion time, so the controller
+/// reports a bare IPv6 address. knowing the family lets the UI explain a
+/// timeout as "本机 IPv6 出口不可达" instead of a generic node failure.
+/// No DNS/network access here — pure string inspection for the payload.
+pub(crate) fn server_family(server: &str) -> &'static str {
+    let host = server_host(server);
+    if host.is_empty() {
+        return "none";
+    }
+    // A bracketed host is always an IPv6 literal (controller form `[::1]:p`).
+    if server.trim().starts_with('[') || host.contains(':') {
+        return "ipv6";
+    }
+    if host.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return "ipv4";
+    }
+    "domain"
+}
+
+/// Host portion only: strips an optional `[...]:port` wrapper, or a single
+/// `:port` suffix after an IPv4/domain host. Multiple colons mean an unbracketed
+/// IPv6 literal and are kept intact. Never exposes credentials — controller
+/// server fields carry no userinfo.
+fn server_host(server: &str) -> String {
+    let s = server.trim();
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return rest[..end].to_string();
+        }
+        return s.to_string();
+    }
+    // Strip a trailing :port only when there is exactly one colon; a bare
+    // IPv6 literal like 2001:db8::1 has several and must stay whole.
+    let colons = s.matches(':').count();
+    if colons == 1 {
+        if let Some(idx) = s.find(':') {
+            if s[idx + 1..].chars().all(|c| c.is_ascii_digit()) {
+                return s[..idx].to_string();
+            }
+        }
+    }
+    s.to_string()
+}
+
 /// GET /proxies map → {groups, nodes}.
 ///
 /// Parsing rules (shared by REST, the WebSocket snapshot and the selector):
@@ -399,6 +444,11 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
                 .or_else(|| groups_of.first())
                 .cloned()
                 .unwrap_or_default();
+            let server = item
+                .get("server")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             nodes.push(json!({
                 "name": name,
                 "type": item.get("type").and_then(|v| v.as_str()).unwrap_or(""),
@@ -406,6 +456,8 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
                 "groups": groups_of,
                 "delay": 0,
                 "tested": false,
+                "serverFamily": server_family(&server),
+                "serverHost": server_host(&server),
                 "isGroup": false,
                 "selectable": true,
             }));
@@ -616,11 +668,21 @@ pub(crate) fn build_proxies(proxies: &serde_json::Map<String, Value>) -> Value {
                 continue;
             }
             node_index.insert(member.clone(), nodes.len());
+            let server = item
+                .get("server")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             nodes.push(json!({
                 "name": member,
                 "type": proxy_type(item),
                 "delay": proxy_delay(item),
                 "tested": proxy_tested(item),
+                // Address-family hints for diagnosing "all nodes timeout":
+                // an ipv6-prefer subscription resolved to a literal IPv6 host
+                // that the router cannot reach is the field case this fixes.
+                "serverFamily": server_family(&server),
+                "serverHost": server_host(&server),
                 // Empty lets the UI fall back to `groups[0]` (which may be
                 // GLOBAL for nodes that only live there).
                 "group": if group_selectable[gi] && !is_global_group(name) { name.clone() } else { String::new() },
@@ -3408,6 +3470,39 @@ mod proxy_tests {
         assert!(resolve_selector(&map, "节点选择", "直连").is_err());
         assert!(resolve_selector(&map, "自动选择", "香港 01").is_ok());
         assert!(resolve_selector(&map, "不存在", "香港 01").is_err());
+    }
+
+    #[test]
+    fn server_family_and_host_are_parsed() {
+        // ipv6-prefer subscriptions surface a bare IPv6 literal; the UI uses
+        // this to explain a timeout as an IPv6-egress problem.
+        assert_eq!(server_family("2406:db8::1"), "ipv6");
+        assert_eq!(server_family("[2001:db8::1]:443"), "ipv6");
+        assert_eq!(server_family("203.0.113.9"), "ipv4");
+        assert_eq!(server_family("203.0.113.9:8388"), "ipv4");
+        assert_eq!(server_family("node.example.net"), "domain");
+        assert_eq!(server_family(""), "none");
+        // Host extraction strips ports/wrappers but never invents userinfo.
+        assert_eq!(server_host("[2001:db8::1]:443"), "2001:db8::1");
+        assert_eq!(server_host("203.0.113.9:8388"), "203.0.113.9");
+        assert_eq!(server_host("node.example.net"), "node.example.net");
+    }
+
+    #[test]
+    fn node_payload_carries_address_family() {
+        let map = json!({
+            "选择": {"type": "Selector", "now": "v6", "all": ["v6", "v4"]},
+            "v6": {"type": "Vmess", "server": "2001:db8::1", "history": []},
+            "v4": {"type": "Vmess", "server": "203.0.113.9", "history": []}
+        })
+        .as_object().unwrap().clone();
+        let payload = build_proxies(&map);
+        let nodes = payload["nodes"].as_array().unwrap();
+        let v6 = nodes.iter().find(|n| n["name"] == "v6").unwrap();
+        assert_eq!(v6["serverFamily"], "ipv6");
+        assert_eq!(v6["serverHost"], "2001:db8::1");
+        let v4 = nodes.iter().find(|n| n["name"] == "v4").unwrap();
+        assert_eq!(v4["serverFamily"], "ipv4");
     }
 
     #[test]
