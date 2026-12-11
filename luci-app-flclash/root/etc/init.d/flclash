@@ -55,6 +55,52 @@ core_ready() {
 	[ -x /usr/bin/sing-box ]
 }
 
+# Detect a LISTEN socket on a TCP port from /proc (BusyBox-friendly: no
+# netstat/ss dependency, whose output format differs across builds). Mirrors
+# the check in homeproxy's random-port helper but also requires state 0A so a
+# stale TIME_WAIT/ESTABLISHED entry is not mistaken for a live listener.
+# $1 = decimal port. Returns 0 when something is actively listening.
+tcp_port_listening() {
+	local port_hex
+	port_hex=$(printf '%04X' "$1" 2>/dev/null) || return 1
+	awk -v suffix=":$port_hex" '
+		FNR > 1 && $4 == "0A" && substr($2, length($2) - 4) == suffix { found = 1 }
+		END { exit(found ? 0 : 1) }
+	' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+# Warn (never block) when a core data-plane port is already taken by another
+# process before sing-box starts. A collision otherwise surfaces only as a
+# cryptic "address already in use" from the core and a dead transparent
+# proxy, which is hard to diagnose on a router. Runs only while the core is
+# down so our own healthy listeners are not reported as conflicts.
+check_core_port_conflicts() {
+	local name port mixed redir tproxy dns_port
+	core_alive_by_port && return 0
+	mixed=$(config_get_default main mixed_port 7892)
+	redir=$(config_get_default proxy redir_port 7893)
+	tproxy=$(config_get_default proxy tproxy_port 7894)
+	dns_port=$(config_get_default proxy dns_port 1053)
+	for name in "mixed:$mixed" "redir:$redir" "tproxy:$tproxy" "dns:$dns_port"; do
+		port=${name#*:}
+		name=${name%%:*}
+		case "$port" in ''|*[!0-9]*) continue ;; esac
+		if tcp_port_listening "$port"; then
+			logger -t flclash -p daemon.warn "端口 $port ($name) 已被其它进程监听；sing-box 可能因端口冲突无法启动"
+		fi
+	done
+}
+
+# True when our core controller is already accepting connections, i.e. a
+# reload with a live core — in that case port checks would be self-reports.
+core_alive_by_port() {
+	local host port ctl
+	ctl=$(uci -q get flclash.main.external_controller 2>/dev/null || echo '127.0.0.1:9097')
+	host=${ctl%:*}; port=${ctl##*:}
+	case "$port" in ''|*[!0-9]*) return 1 ;; esac
+	tcp_port_listening "$port"
+}
+
 # A package upgrade unlinks and rewrites the binaries. A reload fired inside
 # that window used to see a missing file, drop the API instance and never
 # bring it back — the WebUI stayed dead until someone restarted the service by
@@ -246,6 +292,7 @@ start_service() {
 
 	# --- core instance ---------------------------------------------------
 	if [ "$core_enabled" = "1" ]; then
+		check_core_port_conflicts
 		wait_exec /usr/bin/sing-box
 		if ! core_ready; then
 			logger -t flclash "sing-box is missing (install the sing-box package); core stays stopped"
