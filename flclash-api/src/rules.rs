@@ -1743,6 +1743,20 @@ fn manage_filter_aaaa(ctx: &Ctx) -> bool {
     false
 }
 
+/// True when the managed `filter_aaaa` flag is legacy residue this pass
+/// should migrate away. When AAAA filtering is still wanted
+/// (`ipv6_mode == "off"`), the flag is owned by `manage_filter_aaaa`, which
+/// runs right after this in the same pass: deleting the option here would
+/// flip the state and that function would set it straight back — two
+/// unconditional `uci commit dhcp` per converge pass, each restarting
+/// dnsmasq through the procd reload trigger. That produced a dnsmasq
+/// SIGTERM storm every ~20s whenever the proxy was off and IPv6 was off
+/// (observed in the field: filter_aaaa flapping ABSENT/1 with the dhcp
+/// config mtime advancing on every flip).
+fn managed_filter_is_legacy(ctx: &Ctx) -> bool {
+    ctx.ipv6_mode != "off"
+}
+
 /// Restores the UCI state written by versions ≤1.8.9. Those versions pointed
 /// `dhcp.@dnsmasq[0].server` at the core and set noresolv; a crash between the
 /// two commits (or a config restore) could leave the LAN pointing at a dead
@@ -1795,7 +1809,7 @@ fn migrate_legacy_dns(ctx: &Ctx) -> bool {
         ));
         return true;
     }
-    if managed {
+    if managed && managed_filter_is_legacy(ctx) {
         let ok = uci_delete("dhcp.@dnsmasq[0].filter_aaaa");
         uci_delete("flclash.proxy.dns_filter_managed");
         uci_commit("dhcp");
@@ -4277,6 +4291,33 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             false
         }));
         assert_eq!(probed, 1);
+    }
+
+    #[test]
+    fn managed_filter_flag_is_never_legacy_when_aaaa_filtering_wanted() {
+        // Field incident: with proxy=off and ipv6=off, migrate_legacy_dns()
+        // deleted dhcp.@dnsmasq[0].filter_aaaa (managed-flag branch) while
+        // manage_filter_aaaa() re-set it in the same pass, because
+        // ipv6_mode=="off" means AAAA filtering IS wanted. Two unconditional
+        // `uci commit dhcp` per converge pass restarted dnsmasq every ~20s
+        // through the procd reload trigger. The ownership guard must treat
+        // the flag as live state whenever AAAA filtering is wanted.
+        let mut ctx = ctx_for_test();
+
+        ctx.ipv6_mode = "off".into();
+        assert!(
+            !managed_filter_is_legacy(&ctx),
+            "ipv6=off: flag belongs to manage_filter_aaaa, migration must skip"
+        );
+
+        ctx.ipv6_mode = "proxy".into();
+        assert!(
+            managed_filter_is_legacy(&ctx),
+            "ipv6=proxy: AAAA filtering is not wanted, the flag is legacy residue"
+        );
+
+        ctx.ipv6_mode = "direct".into();
+        assert!(managed_filter_is_legacy(&ctx));
     }
 }
 
