@@ -775,10 +775,10 @@ fn refresh_node_domains(st: &AppState) {
     *st.node_domains.lock().unwrap() = next_set;
 }
 
-/// Streams mihomo's debug log and distils the `[DNS]` lines into the query
-/// ring buffer. Debug mode logs *every* connection, so it is only enabled
-/// while the DNS page polls /dns/queries (`dns_log_active`); otherwise the
-/// core is patched back to its configured level.
+/// Legacy core-debug-log -> query-ring sampler, retained for compatibility
+/// with the `dns_log_active` hook. Since 2.x the DNS query view is served by
+/// the native engine's audit ring (`/dns/queries`) and nothing arms this
+/// sampler, so it stays dormant; the parser is still unit-tested below.
 pub async fn sample_dns_log(st: std::sync::Arc<AppState>) {
     let mut debug_on = false;
     let mut last_domains_refresh: i64 = 0;

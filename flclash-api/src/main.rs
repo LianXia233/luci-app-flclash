@@ -11,7 +11,7 @@
 //!   events.rs   — event envelope + broadcast bus (single producer model)
 //!   tasks.rs    — long-running operation registry (progress on `tasks` topic)
 //!   ws.rs       — WebSocket transport: auth, subscriptions, gap recovery
-//!   core.rs     — core capability matrix (mihomo vs sing-box)
+//!   core.rs     — core capability matrix (sing-box only)
 //!   ctrl.rs     — loopback controller client + curl-backed fetch/stream
 //!   convert.rs  — subscription format detection and node parsing
 //!   config.rs   — config.yaml view + settings persistence
@@ -452,11 +452,6 @@ async fn main() {
             get(api::get_allow_insecure).put(api::put_allow_insecure),
         )
         .route("/dns/config", get(api::dns_config))
-        .route("/providers/rules", get(api::rule_providers))
-        .route(
-            "/providers/rules/{name}/update",
-            post(api::rule_provider_update),
-        )
         .route("/system/geo", get(api::geo_status).post(api::geo_update).put(api::geo_config))
         .route("/core", get(api::core_info))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));

@@ -300,18 +300,6 @@ function renderRulesPanel() {
 	]);
 	const geoStateLabel = E('span', { 'class': 'cbi-section-descr' }, '—');
 
-	const body = E('tbody');
-	const table = E('table', { 'class': 'table flclash-table' }, [
-		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th flclash-col-mid' }, _('Provider')),
-			E('th', { 'class': 'th flclash-col-narrow' }, _('Vehicle')),
-			E('th', { 'class': 'th flclash-col-narrow' }, _('Behavior')),
-			E('th', { 'class': 'th flclash-col-narrow' }, _('Rules')),
-			E('th', { 'class': 'th' }, _('Updated')),
-			E('th', { 'class': 'th flclash-actions' }, '')
-		]),
-		body
-	]);
 	const rulesBody = E('tbody');
 	const search = E('input', { 'class': 'cbi-input-text', 'placeholder': _('Filter rules'), 'style': 'min-width:14rem' });
 
@@ -335,26 +323,8 @@ function renderRulesPanel() {
 		]) ]);
 	}
 
-	function paintProviders(providers) {
-		const rows = (providers || []).map((provider) => E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td' }, provider.name),
-			E('td', { 'class': 'td' }, provider.vehicleType || ''),
-			E('td', { 'class': 'td' }, provider.behavior || ''),
-			E('td', { 'class': 'td' }, provider.ruleCount != null ? String(provider.ruleCount) : '—'),
-			E('td', { 'class': 'td' }, provider.updatedAt ? fc.fmtDate(provider.updatedAt) : '—'),
-			E('td', { 'class': 'td cbi-section-actions' },
-				String(provider.vehicleType || '').toUpperCase() === 'HTTP' ? E('button', {
-					'type': 'button',
-				'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.updateRuleProvider, { name: provider.name }, 120000)
-							.then(() => refresh()).catch(fc.notifyError))
-				}, [ _('Update') ]) : '')
-		]));
-		dom.content(body, rows.length ? rows : [ E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td flclash-empty', 'colspan': 6 }, _('No rule providers (sing-box uses local .srs rule sets).'))
-		]) ]);
-	}
+	// sing-box has no rule-provider API (local .srs rule-sets only), so the
+	// former provider table and its update action have been removed.
 
 	let cachedRules = [];
 
@@ -384,12 +354,10 @@ function renderRulesPanel() {
 	function refresh() {
 		return Promise.all([
 			L.resolveDefault(fc.geoStatus(), {}),
-			L.resolveDefault(fc.ruleProviders(), {}),
 			L.resolveDefault(fc.rules(), {})
 		]).then((res) => {
 			paintGeo(res[0] || {});
-			paintProviders((res[1] && res[1].providers) || []);
-			cachedRules = (res[2] && res[2].rules) || [];
+			cachedRules = (res[1] && res[1].rules) || [];
 			paintRules(cachedRules, search.value.trim().toLowerCase());
 		});
 	}
@@ -430,9 +398,6 @@ function renderRulesPanel() {
 				}, [ _('Update Geo/.srs') ])
 			]),
 			E('div', { 'style': 'overflow-x:auto' }, [ geoTable ])
-		]),
-		E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'style': 'overflow-x:auto' }, [ table ])
 		]),
 		E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'class': 'flclash-toolbar' }, [
@@ -601,7 +566,7 @@ return view.extend({
 		s.tab('runtime', _('Runtime'));
 		s.tab('dnsengine', _('DNS Engine'));
 		s.tab('mixin', _('Mixin'));
-		s.tab('rules', _('Rules & Providers'));
+		s.tab('rules', _('Rules & Geo'));
 		s.tab('backup', _('Snapshots'));
 
 		o = s.taboption('runtime', form.Value, 'mem_limit', _('GOMEMLIMIT'),

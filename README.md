@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.1-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.5-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -27,8 +27,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **原生 LuCI 应用**（Client-side MVC，五视图）：
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
-  - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。
-  - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成）、**配置混入**（`mixin.yaml` 深合并）、**规则与提供者**（规则列表检索与更新）、**快照备份**（创建/下载/恢复/删除/上传）。
+  - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接。
+  - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时，时钟明显偏差才写入系统时间。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底；其 DoH 上游按 IP、DoT 上游按 853 端口在 OUTPUT mangle 标记为核心出站，绕过本机代理接管，避免域名型 DoT 上游被重定向。
@@ -135,7 +135,7 @@ opkg install ./luci-app-flclash_*.ipk
 
 - **`bypass` 是内核级排除**。它只在 Linux + `auto_redirect` 下生效，命中时包根本不进 sing-box 用户态，等价于 nft 的 `accept`，但省掉一次内核/用户态拷贝。在 REDIRECT/TPROXY 下没有 `auto_redirect`，规则被内核跳过，由 nft 决定。
 - **端口策略默认 `all`**，与 1.x 行为一致；`common` 只放行 80/443/8080/8443，并把 `port_list` 之外的端口在预匹配阶段排除。`53` 不进 `common`：filter/mangle 优先级高于 nat，劫持 53 会抢在 DNS 引擎之前；`22` 由 SSH 豁免单独处理。
-- **失败即回滚**：`apply_plan` 先 `nft -c` 干跑，再落表；TPROXY 的 `fwmark` 规则加不上则整体回退（否则表现成完全断网）；nft 落表失败会同步做 `dns_off`，不留指向死监听器的劫持。
+- **失败即回滚**：`apply_plan` 先用 `nft -c` 校验候选规则集，通过后才删除旧表并落新表，避免规则集不兼容时先删后失败导致「无代理规则空窗」；TPROXY 的 `fwmark` 规则加不上则整体回退（否则表现成完全断网）；nft 落表失败会同步做 `dns_off`，不留指向死监听器的劫持。
 - **归属判定**：清理只删自己的 `table inet flclash`，且在其他内核（`table 2022`/`Meta`/`inet sing-box`）存在时只做增量更新，不误杀别人的规则。
 
 ## 配置项
@@ -212,8 +212,8 @@ GET  /proxies                    POST /proxies/select /proxies/delay /proxies/gr
 GET  /probe/capabilities         POST /probe/batch /probe/cancel /probe/direct
 
 # 规则、连接与日志
-GET  /rules /providers/proxies /providers/rules
-POST /providers/proxies/{name}/update /providers/rules/{name}/update
+GET  /rules /providers/proxies
+POST /providers/proxies/{name}/update
 GET  /connections                DELETE /connections/{id}
 GET  /logs /logs/raw             POST /logs/clear
 

@@ -302,13 +302,6 @@ window.FlClashMock = (function () {
         { type: 'MATCH', payload: '', proxy: 'DIRECT' }
       ] });
     },
-    ruleProviders: function () {
-      return Promise.resolve({ running: true, providers: [
-        { name: 'cn-domain', type: 'Rule', vehicleType: 'HTTP', behavior: 'domain', ruleCount: 1200, updatedAt: '2026-11-19T08:00:00Z' },
-        { name: 'private', type: 'Rule', vehicleType: 'File', behavior: 'classical', ruleCount: 12, updatedAt: '' }
-      ] });
-    },
-    updateRuleProvider: function () { return Promise.resolve({ ok: true }); },
     providers: function () {
       return Promise.resolve({ providers: {
         'airport-sub': { type: 'Proxy', vehicleType: 'HTTP', count: 42, updatedAt: '2026-11-19T08:00:00Z' }

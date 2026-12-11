@@ -581,9 +581,6 @@ msgstr "还没有订阅。导入订阅链接或粘贴分享链接。"
 msgid "No proxy group available."
 msgstr "没有可用代理组。"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "No rule providers (sing-box uses local .srs rule sets)."
-msgstr "没有规则提供者（sing-box 使用本地 .srs 规则集）。"
-#: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "No rules."
 msgstr "没有规则。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
@@ -657,9 +654,6 @@ msgstr "订阅已更新。"
 #: # root/usr/share/luci/menu.d/luci-app-flclash.json
 msgid "Profiles"
 msgstr "订阅与配置"
-#: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Provider"
-msgstr "提供者"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "Proxy"
 msgstr "代理"
@@ -733,8 +727,8 @@ msgstr "规则"
 msgid "Rules"
 msgstr "规则"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Rules & Providers"
-msgstr "规则与提供者"
+msgid "Rules & Geo"
+msgstr "规则与 Geo 规则集"
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Runtime"
 msgstr "运行时"

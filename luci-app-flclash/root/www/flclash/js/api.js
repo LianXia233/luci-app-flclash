@@ -306,14 +306,11 @@ window.FlClashAPI = (function () {
       return live('saveProfileRaw', { path: '/profiles/' + encodeURIComponent(id) + '/raw', method: 'PUT' }, { text: text });
     },
 
-    /* ---- rule providers & geo data ---- */
-    ruleProviders: function () { return live('ruleProviders', '/providers/rules'); },
+    /* ---- proxy providers & geo data ----
+       sing-box has no rule-provider API; rule-provider endpoints were removed. */
     proxyProviders: function () { return live('providers', '/providers/proxies'); },
     updateProxyProvider: function (name) {
       return live('updateProxyProvider', { path: '/providers/proxies/' + encodeURIComponent(name) + '/update', method: 'POST' }, {});
-    },
-    updateRuleProvider: function (name) {
-      return live('updateRuleProvider', { path: '/providers/rules/' + encodeURIComponent(name) + '/update', method: 'POST' }, {});
     },
     geoStatus: function () { return live('geoStatus', '/system/geo'); },
     saveGeoConfig: function (patch) { return live('saveGeoConfig', { path: '/system/geo', method: 'PUT' }, patch); },

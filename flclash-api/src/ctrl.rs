@@ -1,8 +1,8 @@
-//! Minimal HTTP/1.1 client for the local mihomo controller plus curl-backed
-//! helpers for TLS resources (subscriptions, outbound lookup) and long-lived
-//! JSON streams. Everything else in the backend talks plain HTTP on loopback,
-//! so no TLS crate is needed and the binary stays statically linkable with
-//! rust-lld on musl.
+//! Minimal HTTP/1.1 client for the local sing-box Clash-API controller plus
+//! curl-backed helpers for TLS resources (subscriptions, outbound lookup) and
+//! long-lived JSON streams. Everything else in the backend talks plain HTTP on
+//! loopback, so no TLS crate is needed and the binary stays statically linkable
+//! with rust-lld on musl.
 
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -1904,13 +1904,12 @@ pub async fn connection_close(State(st): State<Arc<AppState>>, Path(id): Path<St
     }
 }
 
-/// GET /dns/queries — the DNS query log distilled from mihomo's debug log.
-/// Marking the access here is what arms the sampler: the core is patched to
-/// log-level=debug while this endpoint keeps being polled (the page is open)
-/// and back to its configured level afterwards.
+/// GET /dns/queries — the WebUI's historical DNS-query view.
+/// Rows come from the native DNS engine's audit ring (no core log scraping),
+/// mapped into the legacy row shape the page expects.
 pub async fn dns_queries(State(_st): State<Arc<AppState>>) -> Response {
-    // The WebUI "DNS 查询" view keeps its historical row shape, now fed by
-    // the native engine's audit ring instead of the core debug log.
+    // The WebUI "DNS 查询" view keeps its historical row shape, fed by the
+    // native engine's audit ring rather than the old core debug log.
     let Some(engine) = crate::dnsengine::engine() else {
         return ok_json(json!([]));
     };
@@ -2703,41 +2702,14 @@ fn validate_mirror(value: &str) -> Result<(), String> {
 }
 
 // ------------------------------------------------- providers & geo updates
+//
+// sing-box has no rule-provider controller API: it consumes local `.srs`
+// rule-sets compiled at conversion time. The former `GET /providers/rules`
+// and `PUT /providers/rules/{name}/update` endpoints only ever reached a dead
+// mihomo-only path (502 on sing-box) and have been removed. Proxy providers
+// below are kept because sing-box's Clash API does expose `/providers/proxies`.
 
-/// Rule providers from the live core (mihomo /providers/rules).
-pub async fn rule_providers(State(st): State<Arc<AppState>>) -> Response {
-    if !core_reachable(&st).await {
-        return ok_json(json!({"running": false, "providers": []}));
-    }
-    match ctrl_json(&st, "GET", "/providers/rules", None, Duration::from_secs(8)).await {
-        Ok(data) => {
-            let mut providers: Vec<Value> = data
-                .get("providers")
-                .and_then(|v| v.as_object())
-                .map(|map| {
-                    map.iter()
-                        .map(|(name, p)| {
-                            json!({
-                                "name": name,
-                                "type": p.get("type").and_then(|v| v.as_str()).unwrap_or("rule"),
-                                "vehicleType": p.get("vehicleType").and_then(|v| v.as_str()).unwrap_or(""),
-                                "behavior": p.get("behavior").and_then(|v| v.as_str()).unwrap_or(""),
-                                "ruleCount": p.get("ruleCount").and_then(|v| v.as_i64()).unwrap_or(0),
-                                "updatedAt": p.get("updatedAt").and_then(|v| v.as_str()).unwrap_or(""),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            providers.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-            ok_json(json!({"running": true, "providers": providers}))
-        }
-        // sing-box has no rule-provider controller API: report honestly.
-        Err(_) => ok_json(json!({"running": true, "providers": [], "unsupported": true})),
-    }
-}
-
-/// Update one proxy provider (mihomo PUT /providers/proxies/{name}).
+/// Update one proxy provider (Clash API PUT /providers/proxies/{name}).
 pub async fn proxy_provider_update(
     State(st): State<Arc<AppState>>,
     Path(name): Path<String>,
@@ -2753,32 +2725,6 @@ pub async fn proxy_provider_update(
         Ok(reply) if reply.status < 400 => {
             st.bus
                 .publish("proxies", "provider.updated", json!({"provider": name}));
-            ok_json(json!({"ok": true, "name": name}))
-        }
-        Ok(reply) => bad_gateway(&format!(
-            "controller: {}",
-            String::from_utf8_lossy(&reply.body).trim()
-        )),
-        Err(err) => bad_gateway(&err),
-    }
-}
-
-/// Update one rule provider (mihomo PUT /providers/rules/{name}).
-pub async fn rule_provider_update(
-    State(st): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> Response {
-    if name.is_empty() || name.len() > 256 {
-        return fail_json(StatusCode::BAD_REQUEST, "invalid provider name");
-    }
-    if !core_reachable(&st).await {
-        return core_down();
-    }
-    let path = format!("/providers/rules/{}", urlencode(&name));
-    match req_body(&st, "PUT", &path, "").await {
-        Ok(reply) if reply.status < 400 => {
-            st.bus
-                .publish("rules", "rules.changed", json!({"provider": name}));
             ok_json(json!({"ok": true, "name": name}))
         }
         Ok(reply) => bad_gateway(&format!(

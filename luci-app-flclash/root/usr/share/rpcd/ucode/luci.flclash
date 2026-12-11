@@ -1453,24 +1453,8 @@ const methods = {
 		}
 	},
 
-	list_rule_providers: {
-		call: function () {
-			const res = api_get('/providers/rules');
-			if (res.error)
-				return { error: res.error, api_down: res.api_down };
-			return res.data;
-		}
-	},
-
-	update_rule_provider: {
-		args: { name: 'name' },
-		call: function (req) {
-			const name = (req != null && req.args != null) ? '' + req.args.name : '';
-			if (!valid_name(name))
-				return { error: 'invalid rule provider name' };
-			return task_result(api_body('/providers/rules/' + name + '/update', {}));
-		}
-	},
+	// sing-box has no rule-provider controller API (local .srs rule-sets only),
+	// so list_rule_providers / update_rule_provider were removed.
 
 	update_proxy_provider: {
 		args: { name: 'name' },

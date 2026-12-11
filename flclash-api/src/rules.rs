@@ -2460,25 +2460,32 @@ fn nft_table_exists(ctx: &Ctx) -> bool {
     run_ok(&ctx.nft(), &["list", "table", "inet", TABLE])
 }
 
-fn nft_apply(ctx: &Ctx, ruleset: &str) -> bool {
-    if std::env::var("FLCLASH_NFT_VALIDATE").map(|v| v == "0").unwrap_or(false) {
-        // explicit escape hatch for development only
-    } else if !dryrun() {
-        match run_stdin(&ctx.nft(), &["-c", "-f", "-"], ruleset.as_bytes()) {
-            Some(output) if output.status.success() => {}
-            Some(output) => {
-                log(&format!(
-                    "nft dry-run FAILED; refusing to apply ruleset: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ));
-                return false;
-            }
-            None => {
-                log("cannot execute nft; is kmod-nftables installed?");
-                return false;
-            }
+/// `nft -c -f` a candidate ruleset without touching the live table. Kept
+/// separate from `nft_apply` so callers can validate BEFORE tearing down the
+/// running rules: on snapshot kernels a set/chain syntax the current nft does
+/// not accept would otherwise leave the router with no proxy rules at all.
+fn nft_validate(ctx: &Ctx, ruleset: &str) -> bool {
+    if dryrun() || std::env::var("FLCLASH_NFT_VALIDATE").map(|v| v == "0").unwrap_or(false) {
+        // dry-run and the explicit development escape hatch skip validation.
+        return true;
+    }
+    match run_stdin(&ctx.nft(), &["-c", "-f", "-"], ruleset.as_bytes()) {
+        Some(output) if output.status.success() => true,
+        Some(output) => {
+            log(&format!(
+                "nft dry-run FAILED; refusing to apply ruleset: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+            false
+        }
+        None => {
+            log("cannot execute nft; is kmod-nftables installed?");
+            false
         }
     }
+}
+
+fn nft_apply(ctx: &Ctx, ruleset: &str) -> bool {
     if dryrun() {
         return true;
     }
@@ -2515,11 +2522,21 @@ fn rules_signature(ctx: &Ctx, kind: NftKind, ruleset: &str) -> String {
 fn apply_plan(ctx: &Ctx, kind: NftKind) -> bool {
     let ruleset = render_nft(ctx, kind);
     let signature = rules_signature(ctx, kind, &ruleset);
-    if nft_table_exists(ctx) {
+    let table_exists = nft_table_exists(ctx);
+    if table_exists {
         let current = fs::read_to_string(ctx.rules_sig_path()).unwrap_or_default();
         if current.trim() == signature {
             return true;
         }
+    }
+    // Validate first, then tear down. A candidate that the local nft rejects
+    // must never cost us the running table: otherwise a bad render (or an
+    // older snapshot nft without a syntax we emit) drops all proxy rules with
+    // nothing to replace them.
+    if !nft_validate(ctx, &ruleset) {
+        return false;
+    }
+    if table_exists {
         let _ = run(&ctx.nft(), &["delete", "table", "inet", TABLE]);
     }
     if !nft_apply(ctx, &ruleset) {

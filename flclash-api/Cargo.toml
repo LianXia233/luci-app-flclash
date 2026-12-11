@@ -2,7 +2,7 @@
 name = "flclash-api"
 version = "2.2.5"
 edition = "2021"
-description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local mihomo controller and serves the static WebUI from the same origin."
+description = "FlClash WebUI backend bridge (Tokio) for OpenWrt: exposes /flclash/api on top of the local sing-box controller and serves the static WebUI from the same origin."
 
 [[bin]]
 name = "flclash-api"

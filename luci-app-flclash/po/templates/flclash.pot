@@ -581,9 +581,6 @@ msgstr ""
 msgid "No proxy group available."
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "No rule providers (sing-box uses local .srs rule sets)."
-msgstr ""
-#: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "No rules."
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
@@ -656,9 +653,6 @@ msgid "Profile updated."
 msgstr ""
 #: # root/usr/share/luci/menu.d/luci-app-flclash.json
 msgid "Profiles"
-msgstr ""
-#: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Provider"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "Proxy"
@@ -733,7 +727,7 @@ msgstr ""
 msgid "Rules"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Rules & Providers"
+msgid "Rules & Geo"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Runtime"

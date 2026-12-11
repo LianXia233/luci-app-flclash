@@ -41,7 +41,10 @@ pub fn capabilities() -> Value {
         "runtimeMode": false,
         "runtimeTun": true,
         "dnsQuery": false,
-        "fakeIpFlush": true,
+        // Fake-IP is disabled plugin-wide (uci-defaults forces dns.mode=redir-host),
+        // so there is no fake-ip pool to flush. Advertise false to keep the
+        // capability matrix honest for clients that gate UI actions on it.
+        "fakeIpFlush": false,
     })
 }
 
@@ -74,6 +77,8 @@ mod tests {
         let caps = capabilities();
         assert_eq!(caps["runtimeMode"], false);
         assert_eq!(caps["ruleProviders"], false);
+        // Fake-IP is disabled plugin-wide; no fake-ip pool exists to flush.
+        assert_eq!(caps["fakeIpFlush"], false);
         assert_eq!(caps["core"], "sing-box");
     }
 
