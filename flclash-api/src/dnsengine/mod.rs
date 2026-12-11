@@ -181,6 +181,7 @@ impl Settings {
         settings.rule_preset = match flclash.get("dns", "rule_preset").as_deref() {
             Some("none") => "none".into(),
             Some("full") => "full".into(),
+            Some("plus") => "plus".into(),
             _ => "loyalsoldier".into(),
         };
         settings.mode = match flclash.get("dns", "engine_mode").as_deref() {
@@ -475,25 +476,49 @@ const PRESET_FOREIGN: &str =
     "https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt";
 const PRESET_BLOCK: &str =
     "https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt";
+// Known second source (surge RULE-SET line format, same parser accepts it).
+// NSZA156/surge-geox-rules ships GeoSite/GeoIP rules derived from
+// Loyalsoldier/v2ray-rules-dat; its CN sets union the direct list.
+const PRESET_DOMESTIC_GEOX: &str =
+    "https://raw.githubusercontent.com/NSZA156/surge-geox-rules/release/geo/geosite/cn.conf";
 
-fn preset_sources(preset: &str) -> &'static [(&'static str, &'static str)] {
+/// Known rule-source presets. A preset may list several URLs per category:
+/// the engine loads every URL it has not seen and unions the lists, so a
+/// dead upstream only degrades one source instead of the whole category.
+fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
     match preset {
-        "loyalsoldier" => &[("domestic", PRESET_DOMESTIC), ("foreign", PRESET_FOREIGN)],
-        "full" => &[
+        "loyalsoldier" => vec![
+            ("domestic", PRESET_DOMESTIC),
+            ("foreign", PRESET_FOREIGN),
+        ],
+        "full" => vec![
             ("domestic", PRESET_DOMESTIC),
             ("foreign", PRESET_FOREIGN),
             ("block", PRESET_BLOCK),
         ],
-        _ => &[],
+        "plus" => vec![
+            // Loyalsoldier + GeoX CN union: broader domestic coverage when
+            // the direct list misses domains the GeoSite cn set catches.
+            ("domestic", PRESET_DOMESTIC),
+            ("domestic", PRESET_DOMESTIC_GEOX),
+            ("foreign", PRESET_FOREIGN),
+            ("block", PRESET_BLOCK),
+        ],
+        _ => Vec::new(),
     }
 }
 
 /// Presets fill categories the user left empty; an explicit list always wins.
+/// URLs already loaded (by the operator or a previous preset entry) are not
+/// fetched twice, but a category may carry several sources to union.
 fn apply_rule_preset(mut sources: Vec<(String, String)>, preset: &str) -> Vec<(String, String)> {
     for (category, url) in preset_sources(preset) {
-        if !sources.iter().any(|(existing, _)| existing == category) {
-            sources.push((category.to_string(), url.to_string()));
+        if sources.iter().any(|(existing, existing_url)| {
+            existing == category && existing_url == url
+        }) {
+            continue;
         }
+        sources.push((category.to_string(), url.to_string()));
     }
     sources
 }
@@ -1545,10 +1570,10 @@ impl Engine {
         let mut preset_for = Vec::new();
         let mut preset_blk = Vec::new();
         for (cat, url) in preset_sources(&settings.rule_preset) {
-            match *cat {
-                "domestic" => preset_dom.push(*url),
-                "foreign" => preset_for.push(*url),
-                "block" => preset_blk.push(*url),
+            match cat {
+                "domestic" => preset_dom.push(url),
+                "foreign" => preset_for.push(url),
+                "block" => preset_blk.push(url),
                 _ => {}
             }
         }
@@ -2235,6 +2260,29 @@ mod tests {
         let settings = Settings::default();
         let specs = settings.domestic_specs();
         assert!(specs.iter().any(|spec| spec.contains("223.5.5.5")));
+    }
+
+    #[test]
+    fn preset_plus_unions_two_known_sources() {
+        let sources = apply_rule_preset(Vec::new(), "plus");
+        let domestic: Vec<&str> = sources
+            .iter()
+            .filter(|(cat, _)| cat == "domestic")
+            .map(|(_, url)| url.as_str())
+            .collect();
+        assert_eq!(domestic.len(), 2, "domestic carries both known sources: {domestic:?}");
+        assert!(sources.iter().any(|(cat, url)| cat == "foreign" && url.contains("surge-rules/release/proxy.txt")));
+        assert!(sources.iter().any(|(cat, url)| cat == "block" && url.contains("surge-rules/release/reject.txt")));
+    }
+
+    #[test]
+    fn explicit_urls_win_over_preset_entries() {
+        let mut sources = vec![("domestic".to_string(), "file:///etc/flclash/my-cn.txt".to_string())];
+        let out = apply_rule_preset(sources, "plus");
+        // The operator's file:// URL stays; the preset adds its four entries
+        // (two domestic sources, foreign, block) — five in total.
+        assert!(out.len() == 5, "{out:?}");
+        assert!(out.iter().any(|(_, url)| url == "file:///etc/flclash/my-cn.txt"));
     }
 
     #[test]

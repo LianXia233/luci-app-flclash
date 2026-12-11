@@ -161,7 +161,7 @@ opkg install ./luci-app-flclash_*.ipk
 | `dns.guard_port` | `1055` | 原生 DNS 引擎监听端口 |
 | `dns.engine_mode` | `compat` | compat / safe |
 | `dns.foreign_via` | `core` | core（经 sing-box DNS）/ direct（直连 foreign_dns） |
-| `dns.rule_preset` | `loyalsoldier` | none / loyalsoldier / full（规则源预设） |
+| `dns.rule_preset` | `loyalsoldier` | none / loyalsoldier / full / plus（规则源预设；plus = Loyalsoldier direct+GeoX CN 并集 + block） |
 | `dns.rule_update_hours` | `12` | 在线 DNS 规则自动更新间隔（小时） |
 | `dns.cache_size` | `20000` | 缓存条数 |
 | `dns.cache_lazy_ttl` | `604800` | 乐观缓存时长（秒） |
