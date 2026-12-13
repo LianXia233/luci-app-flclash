@@ -13,38 +13,6 @@ pub const MAX_HISTORY: usize = 60;
 pub const MAX_LOGS: usize = 3000;
 pub const MAX_BODY: usize = 32 << 20;
 
-/// One parsed mihomo DNS-query log line pair (resolve → answer / cache hit).
-/// `origin` groups the query by the egress its upstream uses:
-///   代理 — the airport DoH pool from `proxy-server-nameserver`/`nameserver`
-///   直连 — plain udp/tcp resolvers (default-nameserver bootstrap, direct-nameserver)
-///   其他 — the `system` resolver
-#[derive(Debug, Clone)]
-pub struct DnsQueryEntry {
-    pub time: i64,
-    pub domain: String,
-    pub qtype: String,
-    pub origin: String,
-    pub result: String,
-    pub source: String,
-    pub elapsed: i64,
-    pub cached: bool,
-}
-
-impl DnsQueryEntry {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "time": self.time,
-            "domain": self.domain,
-            "qtype": self.qtype,
-            "origin": self.origin,
-            "result": self.result,
-            "source": self.source,
-            "elapsed": self.elapsed,
-            "cached": self.cached,
-        })
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct LogEntry {
     pub time: i64,
@@ -131,11 +99,6 @@ pub struct AppState {
     pub hist: Mutex<History>,
     /// Raw syslog lines for the LuCI log page; byte-capped and file-backed.
     pub log_ring: Mutex<LogRing>,
-    pub dns_log: Mutex<Vec<DnsQueryEntry>>,
-    /// Millis of the last request to GET /dns/queries. The DNS sampler only
-    /// flips the core to log-level=debug while this is recent (the page is
-    /// open) — debug mode logs every connection and would flood syslog.
-    pub dns_log_active: AtomicI64,
     /// True while an IP-profile lookup is in flight. The dashboard refresh
     /// button polls this instead of holding one HTTP request open for the
     /// whole multi-source lookup.
@@ -146,9 +109,6 @@ pub struct AppState {
     /// staged node can be applied on any false→true transition (including a
     /// reboot or a shell-driven core restart).
     pub core_was_running: AtomicBool,
-    /// Server domains of the current subscription's proxies: DNS queries for
-    /// these are node-domain resolutions, i.e. they ride the proxy chain.
-    pub node_domains: Mutex<std::collections::HashSet<String>>,
     /// Cross-transport event bus (WebSocket fan-out + task progress).
     pub bus: EventBus,
     /// Long-running operation registry.
@@ -210,12 +170,9 @@ impl AppState {
                     .filter(|path| !path.is_empty())
                     .unwrap_or_else(|| crate::logring::LOG_RING_DEFAULT.to_string()),
             )),
-            dns_log: Mutex::default(),
-            dns_log_active: AtomicI64::new(0),
             ip_refreshing: AtomicBool::new(false),
             ip_sampled_at: AtomicI64::new(0),
             core_was_running: AtomicBool::new(false),
-            node_domains: Mutex::default(),
             bus,
             tasks,
             probe,

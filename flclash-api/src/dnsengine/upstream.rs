@@ -190,9 +190,8 @@ pub fn parse_upstream(raw: &str, timeout_ms: u64) -> Result<Upstream, String> {
         format!("udp://[{raw}]:53")
     } else if raw.contains(':') {
         format!("udp://{raw}")
-    } else if raw.parse::<IpAddr>().is_ok() {
-        format!("udp://{raw}:53")
     } else {
+        // Bare IPv4 host or plain domain name: default DNS port.
         format!("udp://{raw}:53")
     };
 
@@ -243,7 +242,7 @@ pub fn parse_upstream(raw: &str, timeout_ms: u64) -> Result<Upstream, String> {
             let mut url = reqwest::Url::parse(&url_text)
                 .map_err(|error| format!("invalid DoH URL: {error}"))?;
             if url.path().is_empty() || url.path() == "/" {
-                let _ = url.set_path("/dns-query");
+                url.set_path("/dns-query");
             }
             let host = url.host_str().ok_or("DoH URL without host")?.to_string();
             let port = url.port_or_known_default().unwrap_or(443);

@@ -339,7 +339,6 @@ impl ProbeEngine {
             let ctx = ctx.clone();
             let task_id = task_id.clone();
             let token = token.clone();
-            let epoch = epoch;
             let engine = self.clone();
             let queue_timeout = Duration::from_millis(options.timeout_ms.max(500));
             set.spawn(async move {

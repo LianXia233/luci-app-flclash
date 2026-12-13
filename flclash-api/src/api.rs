@@ -243,21 +243,6 @@ pub async fn proxies_payload(st: &AppState) -> Result<Value, String> {
         .get("proxies")
         .and_then(|v| v.as_object())
         .ok_or_else(|| "bad proxies payload".to_string())?;
-    // Remember the subscription's node server domains: the DNS query log uses
-    // them to tag node-domain resolutions as 代理.
-    {
-        let mut domains = st.node_domains.lock().unwrap();
-        for (_name, item) in proxies.iter() {
-            if let Some(server) = item.get("server").and_then(|v| v.as_str()) {
-                if !server.is_empty() && server.contains('.') {
-                    domains.insert(server.to_string());
-                }
-            }
-        }
-        if domains.len() > 5000 {
-            domains.clear();
-        }
-    }
     let mut payload = build_proxies(proxies);
     // GLOBAL is only a routing selector in global mode; the UI uses this to
     // decide whether to offer that tab at all.

@@ -358,7 +358,6 @@ async fn main() {
     logring::spawn(st.clone());
     // Keep log dates sane even when sysntpd has not run yet (cold boot).
     timesync::spawn();
-    tokio::spawn(loops::sample_dns_log(st.clone()));
     tokio::spawn(loops::sample_proxies(st.clone()));
     tokio::spawn(loops::sample_connections(st.clone()));
     tokio::spawn(loops::sync_proxy(st.clone()));
