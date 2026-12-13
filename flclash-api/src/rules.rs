@@ -1668,6 +1668,10 @@ fn collect_fallbacks(ctx: &Ctx, primary: &str, core: &str) -> Vec<String> {
 
 fn dnsmasq_conf_text(primary: &str, fallbacks: &[String]) -> String {
     let mut text = String::from("no-poll\nno-resolv\n");
+    // dnsmasq cache TTLs are configured through UCI (manage_dnsmasq_cache),
+    // not here: OpenWrt's base config already sets min-cache-ttl, and a
+    // duplicate keyword in a conf-dir drop-in makes dnsmasq fail with
+    // "illegal repeated keyword".
     // strict-order pins the core/guard first and uses native upstreams only
     // when it fails, so a healthy proxy never races a plaintext resolver.
     text.push_str("strict-order\n");
@@ -1741,6 +1745,68 @@ fn manage_filter_aaaa(ctx: &Ctx) -> bool {
         return true;
     }
     false
+}
+
+/// Bound dnsmasq's own cache to the same 2-minute window as the Rust engine.
+///
+/// OpenWrt base config pins `min-cache-ttl=3600` and `use-stale-cache=3600`,
+/// which promotes a short upstream TTL to an hour and serves dead CDN A
+/// records long after upstream removed them (repeated DIRECT dial timeouts).
+/// We save the originals under `flclash.proxy.dns_cache_saved*` and restore
+/// them on dns_off, mirroring the `manage_filter_aaaa` ownership pattern.
+/// Written through UCI rather than the conf-dir drop-in because duplicating
+/// `min-cache-ttl` there makes dnsmasq fail with "illegal repeated keyword".
+fn manage_dnsmasq_cache(ctx: &Ctx, enable: bool) -> bool {
+    const KEYS: [(&str, &str); 3] = [
+        ("min_cache_ttl", "0"),
+        ("max_cache_ttl", "120"),
+        ("use_stale_cache", "0"),
+    ];
+    let managed = ctx.flclash.get("proxy", "dns_cache_managed").as_deref() == Some("1");
+
+    if enable {
+        if managed {
+            return false;
+        }
+        let mut ok = true;
+        for (key, _) in KEYS {
+            let saved_key = format!("saved_{key}");
+            let saved = ctx.dhcp.get("@dnsmasq[0]", key).unwrap_or_default();
+            ok &= uci_set(&format!("flclash.proxy.{saved_key}"), &saved);
+        }
+        for (key, value) in KEYS {
+            ok &= uci_set(&format!("dhcp.@dnsmasq[0].{key}"), value);
+        }
+        ok &= uci_set("flclash.proxy.dns_cache_managed", "1");
+        if ok {
+            uci_commit("dhcp");
+            uci_commit("flclash");
+            log("dnsmasq cache capped at 120s (UCI managed)");
+        }
+        return ok;
+    }
+
+    if !managed {
+        return false;
+    }
+    let mut ok = true;
+    for (key, _) in KEYS {
+        let saved_key = format!("saved_{key}");
+        let saved = ctx.flclash.get("proxy", &saved_key).unwrap_or_default();
+        if saved.is_empty() {
+            ok &= uci_delete(&format!("dhcp.@dnsmasq[0].{key}"));
+        } else {
+            ok &= uci_set(&format!("dhcp.@dnsmasq[0].{key}"), &saved);
+        }
+        ok &= uci_delete(&format!("flclash.proxy.{saved_key}"));
+    }
+    ok &= uci_delete("flclash.proxy.dns_cache_managed");
+    if ok {
+        uci_commit("dhcp");
+        uci_commit("flclash");
+        log("dnsmasq cache TTLs restored to saved values");
+    }
+    ok
 }
 
 /// True when the managed `filter_aaaa` flag is legacy residue this pass
@@ -1921,7 +1987,8 @@ fn dns_on(ctx: &Ctx) -> Result<(), String> {
     }
     let legacy = migrate_legacy_dns(ctx);
     let filter = manage_filter_aaaa(ctx);
-    if legacy || filter {
+    let cache = manage_dnsmasq_cache(ctx, true);
+    if legacy || filter || cache {
         restart = true;
     }
     if restart {
@@ -1946,6 +2013,9 @@ fn dns_off_inner(ctx: &Ctx, manage_filter: bool) {
         changed = true;
     }
     if manage_filter && manage_filter_aaaa(ctx) {
+        changed = true;
+    }
+    if manage_dnsmasq_cache(ctx, false) {
         changed = true;
     }
     let core = core_dns_target(ctx).unwrap_or_else(|| "127.0.0.1:1053".to_string());

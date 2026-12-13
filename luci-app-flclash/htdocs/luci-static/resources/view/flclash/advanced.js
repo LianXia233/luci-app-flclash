@@ -625,9 +625,9 @@ return view.extend({
 		so.placeholder = '20000';
 
 		so = ss.option(form.Value, 'cache_lazy_ttl', _('Optimistic cache (seconds)'),
-			_('Serve an expired answer while refreshing it in the background. 0 disables it.'));
-		so.datatype = 'uinteger';
-		so.placeholder = '604800';
+			_('Serve an expired answer while refreshing it in the background. 0 disables it. Capped at 120 to avoid stale CDN IPs.'));
+		so.datatype = 'range(0,120)';
+		so.placeholder = '120';
 
 		so = ss.option(form.Value, 'concurrent', _('Concurrent upstreams'),
 			_('How many upstreams in a group are queried in parallel; the first usable answer wins.'));

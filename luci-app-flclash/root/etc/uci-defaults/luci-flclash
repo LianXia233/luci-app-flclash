@@ -88,7 +88,10 @@ uci -q get flclash.dns.guard_port >/dev/null 2>&1 || uci set flclash.dns.guard_p
 uci -q get flclash.dns.engine_mode >/dev/null 2>&1 || uci set flclash.dns.engine_mode='compat'
 uci -q get flclash.dns.foreign_via >/dev/null 2>&1 || uci set flclash.dns.foreign_via='core'
 uci -q get flclash.dns.cache_size >/dev/null 2>&1 || uci set flclash.dns.cache_size='20000'
-uci -q get flclash.dns.cache_lazy_ttl >/dev/null 2>&1 || uci set flclash.dns.cache_lazy_ttl='604800'
+uci -q get flclash.dns.cache_lazy_ttl >/dev/null 2>&1 || uci set flclash.dns.cache_lazy_ttl='120'
+# Cap any pre-existing oversized value from older builds at 120s. Keeping a
+# week-long stale window pins dead CDN A records and causes direct-dial timeouts.
+[ "$(uci -q get flclash.dns.cache_lazy_ttl)" -gt 120 ] 2>/dev/null && uci set flclash.dns.cache_lazy_ttl='120'
 uci -q get flclash.dns.concurrent >/dev/null 2>&1 || uci set flclash.dns.concurrent='2'
 uci -q get flclash.dns.timeout_ms >/dev/null 2>&1 || uci set flclash.dns.timeout_ms='1800'
 uci -q get flclash.dns.learn_ttl >/dev/null 2>&1 || uci set flclash.dns.learn_ttl='259200'

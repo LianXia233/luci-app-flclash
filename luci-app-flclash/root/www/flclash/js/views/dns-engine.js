@@ -104,8 +104,8 @@
           '<div class="row-desc">每条约 200–400 字节。</div></label>' +
           '<input class="input" id="de-cache" data-role="cache_size" type="number" min="64" max="500000" style="max-width:150px"></div>' +
         '<div class="settings-row"><label class="row-copy" for="de-lazy"><div class="row-title">乐观缓存（秒）</div>' +
-          '<div class="row-desc">过期后先返回旧应答并在后台刷新；0 关闭。</div></label>' +
-          '<input class="input" id="de-lazy" data-role="cache_lazy_ttl" type="number" min="0" style="max-width:150px"></div>' +
+          '<div class="row-desc">过期后先返回旧应答并在后台刷新；0 关闭。上限 120 秒，防止失效 CDN IP 长期驻留。</div></label>' +
+          '<input class="input" id="de-lazy" data-role="cache_lazy_ttl" type="number" min="0" max="120" style="max-width:150px"></div>' +
         '<div class="settings-row"><label class="row-copy" for="de-conc"><div class="row-title">并发上游数</div>' +
           '<div class="row-desc">同组内并发查询的数量，最先返回的可用应答生效。</div></label>' +
           '<input class="input" id="de-conc" data-role="concurrent" type="number" min="1" max="4" style="max-width:110px"></div>' +

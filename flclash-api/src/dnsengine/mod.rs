@@ -120,7 +120,9 @@ impl Default for Settings {
             prefer_v4: false,
             ecs: None,
             cache_size: 20_000,
-            cache_lazy_secs: 604_800,
+            // Capped at 2 minutes: stale CDN A records must not outlive the
+            // cache window, otherwise a dead node keeps getting dialled.
+            cache_lazy_secs: 120,
             concurrent: 2,
             timeout_ms: 1_800,
             learn_ttl_secs: 259_200,
@@ -204,11 +206,14 @@ impl Settings {
             .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(settings.cache_size)
             .clamp(64, 500_000);
+        // Hard cap at 120 s (cache::Cache::CACHE_TTL_CAP): a longer optimistic
+        // window would keep a dead CDN IP in rotation long after upstream
+        // removed it, producing repeated direct-dial timeouts.
         settings.cache_lazy_secs = flclash
             .get("dns", "cache_lazy_ttl")
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(settings.cache_lazy_secs)
-            .min(7 * 86_400);
+            .min(Cache::CACHE_TTL_CAP.as_secs());
         settings.concurrent = flclash
             .get("dns", "concurrent")
             .and_then(|value| value.trim().parse::<usize>().ok())
@@ -1758,7 +1763,19 @@ impl Engine {
                     }
                     sets.push((key.clone(), value.to_string()));
                 }
-                "cache_lazy_ttl" | "learn_ttl" => {
+                "cache_lazy_ttl" => {
+                    let value = value
+                        .as_u64()
+                        .ok_or_else(|| format!("{key} must be a number"))?;
+                    if value > Cache::CACHE_TTL_CAP.as_secs() {
+                        return Err(format!(
+                            "cache_lazy_ttl must be <= {} seconds",
+                            Cache::CACHE_TTL_CAP.as_secs()
+                        ));
+                    }
+                    sets.push((key.clone(), value.to_string()));
+                }
+                "learn_ttl" => {
                     let value = value
                         .as_u64()
                         .ok_or_else(|| format!("{key} must be a number"))?;

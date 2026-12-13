@@ -109,13 +109,27 @@ impl Cache {
         }
     }
 
+    /// Upper bound for how long any answer may stay cacheable (fresh + lazy).
+    /// A short cap keeps dead CDN A records from being served for minutes after
+    /// their upstream has already dropped them; see `dns.cache_lazy_ttl`.
+    pub const CACHE_TTL_CAP: Duration = Duration::from_secs(120);
+
     /// TTL comes from the answer section; empty/NXDOMAIN answers get a short
     /// negative TTL so a temporary failure is not pinned for minutes.
+    ///
+    /// Both the fresh TTL and the optimistic (stale) window are clamped so the
+    /// total time a record can be served never exceeds `CACHE_TTL_CAP`. Without
+    /// clamping the answer TTL, upstream records with a 300–86400 s TTL would
+    /// still outlive the cap even with a short lazy window.
     pub fn store(&self, key: Key, response: Vec<u8>, lazy_ttl: Duration) {
         let ttl = wire::min_ttl(&response)
-            .map(|ttl| ttl.clamp(1, 86_400))
-            .unwrap_or(30);
-        self.store_for(key, response, Duration::from_secs(ttl as u64), lazy_ttl);
+            .map(|ttl| ttl as u64)
+            .unwrap_or(30)
+            .clamp(1, Self::CACHE_TTL_CAP.as_secs());
+        let ttl = Duration::from_secs(ttl);
+        // Leave room for the lazy window so ttl + lazy <= CACHE_TTL_CAP.
+        let lazy = Self::CACHE_TTL_CAP.saturating_sub(ttl).min(lazy_ttl);
+        self.store_for(key, response, ttl, lazy);
     }
 
     fn store_for(&self, key: Key, response: Vec<u8>, ttl: Duration, lazy_ttl: Duration) {
@@ -124,10 +138,13 @@ impl Cache {
             return;
         }
         let now = Instant::now();
+        // Defence in depth: store_for is also reachable from tests and future
+        // callers with explicit durations, so clamp here as well.
+        let ttl = ttl.min(Self::CACHE_TTL_CAP);
         let lazy = if lazy_ttl.is_zero() {
             Duration::ZERO
         } else {
-            lazy_ttl.min(Duration::from_secs(7 * 86_400))
+            lazy_ttl.min(Self::CACHE_TTL_CAP.saturating_sub(ttl))
         };
         let Ok(mut inner) = self.inner.lock() else {
             return;
@@ -272,6 +289,23 @@ mod tests {
             Duration::from_secs(3600),
         );
         assert!(matches!(cache.lookup(&key()), Lookup::Miss));
+    }
+
+    #[test]
+    fn store_caps_fresh_and_lazy_to_two_minutes() {
+        // Upstream advertises a 1-hour TTL; UCI asks for a 7-day lazy window.
+        // The engine must cap both so a dead CDN A record cannot be served for
+        // longer than CACHE_TTL_CAP (120 s).
+        let cache = Cache::new(16);
+        cache.store(key(), response(3600), Duration::from_secs(604_800));
+        let inner = cache.inner.lock().unwrap();
+        let entry = inner.map.get(&key()).unwrap();
+        let fresh = entry.expires.saturating_duration_since(entry.stored);
+        let total = entry.stale_until.saturating_duration_since(entry.stored);
+        assert!(fresh <= Cache::CACHE_TTL_CAP, "fresh TTL must be capped at 120s");
+        assert!(total <= Cache::CACHE_TTL_CAP, "fresh + lazy must be capped at 120s");
+        assert_eq!(fresh, Cache::CACHE_TTL_CAP, "fresh TTL clamped to the full cap");
+        assert_eq!(total, Cache::CACHE_TTL_CAP, "no lazy window beyond the cap");
     }
 
     #[test]
