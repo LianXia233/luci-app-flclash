@@ -6,10 +6,21 @@
 //! RFC 4330 client directly over UDP (no extra dependency), sets the clock
 //! once when it is clearly wrong, and then corrects drift periodically.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::net::UdpSocket;
 use tokio::process::Command;
+
+use crate::state::AppState;
+
+/// Emit through the structured ring instead of stderr: procd tags stderr as
+/// daemon.err, so a routine "no reachable NTP server" every six hours would
+/// inflate the ERROR count on the status page. `push_app_log` writes a
+/// daemon.info prefix for every level except "error" and mirrors to the WebUI.
+fn log(st: &AppState, level: &str, message: &str) {
+    crate::logring::push_app_log(st, "clock", level, message);
+}
 
 /// Seconds between 1900-01-01 (NTP) and 1970-01-01 (Unix).
 const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
@@ -19,10 +30,11 @@ const SYNC_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const QUERY_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Ignore sub-second jitter; only write the clock when it is meaningfully off.
 const MIN_OFFSET_SECS: i64 = 2;
+/// Hostname servers only: a bare IP has no DNS fallback if its NTP port is
+/// filtered, while each hostname can resolve to multiple addresses.
 const SERVERS: &[&str] = &[
     "ntp.tencent.com",
     "ntp.aliyun.com",
-    "223.5.5.5",
     "time.cloudflare.com",
 ];
 
@@ -82,13 +94,13 @@ async fn query(server: &str) -> Option<i64> {
     Some(((t2 - send_at) + (t3 - recv_at)) / 2)
 }
 
-async fn sync_once() -> bool {
+async fn sync_once(st: &AppState) -> bool {
     for server in SERVERS {
         let Some(offset) = query(server).await else {
             continue;
         };
         if offset.abs() < MIN_OFFSET_SECS {
-            eprintln!("[flclash timesync] {} clock already synced (offset {}s)", server, offset);
+            log(st, "info", &format!("{} 时钟已同步（偏差 {}s）", server, offset));
             return true;
         }
         let target = unix_secs() + offset;
@@ -99,35 +111,29 @@ async fn sync_once() -> bool {
             .await;
         match result {
             Ok(status) if status.success() => {
-                eprintln!(
-                    "[flclash timesync] clock set from {} (offset {}s)",
-                    server, offset
-                );
+                log(st, "info", &format!("时钟已从 {} 校准（偏差 {}s）", server, offset));
                 return true;
             }
-            Ok(status) => eprintln!(
-                "[flclash timesync] date -s failed for {}: {}",
-                server, status
-            ),
-            Err(err) => eprintln!("[flclash timesync] date -s failed for {}: {}", server, err),
+            Ok(status) => log(st, "warn", &format!("{} 时钟写入失败: {}", server, status)),
+            Err(err) => log(st, "warn", &format!("{} 时钟写入失败: {}", server, err)),
         }
     }
-    eprintln!("[flclash timesync] no reachable NTP server");
+    log(st, "warn", "没有可达的 NTP 服务器（系统时钟由 sysntpd 维护）");
     false
 }
 
 /// Start the sync loop. An obviously wrong clock is fixed immediately; later
 /// passes only run on a long interval so a reachable server can correct drift
 /// without competing with `sysntpd` for clock writes.
-pub fn spawn() {
+pub fn spawn(st: Arc<AppState>) {
     tokio::spawn(async move {
         if needs_sync() {
-            eprintln!("[flclash timesync] system clock is not sane, syncing now");
-            let _ = sync_once().await;
+            log(&st, "warn", "系统时钟异常，正在校时");
+            let _ = sync_once(&st).await;
         }
         loop {
             tokio::time::sleep(SYNC_INTERVAL).await;
-            let _ = sync_once().await;
+            let _ = sync_once(&st).await;
         }
     });
 }
@@ -135,6 +141,20 @@ pub fn spawn() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servers_are_all_hostnames() {
+        assert_eq!(SERVERS.len(), 3);
+        for server in SERVERS {
+            assert!(
+                server.parse::<std::net::IpAddr>().is_err(),
+                "NTP server must be a hostname so DNS can return multiple addresses"
+            );
+        }
+        assert!(SERVERS.contains(&"ntp.tencent.com"));
+        assert!(SERVERS.contains(&"ntp.aliyun.com"));
+        assert!(SERVERS.contains(&"time.cloudflare.com"));
+    }
 
     #[test]
     fn request_is_mode_4_client_with_ntp_timestamp() {
