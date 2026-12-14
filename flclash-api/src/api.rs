@@ -19,6 +19,20 @@ use crate::ctrl::{core_reachable, ctrl_json, ctrl_req, CtrlReply};
 use crate::profiles;
 use crate::state::{core_pid, core_uptime, local_ipv4, rss_bytes, AppState};
 
+/// 手动切换 selector 前留给在途 DNS 查询的排空时长。
+///
+/// 境外上游（sing-box 配置里的 `dns-foreign-*`）的 detour 指向用户可切换的
+/// selector。切换该组时 sing-box 会重建旧出站，尚未完成的 DoH 查询被强制
+/// 关闭，内核会记一条 `dns: exchange failed ... use of closed network
+/// connection` 瞬时 ERROR。切换前短暂等待让在途查询自然收敛，再执行
+/// PUT，避免这类与节点质量无关的误报。取值覆盖典型 DoH 往返（< 300ms），
+/// 同时把切换延迟控制在半秒内。
+const DNS_SWITCH_DRAIN_MS: u64 = 400;
+
+fn dns_switch_drain() -> Duration {
+    Duration::from_millis(DNS_SWITCH_DRAIN_MS)
+}
+
 /// Controller request wrappers bound to the app state (timeout defaults).
 async fn req(st: &AppState, method: &str, path: &str) -> Result<CtrlReply, String> {
     ctrl_req(
@@ -1593,6 +1607,10 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
         Ok(value) => value,
         Err(err) => return fail_json(StatusCode::CONFLICT, &err),
     };
+    // 境外 DoH 上游的 detour 指向本 selector。先给在途查询一个排空窗口，
+    // 避免在节点切换重建出站时把未完成的 DNS 交换记成 ERROR。该等待只影响
+    // 手动切换路径，不改变离线暂存或自动测速组的行为。
+    tokio::time::sleep(dns_switch_drain()).await;
     let path = format!("/proxies/{}", urlencode(&target));
     match req_body(&st, "PUT", &path, &json!({"name": name}).to_string()).await {
         Ok(reply) if reply.status < 400 => {
@@ -3328,6 +3346,19 @@ mod mirror_tests {
         ] {
             assert!(validate_mirror(value).is_err(), "{value}");
         }
+    }
+}
+
+#[cfg(test)]
+mod switch_drain_tests {
+    use super::*;
+
+    #[test]
+    fn dns_switch_drain_covers_doh_roundtrip_without_stalling_switch() {
+        let d = dns_switch_drain();
+        assert!(d >= Duration::from_millis(250), "drain too short for DoH");
+        assert!(d <= Duration::from_millis(600), "drain stalls node switch");
+        assert_eq!(d.as_millis(), DNS_SWITCH_DRAIN_MS as u128);
     }
 }
 

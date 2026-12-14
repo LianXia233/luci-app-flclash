@@ -27,7 +27,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **原生 LuCI 应用**（Client-side MVC，五视图）：
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
-  - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。
+  - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。手动切换前留出约 400ms 的 DNS 排空窗口，让经旧节点发出的在途 DoH 查询先结束，避免出站重建时的 `use of closed network connection` 瞬时报错。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时（依次查询 ntp.tencent.com、ntp.aliyun.com、time.cloudflare.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
