@@ -39,6 +39,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **切换后出口校验与兜底**：显式切换订阅后会经 mixed 端口实测外网连通性；失败不会自动回滚（保持强制切语义），但会写入带 `profile.apply` 分类的告警并指明 `config.yaml.last-good` 手动回退路径，避免“切了却上不了网”无从排查。
 - **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/1053/1055/9098`，WebUI/API 的 WAN 开关独立控制。
 - **`sysupgrade` 保留**：订阅、mixin、`api.secret`、UCI 与 Geo 规则集跨升级保留。
+- **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。
 
 ## 快速开始
 

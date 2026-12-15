@@ -949,21 +949,39 @@ fn ensure_cn_bypass_rules(root: &mut serde_json::Map<String, Value>) {
         return;
     };
     let cn = "GEOSITE,cn,DIRECT";
-    if rules.first().and_then(|v| v.as_str()) != Some(cn) {
-        rules.retain(|r| r.as_str() != Some(cn));
-        rules.insert(0, Value::String(cn.into()));
-    }
+    // Explicit domain matches are more specific than a geosite category: a
+    // user mixin (or a subscription) saying `DOMAIN-SUFFIX,x.example,Proxy`
+    // must win over the CN bypass, otherwise the bypass pinned at index 0
+    // makes any hand-written override unreachable. Keep those rules in their
+    // original relative order, lift them ahead of every bypass, then put the
+    // CN bypass back. Broad GEOIP/GEOSITE and MATCH rules stay behind it, so
+    // an over-broad subscription rule still cannot swallow domestic traffic.
+    let (explicit, rest): (Vec<Value>, Vec<Value>) = rules.drain(..).partition(|rule| {
+        rule.as_str().is_some_and(|text| {
+            ["DOMAIN,", "DOMAIN-SUFFIX,", "DOMAIN-KEYWORD,", "DOMAIN-REGEX,", "DOMAIN-SET,"]
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+        })
+    });
+    let insert_at = explicit.len();
+    *rules = explicit;
+    rules.push(Value::String(cn.into()));
+    rules.extend(rest.into_iter().filter(|r| r.as_str() != Some(cn)));
+
+    // The IP-layer bypasses follow the domain bypass immediately.
+    let mut at = (insert_at + 1).min(rules.len());
     if !rules
         .iter()
         .any(|r| r.as_str().map(|s| s.starts_with("GEOIP,CN,")).unwrap_or(false))
     {
-        rules.insert(1.min(rules.len()), Value::String("GEOIP,CN,DIRECT,no-resolve".into()));
+        rules.insert(at, Value::String("GEOIP,CN,DIRECT,no-resolve".into()));
+        at += 1;
     }
     if !rules
         .iter()
         .any(|r| r.as_str().map(|s| s.starts_with("GEOIP,PRIVATE,")).unwrap_or(false))
     {
-        rules.insert(1.min(rules.len()), Value::String("GEOIP,PRIVATE,DIRECT,no-resolve".into()));
+        rules.insert(at.min(rules.len()), Value::String("GEOIP,PRIVATE,DIRECT,no-resolve".into()));
     }
 }
 
@@ -1983,6 +2001,35 @@ rules:
         assert!(doc["dns"]["nameserver-policy"]["geosite:geolocation-!cn"].is_array());
         assert_eq!(doc["rules"][0], "GEOSITE,cn,DIRECT");
         assert_eq!(doc["rules"].as_array().unwrap().last().unwrap(), "MATCH,节点选择");
+    }
+
+    #[test]
+    fn invariants_keep_explicit_domain_rules_before_cn_bypass() {
+        let out = enforce_invariants(
+            "proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [A]\nproxies:\n  - name: A\n    type: ss\nrules:\n  - GEOSITE,cn,DIRECT\n  - GEOIP,PRIVATE,DIRECT,no-resolve\n  - DOMAIN-SUFFIX,googlevideo.com,节点选择\n  - DOMAIN,connectivitycheck.gstatic.com,节点选择\n  - GEOSITE,google,节点选择\n  - MATCH,节点选择\n",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        let rules = doc["rules"].as_array().unwrap();
+        let texts: Vec<&str> = rules.iter().filter_map(|v| v.as_str()).collect();
+        // Hand-written domain rules stay ahead of the CN bypass, so the
+        // operator can force a domain through the proxy. Broad geosite rules
+        // still fall behind it and cannot swallow domestic traffic.
+        assert_eq!(texts[0], "DOMAIN-SUFFIX,googlevideo.com,节点选择");
+        assert_eq!(texts[1], "DOMAIN,connectivitycheck.gstatic.com,节点选择");
+        assert_eq!(texts[2], "GEOSITE,cn,DIRECT");
+        assert!(texts.iter().position(|t| *t == "GEOSITE,google,节点选择").unwrap() > 2);
+        assert_eq!(texts.iter().filter(|t| **t == "GEOSITE,cn,DIRECT").count(), 1);
+    }
+
+    #[test]
+    fn invariants_keep_cn_bypass_ahead_of_broad_proxy_rules() {
+        let out = enforce_invariants(
+            "proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [A]\nproxies:\n  - name: A\n    type: ss\nrules:\n  - GEOSITE,google,节点选择\n  - MATCH,节点选择\n",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(doc["rules"][0], "GEOSITE,cn,DIRECT");
     }
 
     #[test]
