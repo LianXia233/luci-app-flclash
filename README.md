@@ -33,6 +33,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **三种接管路径统一收敛**：REDIRECT / TPROXY / TUN 由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底；其 DoH 上游按 IP、DoT 上游按 853 端口在 OUTPUT mangle 标记为核心出站，绕过本机代理接管，避免域名型 DoT 上游被重定向。
 - **DNS 缓存硬上限 2 分钟**：引擎对每条应答的新鲜 TTL 与乐观（stale）窗口合计强制钳制在 120 秒内，并对 dnsmasq 下发 `min-cache-ttl=0` / `max-cache-ttl=120` / `use-stale-cache=0`，覆盖固件默认的 1 小时陈旧缓存。CDN 返回的失效 IP 最多驻留 2 分钟即被刷新，避免上游已移除的节点仍被 `DIRECT` 出站反复拨号并刷 `i/o timeout` 报错。
+- **直连超时 IP 自动剔除**：日志跟随器解析 sing-box 的 `open connection to <ip>:<port> using outbound/direct[DIRECT]: dial tcp ... i/o timeout`（含 `no route to host` / `network is unreachable`，不含 `connection refused` 与代理拨号），把目标 IP 记入短期失效表（`dns.failed_ip_ttl`，默认 300 秒）。DNS 引擎在返回应答（直连、缓存命中、后台刷新）前，若该域名还存在健康的 A/AAAA 记录，则从 wire 报文里移除失效地址并重算各段计数（重建时解压所有名称压缩指针）；若全部地址都失效则原样返回，避免把域名解析成空应答。这样上游仍发布多个 A 记录、其中一个是坏节点时，客户端只会拿到可用地址，从源头减少反复的直连超时报错。
 - **节点地址解析**：订阅自带的 `proxy-server-nameserver` 只用于解析**当前订阅**的节点域名，直连、不经代理，避免“解析节点依赖节点”的循环；端点主机名由国内 DNS 引导。订阅未提供时使用国内/直连 DNS 兜底，且绝不借用其它订阅的解析器或缓存。
 - **连通性诊断增强**：节点卡片显示解析出的地址族（IPv4/IPv6）与主机地址；`ipv6-prefer` 订阅被解析成 IPv6 字面量且该节点超时时，卡片直接提示“IPv6 出口?”，而不是笼统的“超时”。环境体检新增 `ipv6_egress` 探测（只读访问公共 IPv6 anycast），出口不通时给出与 ipv6-prefer 节点的关系说明。日志按 `dial-ipv6 / dial-ipv4 / dns-ipv6 / dns / node-error` 分类，日志页可按类型过滤。
 - **切换后出口校验与兜底**：显式切换订阅后会经 mixed 端口实测外网连通性；失败不会自动回滚（保持强制切语义），但会写入带 `profile.apply` 分类的告警并指明 `config.yaml.last-good` 手动回退路径，避免“切了却上不了网”无从排查。
@@ -166,6 +167,7 @@ opkg install ./luci-app-flclash_*.ipk
 | `dns.rule_update_hours` | `12` | 在线 DNS 规则自动更新间隔（小时） |
 | `dns.cache_size` | `20000` | 缓存条数 |
 | `dns.cache_lazy_ttl` | `120` | 乐观缓存时长（秒），硬上限 120；新应答 TTL 与陈旧窗口合计不超过 2 分钟，避免失效 CDN IP 长期驻留导致 `DIRECT` 拨号超时 |
+| `dns.failed_ip_ttl` | `300` | 直连超时 IP 过滤时长（秒，上限 3600，0 关闭）：sing-box 记录 `outbound/direct` 拨号超时后，引擎在同域名还有健康 A/AAAA 记录时剔除该失效地址，避免多 A 记录域名被反复拨到坏节点 |
 | `dns.block_qtypes` | `1` | 屏蔽非主流/冗余查询类型 |
 | `dns.block_aaaa` | `0` | 屏蔽 AAAA 记录 |
 | `dns.block_ads` | `0` | 广告规则源开关 |

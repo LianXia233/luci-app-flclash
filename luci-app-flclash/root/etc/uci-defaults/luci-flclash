@@ -92,6 +92,9 @@ uci -q get flclash.dns.cache_lazy_ttl >/dev/null 2>&1 || uci set flclash.dns.cac
 # Cap any pre-existing oversized value from older builds at 120s. Keeping a
 # week-long stale window pins dead CDN A records and causes direct-dial timeouts.
 [ "$(uci -q get flclash.dns.cache_lazy_ttl)" -gt 120 ] 2>/dev/null && uci set flclash.dns.cache_lazy_ttl='120'
+# Failed direct-dial IP filter: drop an address from multi-A answers for this
+# long after sing-box logs an i/o timeout dialling it directly (0 disables).
+uci -q get flclash.dns.failed_ip_ttl >/dev/null 2>&1 || uci set flclash.dns.failed_ip_ttl='300'
 uci -q get flclash.dns.concurrent >/dev/null 2>&1 || uci set flclash.dns.concurrent='2'
 uci -q get flclash.dns.timeout_ms >/dev/null 2>&1 || uci set flclash.dns.timeout_ms='1800'
 uci -q get flclash.dns.learn_ttl >/dev/null 2>&1 || uci set flclash.dns.learn_ttl='259200'

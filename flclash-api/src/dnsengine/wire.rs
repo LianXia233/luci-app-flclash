@@ -14,11 +14,15 @@ pub const RCODE_NXDOMAIN: u8 = 3;
 pub const RCODE_REFUSED: u8 = 5;
 
 pub const TYPE_A: u16 = 1;
+pub const TYPE_NS: u16 = 2;
 pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_SOA: u16 = 6;
 pub const TYPE_PTR: u16 = 12;
+pub const TYPE_MX: u16 = 15;
 pub const TYPE_AAAA: u16 = 28;
+pub const TYPE_SRV: u16 = 33;
 pub const TYPE_OPT: u16 = 41;
+pub const TYPE_SVCB: u16 = 64;
 pub const TYPE_HTTPS: u16 = 65;
 
 const FLAG_QR: u16 = 0x8000;
@@ -395,6 +399,196 @@ pub fn with_ecs(packet: &[u8], client: IpAddr, prefix: u8) -> Option<Vec<u8>> {
     Some(out)
 }
 
+struct RawRecord<'a> {
+    section: usize,
+    name: String,
+    rtype: u16,
+    rclass: u16,
+    ttl: u32,
+    rdata: &'a [u8],
+    rdata_offset: usize,
+}
+
+fn parse_records(packet: &[u8]) -> Option<(usize, Vec<RawRecord<'_>>)> {
+    if packet.len() < 12 {
+        return None;
+    }
+    let qdcount = be16(packet, 4)? as usize;
+    let counts = [
+        be16(packet, 6)? as usize,
+        be16(packet, 8)? as usize,
+        be16(packet, 10)? as usize,
+    ];
+    let mut offset = 12usize;
+    for _ in 0..qdcount {
+        let (_, next) = read_name(packet, offset)?;
+        offset = next.checked_add(4)?;
+        if offset > packet.len() {
+            return None;
+        }
+    }
+    let question_end = offset;
+    let mut records = Vec::with_capacity(counts.iter().sum());
+    for (section, count) in counts.iter().enumerate() {
+        for _ in 0..*count {
+            let (name, next) = read_name(packet, offset)?;
+            offset = next;
+            let rtype = be16(packet, offset)?;
+            let rclass = be16(packet, offset + 2)?;
+            let ttl = be32(packet, offset + 4)?;
+            let rdlen = be16(packet, offset + 8)? as usize;
+            let rdata_offset = offset.checked_add(10)?;
+            let rdata_end = rdata_offset.checked_add(rdlen)?;
+            let rdata = packet.get(rdata_offset..rdata_end)?;
+            records.push(RawRecord {
+                section,
+                name,
+                rtype,
+                rclass,
+                ttl,
+                rdata,
+                rdata_offset,
+            });
+            offset = rdata_end;
+        }
+    }
+    Some((question_end, records))
+}
+
+fn record_address(record: &RawRecord<'_>) -> Option<IpAddr> {
+    match record.rtype {
+        TYPE_A if record.rdata.len() == 4 => Some(IpAddr::V4(Ipv4Addr::new(
+            record.rdata[0],
+            record.rdata[1],
+            record.rdata[2],
+            record.rdata[3],
+        ))),
+        TYPE_AAAA if record.rdata.len() == 16 => {
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(record.rdata);
+            Some(IpAddr::V6(Ipv6Addr::from(octets)))
+        }
+        _ => None,
+    }
+}
+
+/// Writes a domain name uncompressed. Rebuilt packets contain no compression
+/// pointers at all, so dropping a record can never leave a dangling offset.
+fn write_name(out: &mut Vec<u8>, name: &str) {
+    for label in name.split('.').filter(|label| !label.is_empty()) {
+        if label.len() > 63 {
+            continue;
+        }
+        out.push(label.len() as u8);
+        out.extend_from_slice(label.as_bytes());
+    }
+    out.push(0);
+}
+
+/// Re-encodes rdata with any embedded name decompressed, so previously
+/// compressed pointers into the original packet become plain labels.
+fn expand_rdata(packet: &[u8], record: &RawRecord<'_>) -> Vec<u8> {
+    let start = record.rdata_offset;
+    let end = start + record.rdata.len();
+    let tail = |from: usize| -> Vec<u8> { packet[from.min(end)..end].to_vec() };
+    let quoted = |packet: &[u8], at: usize| -> Option<(String, usize)> {
+        let (name, next) = read_name(packet, at)?;
+        (next <= end).then_some((name, next))
+    };
+    let prefixed = |prefix: usize| -> Option<Vec<u8>> {
+        if record.rdata.len() <= prefix {
+            return None;
+        }
+        let (name, next) = quoted(packet, start + prefix)?;
+        let mut out = record.rdata[..prefix].to_vec();
+        write_name(&mut out, &name);
+        out.extend_from_slice(&tail(next));
+        Some(out)
+    };
+    let expanded = match record.rtype {
+        TYPE_NS | TYPE_PTR | TYPE_CNAME => {
+            quoted(packet, start).map(|(name, next)| {
+                let mut out = Vec::new();
+                write_name(&mut out, &name);
+                out.extend_from_slice(&tail(next));
+                out
+            })
+        }
+        TYPE_MX => prefixed(2),
+        TYPE_SRV => prefixed(6),
+        TYPE_SVCB | TYPE_HTTPS => prefixed(2),
+        TYPE_SOA => {
+            if let Some((mname, next)) = quoted(packet, start) {
+                if let Some((rname, next2)) = quoted(packet, next) {
+                    let mut out = Vec::new();
+                    write_name(&mut out, &mname);
+                    write_name(&mut out, &rname);
+                    out.extend_from_slice(&tail(next2));
+                    Some(out)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    expanded.unwrap_or_else(|| record.rdata.to_vec())
+}
+
+/// Drops A/AAAA answer records whose address satisfies `failed`, keeping the
+/// rest of the message (CNAMEs, healthy addresses, authority/additional
+/// sections). Returns `None` when nothing changed, or when every address
+/// record would be dropped: an empty answer is worse than the original,
+/// because the client would lose its last route to the name.
+pub fn drop_failed_addresses<F: Fn(IpAddr) -> bool>(packet: &[u8], failed: F) -> Option<Vec<u8>> {
+    let (question_end, records) = parse_records(packet)?;
+    let mut kept = 0usize;
+    let mut dropped = 0usize;
+    for record in &records {
+        if record.section != 0 {
+            continue;
+        }
+        if let Some(ip) = record_address(record) {
+            if failed(ip) {
+                dropped += 1;
+            } else {
+                kept += 1;
+            }
+        }
+    }
+    if dropped == 0 || kept == 0 {
+        return None;
+    }
+    let mut out = packet[..12].to_vec();
+    out.extend_from_slice(&packet[12..question_end]);
+    let mut counts = [0u16; 3];
+    for record in &records {
+        if record.section == 0 {
+            if let Some(ip) = record_address(record) {
+                if failed(ip) {
+                    continue;
+                }
+            }
+        }
+        write_name(&mut out, &record.name);
+        out.extend_from_slice(&record.rtype.to_be_bytes());
+        out.extend_from_slice(&record.rclass.to_be_bytes());
+        out.extend_from_slice(&record.ttl.to_be_bytes());
+        let rdata = expand_rdata(packet, record);
+        out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        out.extend_from_slice(&rdata);
+        if let Some(count) = counts.get_mut(record.section) {
+            *count += 1;
+        }
+    }
+    out[6..8].copy_from_slice(&counts[0].to_be_bytes());
+    out[8..10].copy_from_slice(&counts[1].to_be_bytes());
+    out[10..12].copy_from_slice(&counts[2].to_be_bytes());
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +725,85 @@ mod tests {
         let mut packet = vec![0u8; 12];
         packet.extend_from_slice(&[0xc0, 0x0c]);
         assert!(read_name(&packet, 12).is_none());
+    }
+
+    #[test]
+    fn drops_failed_addresses_and_keeps_healthy_ones() {
+        let packet = query("multi.example", TYPE_A);
+        let answer = response(
+            &packet,
+            &[
+                (TYPE_A, &[120, 204, 207, 74]),
+                (TYPE_A, &[117, 185, 141, 218]),
+            ],
+            300,
+        );
+        let bad: IpAddr = "120.204.207.74".parse().unwrap();
+        let filtered = drop_failed_addresses(&answer, |ip| ip == bad).expect("filtered");
+        assert_eq!(filtered[6..8], [0, 1]);
+        assert_eq!(
+            answer_addresses(&filtered),
+            vec!["117.185.141.218".parse::<IpAddr>().unwrap()]
+        );
+        // Rebuilding must produce a packet the existing parsers still read.
+        let reparsed = parse_query(&filtered);
+        assert!(reparsed.is_none(), "answers are responses, not queries");
+        assert_eq!(min_ttl(&filtered), Some(300));
+        assert_eq!(answer_preview(&filtered, 4), vec!["117.185.141.218"]);
+    }
+
+    #[test]
+    fn keeps_answer_when_every_address_failed() {
+        let packet = query("onlybad.example", TYPE_A);
+        let answer = response(&packet, &[(TYPE_A, &[120, 204, 207, 74])], 300);
+        assert!(drop_failed_addresses(&answer, |_| true).is_none());
+        assert!(drop_failed_addresses(&answer, |_| false).is_none());
+    }
+
+    #[test]
+    fn rebuild_decompresses_cname_chain() {
+        // CNAME rdata pointing back at the question name (offset 12), which
+        // is the compressed shape real resolvers return for CDN aliases.
+        let packet = query("cdn.example", TYPE_A);
+        let parsed = parse_query(&packet).unwrap();
+        let mut answer = packet[..parsed.question_end].to_vec();
+        answer[2] = 0x81;
+        answer[3] = 0x80;
+        answer[6..8].copy_from_slice(&2u16.to_be_bytes());
+        // CNAME answer: pointer to qname, rdata pointer to "alias" name bytes
+        let alias = b"\x05alias\x07example\x00";
+        let alias_offset = parsed.question_end + 12;
+        answer.extend_from_slice(&[0xc0, 0x0c]);
+        answer.extend_from_slice(&TYPE_CNAME.to_be_bytes());
+        answer.extend_from_slice(&1u16.to_be_bytes());
+        answer.extend_from_slice(&60u32.to_be_bytes());
+        answer.extend_from_slice(&(alias.len() as u16).to_be_bytes());
+        answer.extend_from_slice(alias);
+        answer.extend_from_slice(&[0xc0, alias_offset as u8]);
+        answer.extend_from_slice(&TYPE_A.to_be_bytes());
+        answer.extend_from_slice(&1u16.to_be_bytes());
+        answer.extend_from_slice(&60u32.to_be_bytes());
+        answer.extend_from_slice(&4u16.to_be_bytes());
+        answer.extend_from_slice(&[1, 2, 3, 4]);
+
+        let filtered = drop_failed_addresses(&answer, |_| true);
+        assert!(filtered.is_none(), "sole A record must stay");
+
+        // Now add a second, healthy A record; the bad one goes away and the
+        // CNAME must remain readable without any compression pointer.
+        answer[6..8].copy_from_slice(&3u16.to_be_bytes());
+        answer.extend_from_slice(&[0xc0, alias_offset as u8]);
+        answer.extend_from_slice(&TYPE_A.to_be_bytes());
+        answer.extend_from_slice(&1u16.to_be_bytes());
+        answer.extend_from_slice(&60u32.to_be_bytes());
+        answer.extend_from_slice(&4u16.to_be_bytes());
+        answer.extend_from_slice(&[5, 6, 7, 8]);
+        let dead: IpAddr = "1.2.3.4".parse().unwrap();
+        let filtered = drop_failed_addresses(&answer, |ip| ip == dead).unwrap();
+        assert_eq!(filtered[6..8], [0, 2]);
+        assert_eq!(
+            answer_preview(&filtered, 4),
+            vec!["CNAME alias.example", "5.6.7.8"]
+        );
     }
 }

@@ -15,6 +15,7 @@
 
 mod audit;
 mod cache;
+mod failures;
 mod matcher;
 mod rules;
 pub mod upstream;
@@ -44,6 +45,9 @@ use upstream::Group;
 const DEFAULT_LISTEN_PORT: u16 = 1055;
 const DEFAULT_CORE_PORT: u16 = 1053;
 const DEFAULT_MIXED_PORT: u16 = 7892;
+/// Upper bound for `dns.failed_ip_ttl`: a transient direct-dial timeout must
+/// not hide an address for longer than an hour.
+const FAILED_IP_TTL_MAX_SECS: u64 = 3600;
 
 /// Configuration snapshot. A new snapshot is built from UCI every two seconds
 /// and applied only when its signature changes.
@@ -75,6 +79,9 @@ pub struct Settings {
     pub ecs: Option<(IpAddr, u8)>,
     pub cache_size: usize,
     pub cache_lazy_secs: u64,
+    /// How long a directly-dialled address that timed out stays filtered out
+    /// of multi-address answers (0 disables the filter).
+    pub failed_ip_ttl_secs: u64,
     pub concurrent: usize,
     pub timeout_ms: u64,
     pub learn_ttl_secs: u64,
@@ -123,6 +130,7 @@ impl Default for Settings {
             // Capped at 2 minutes: stale CDN A records must not outlive the
             // cache window, otherwise a dead node keeps getting dialled.
             cache_lazy_secs: 120,
+            failed_ip_ttl_secs: 300,
             concurrent: 2,
             timeout_ms: 1_800,
             learn_ttl_secs: 259_200,
@@ -214,6 +222,11 @@ impl Settings {
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(settings.cache_lazy_secs)
             .min(Cache::CACHE_TTL_CAP.as_secs());
+        settings.failed_ip_ttl_secs = flclash
+            .get("dns", "failed_ip_ttl")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(settings.failed_ip_ttl_secs)
+            .min(FAILED_IP_TTL_MAX_SECS);
         settings.concurrent = flclash
             .get("dns", "concurrent")
             .and_then(|value| value.trim().parse::<usize>().ok())
@@ -326,6 +339,7 @@ impl Settings {
         self.ecs.hash(&mut hasher);
         self.cache_size.hash(&mut hasher);
         self.cache_lazy_secs.hash(&mut hasher);
+        self.failed_ip_ttl_secs.hash(&mut hasher);
         self.concurrent.hash(&mut hasher);
         self.timeout_ms.hash(&mut hasher);
         self.learn_ttl_secs.hash(&mut hasher);
@@ -743,6 +757,19 @@ pub fn engine() -> Option<Arc<Engine>> {
     ENGINE.get().cloned()
 }
 
+/// Feeds one core log payload into the failed-direct-IP registry. Returns the
+/// recorded address so the log view can tag the line. No-op while the filter
+/// is disabled (`dns.failed_ip_ttl = 0`) or before the engine starts.
+pub fn note_core_log(payload: &str) -> Option<IpAddr> {
+    let engine = engine()?;
+    if engine.failed_ip_ttl() == 0 {
+        return None;
+    }
+    let ip = failures::parse_direct_timeout(payload)?;
+    failures::record(ip, now_secs());
+    Some(ip)
+}
+
 /// Starts the engine and its supervisor. Safe to call once at process start.
 pub fn spawn(state: Arc<crate::state::AppState>) {
     let settings = Settings::load();
@@ -1156,7 +1183,8 @@ impl Engine {
                 group: group_id,
             };
             match self.cache.lookup(&key) {
-                Lookup::Fresh(mut reply) => {
+                Lookup::Fresh(reply) => {
+                    let mut reply = self.filter_failed_ips(reply, &settings);
                     if reply.len() >= 2 {
                         wire::set_id(&mut reply, query.id);
                         return Some(self.finish(
@@ -1179,7 +1207,7 @@ impl Engine {
                         ));
                     }
                 }
-                Lookup::Stale(mut reply) => {
+                Lookup::Stale(reply) => {
                     self.schedule_refresh(
                         name.clone(),
                         qtype,
@@ -1187,6 +1215,7 @@ impl Engine {
                         group_id,
                         wire_bytes.to_vec(),
                     );
+                    let mut reply = self.filter_failed_ips(reply, &settings);
                     if reply.len() >= 2 {
                         wire::set_id(&mut reply, query.id);
                         return Some(self.finish(
@@ -1242,7 +1271,8 @@ impl Engine {
         };
 
         match result {
-            Ok((mut reply, upstream_tag)) => {
+            Ok((reply, upstream_tag)) => {
+                let mut reply = self.filter_failed_ips(reply, &settings);
                 if reply.len() >= 2 {
                     wire::set_id(&mut reply, query.id);
                 }
@@ -1468,6 +1498,7 @@ impl Engine {
                 )
                 .await;
             if let Ok((reply, _tag)) = result {
+                let reply = engine.filter_failed_ips(reply, &settings);
                 if reply.len() >= 4 && (reply[2] & 0x02) == 0 {
                     engine.cache.store(
                         CacheKey {
@@ -1626,6 +1657,7 @@ impl Engine {
                 "ecs": settings.ecs.map(|(ip, prefix)| format!("{ip}/{prefix}")),
                 "cache_size": settings.cache_size,
                 "cache_lazy_ttl": settings.cache_lazy_secs,
+                "failed_ip_ttl": settings.failed_ip_ttl_secs,
                 "concurrent": settings.concurrent,
                 "timeout_ms": settings.timeout_ms,
                 "learn_ttl": settings.learn_ttl_secs,
@@ -1634,6 +1666,10 @@ impl Engine {
             },
             "cache": self.cache.snapshot(),
             "audit": self.audit.snapshot(),
+            "failed_direct_ips": failures::snapshot(now_secs(), settings.failed_ip_ttl_secs)
+                .into_iter()
+                .map(|(ip, age_seconds)| json!({"ip": ip, "age_seconds": age_seconds}))
+                .collect::<Vec<_>>(),
             "domestic": domestic.snapshot(),
             "foreign": foreign.snapshot(),
             "rules": rules.counts(),
@@ -1655,7 +1691,25 @@ impl Engine {
     pub fn flush(&self) {
         self.cache.flush();
         self.audit.clear();
+        failures::clear();
         hup_dnsmasq();
+    }
+
+    /// Seconds a timed-out direct address stays filtered out (0 = disabled).
+    pub fn failed_ip_ttl(&self) -> u64 {
+        self.settings
+            .read()
+            .map(|settings| settings.failed_ip_ttl_secs)
+            .unwrap_or(0)
+    }
+
+    /// Filters addresses that recently timed out directly out of an answer,
+    /// but only when at least one healthy address remains (`None` otherwise).
+    fn filter_failed_ips(&self, reply: Vec<u8>, settings: &Settings) -> Vec<u8> {
+        match failures::filter_reply(&reply, now_secs(), settings.failed_ip_ttl_secs) {
+            Some(filtered) => filtered,
+            None => reply,
+        }
     }
 
     pub fn update_rules(self: &Arc<Self>) {
@@ -1779,6 +1833,17 @@ impl Engine {
                     let value = value
                         .as_u64()
                         .ok_or_else(|| format!("{key} must be a number"))?;
+                    sets.push((key.clone(), value.to_string()));
+                }
+                "failed_ip_ttl" => {
+                    let value = value
+                        .as_u64()
+                        .ok_or_else(|| format!("{key} must be a number"))?;
+                    if value > FAILED_IP_TTL_MAX_SECS {
+                        return Err(format!(
+                            "failed_ip_ttl must be <= {FAILED_IP_TTL_MAX_SECS} seconds"
+                        ));
+                    }
                     sets.push((key.clone(), value.to_string()));
                 }
                 "concurrent" => {
