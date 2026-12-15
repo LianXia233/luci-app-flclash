@@ -758,16 +758,24 @@ pub fn engine() -> Option<Arc<Engine>> {
 }
 
 /// Feeds one core log payload into the failed-direct-IP registry. Returns the
-/// recorded address so the log view can tag the line. No-op while the filter
-/// is disabled (`dns.failed_ip_ttl = 0`) or before the engine starts.
-pub fn note_core_log(payload: &str) -> Option<IpAddr> {
-    let engine = engine()?;
+/// recorded addresses so callers can tell what was learned. No-op while the
+/// filter is disabled (`dns.failed_ip_ttl = 0`) or before the engine starts.
+pub fn note_core_log(payload: &str) -> Vec<IpAddr> {
+    let Some(engine) = engine() else {
+        return Vec::new();
+    };
     if engine.failed_ip_ttl() == 0 {
-        return None;
+        return Vec::new();
     }
-    let ip = failures::parse_direct_timeout(payload)?;
-    failures::record(ip, now_secs());
-    Some(ip)
+    let ips = failures::parse_direct_timeouts(payload);
+    if ips.is_empty() {
+        return ips;
+    }
+    let now = now_secs();
+    for ip in &ips {
+        failures::record(*ip, now);
+    }
+    ips
 }
 
 /// Starts the engine and its supervisor. Safe to call once at process start.

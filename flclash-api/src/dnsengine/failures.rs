@@ -30,29 +30,73 @@ fn registry() -> &'static Mutex<HashMap<IpAddr, i64>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Extracts the destination IP from a sing-box DIRECT dial-timeout log line.
-/// Returns `None` for any other line (including proxy dials and refused
-/// connections, which do not prove the address is unreachable).
-pub fn parse_direct_timeout(payload: &str) -> Option<IpAddr> {
+const FAILURE_MARKERS: [&str; 3] = ["i/o timeout", "no route to host", "network is unreachable"];
+
+/// Splits a `dial tcp <target>:<port>: <error>` segment into the target IP and
+/// the error text.
+fn dial_target(segment: &str) -> Option<(IpAddr, &str)> {
+    let rest = segment.trim_start();
+    let (host, tail) = if let Some(stripped) = rest.strip_prefix('[') {
+        let end = stripped.find(']')?;
+        (&stripped[..end], stripped.get(end + 1..)?)
+    } else {
+        let colon = rest.find(':')?;
+        (&rest[..colon], &rest[colon..])
+    };
+    let tail = tail.strip_prefix(':')?;
+    let digits = tail
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(tail.len());
+    if digits == 0 {
+        return None;
+    }
+    let error = tail[digits..].strip_prefix(':')?;
+    Some((host.parse::<IpAddr>().ok()?, error))
+}
+
+/// Extracts every destination IP that timed out (or was unreachable) on a
+/// DIRECT dial. Handles both shapes sing-box emits:
+///   ... open connection to 1.2.3.4:80 using outbound/direct[DIRECT]: dial tcp 1.2.3.4:80: i/o timeout
+///   ... open connection to host.example:443 using outbound/direct[DIRECT]: (dial tcp 1.2.3.4:443: i/o timeout | dial tcp 5.6.7.8:443: i/o timeout)
+/// A `connection refused` result means the host answered; proxy outbound
+/// dials target proxy nodes, so neither yields an address here.
+pub fn parse_direct_timeouts(payload: &str) -> Vec<IpAddr> {
     let lower = payload.to_ascii_lowercase();
     if !lower.contains("open connection to ") || !lower.contains("outbound/direct") {
-        return None;
+        return Vec::new();
     }
-    if !(lower.contains("i/o timeout")
-        || lower.contains("no route to host")
-        || lower.contains("network is unreachable"))
-    {
-        return None;
+    let mut out: Vec<IpAddr> = Vec::new();
+    let mut rest = lower.as_str();
+    while let Some(position) = rest.find("dial tcp ") {
+        let segment = &rest[position + "dial tcp ".len()..];
+        let end = segment.find(" | dial tcp ").unwrap_or(segment.len());
+        if let Some((ip, error)) = dial_target(&segment[..end]) {
+            let unreachable = !error.contains("connection refused")
+                && FAILURE_MARKERS.iter().any(|marker| error.contains(marker));
+            if unreachable && !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+        rest = &segment[end..];
     }
-    let start = lower.find("open connection to ")? + "open connection to ".len();
-    let rest = payload.get(start..)?;
-    let target = rest.split_whitespace().next()?;
-    let host = if let Some(stripped) = target.strip_prefix('[') {
-        stripped.split(']').next()?
-    } else {
-        target.rsplit_once(':')?.0
-    };
-    host.parse::<IpAddr>().ok()
+    if out.is_empty() && FAILURE_MARKERS.iter().any(|marker| lower.contains(marker)) {
+        // Fallback for a line whose error carries no `dial tcp <ip>` segment.
+        if let Some(start) = lower.find("open connection to ") {
+            let target = lower[start + "open connection to ".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            let host = if let Some(stripped) = target.strip_prefix('[') {
+                stripped.split(']').next().unwrap_or("")
+            } else {
+                target.rsplit_once(':').map(|(h, _)| h).unwrap_or("")
+            };
+            if let Ok(ip) = host.parse::<IpAddr>() {
+                out.push(ip);
+            }
+        }
+    }
+    out
 }
 
 /// Records a failed direct dial at `now` (unix seconds).
@@ -122,20 +166,35 @@ mod tests {
     fn parses_direct_timeout_lines_only() {
         let direct = "connection: open connection to 120.204.207.74:80 using outbound/direct[DIRECT]: dial tcp 120.204.207.74:80: i/o timeout";
         assert_eq!(
-            parse_direct_timeout(direct),
-            Some("120.204.207.74".parse().unwrap())
+            parse_direct_timeouts(direct),
+            vec!["120.204.207.74".parse::<IpAddr>().unwrap()]
         );
         let v6 = "connection: open connection to [2406:da00::1]:443 using outbound/direct[DIRECT]: dial tcp [2406:da00::1]:443: i/o timeout";
         assert_eq!(
-            parse_direct_timeout(v6),
-            Some("2406:da00::1".parse().unwrap())
+            parse_direct_timeouts(v6),
+            vec!["2406:da00::1".parse::<IpAddr>().unwrap()]
+        );
+        // Domain-form dial: every address attempt is reported inside the
+        // parenthesised, pipe-separated error list.
+        let dual = "connection: open connection to ied-tqos-tgp.qq.com:443 using outbound/direct[DIRECT]: (dial tcp 117.185.141.218:443: i/o timeout | dial tcp 120.204.207.74:443: i/o timeout)";
+        assert_eq!(
+            parse_direct_timeouts(dual),
+            vec![
+                "117.185.141.218".parse::<IpAddr>().unwrap(),
+                "120.204.207.74".parse::<IpAddr>().unwrap()
+            ]
+        );
+        let mixed = "connection: open connection to host.example:443 using outbound/direct[DIRECT]: (dial tcp 1.2.3.4:443: i/o timeout | dial tcp 5.6.7.8:443: connect: connection refused)";
+        assert_eq!(
+            parse_direct_timeouts(mixed),
+            vec!["1.2.3.4".parse::<IpAddr>().unwrap()]
         );
         // Refused means the host answered; not an unreachable address.
         let refused = "connection: open connection to 120.204.207.74:80 using outbound/direct[DIRECT]: dial tcp 120.204.207.74:80: connect: connection refused";
-        assert_eq!(parse_direct_timeout(refused), None);
+        assert!(parse_direct_timeouts(refused).is_empty());
         // A proxy dial pointing at a node must never blacklist the node IP.
         let proxied = "connection: open connection to 1.2.3.4:443 using outbound/vmess[n1]: dial tcp 5.6.7.8:443: i/o timeout";
-        assert_eq!(parse_direct_timeout(proxied), None);
+        assert!(parse_direct_timeouts(proxied).is_empty());
     }
 
     fn reply_with_two_a() -> Vec<u8> {
