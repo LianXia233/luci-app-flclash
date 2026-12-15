@@ -613,10 +613,21 @@ function takeover_state(hint) {
 	return nft_table_present('inet flclash') ? ((hint == 'off' || hint == '') ? 'on' : hint) : 'off';
 }
 
+/* Legacy configs may carry a Clash routing mode ('rule'/'global'/'direct')
+ * in proxy.mode, which is really the takeover mode. The Rust bridge already
+ * tolerates that by falling back to 'redirect' when proxy.enabled is set.
+ * Mirror that here so the status page never reports "off" for a live proxy. */
+function effective_proxy_mode(ctx) {
+	let mode = uci_get(ctx, 'proxy', 'mode');
+	if (index(PROXY_MODES, mode) < 0)
+		mode = uci_get(ctx, 'proxy', 'enabled') == '1' ? 'redirect' : 'off';
+	return mode;
+}
+
 function health_snapshot() {
 	const env = preflight_env();
 	const ctx = uci_cursor();
-	const proxy_mode = uci_get(ctx, 'proxy', 'mode') || 'off';
+	const proxy_mode = effective_proxy_mode(ctx);
 	return {
 		modules: {
 			nft_nat: env.KMOD_NFT_NAT == '1',
@@ -686,9 +697,7 @@ const methods = {
 			const procs = proc_scan();
 			const status = api_status();
 			const state = read_line('/tmp/flclash-proxy.state') || 'off';
-			let proxy_mode = uci_get(ctx, 'proxy', 'mode');
-			if (index(PROXY_MODES, proxy_mode) < 0)
-				proxy_mode = 'off';
+			const proxy_mode = effective_proxy_mode(ctx);
 			return {
 				running: procs.core,
 				enabled: service_enabled(),
@@ -999,7 +1008,7 @@ const methods = {
 				clash_api_port: int(uci_get(ctx, 'main', 'clash_api_port')) || 9097,
 				webui_port: parse_listen_port(uci_get(ctx, 'api', 'listen'), 9098),
 				running: procs.core,
-				proxy_mode: uci_get(ctx, 'proxy', 'mode') || 'off',
+				proxy_mode: effective_proxy_mode(ctx),
 				takeover: takeover_state(read_line('/tmp/flclash-proxy.state')),
 				read_only: true
 			};
