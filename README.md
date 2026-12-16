@@ -26,7 +26,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **HTML5 WebUI**（`:9098/flclash/`，与 LuCI 共享同一后端）：主导航包含 **仪表盘 / 代理 / 配置 / 连接 / 工具**，工具页内含 **DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制** 子视图。
 - **原生 LuCI 应用**（Client-side MVC，五视图）：
   - **客户端设置**：总开关、手动指定节点、运行模式（rule / global / direct）、透明代理模式（off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
-  - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 原生配置；导入是离线转换。
+  - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。手动切换前留出约 400ms 的 DNS 排空窗口，让经旧节点发出的在途 DoH 查询先结束，避免出站重建时的 `use of closed network connection` 瞬时报错。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时（依次查询 ntp.tencent.com、ntp.aliyun.com、time.cloudflare.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `redirect` 显示，不会把运行中的代理误报为关闭。
@@ -39,7 +39,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **切换后出口校验与兜底**：显式切换订阅后会经 mixed 端口实测外网连通性；失败不会自动回滚（保持强制切语义），但会写入带 `profile.apply` 分类的告警并指明 `config.yaml.last-good` 手动回退路径，避免“切了却上不了网”无从排查。
 - **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/1053/1055/9098`，WebUI/API 的 WAN 开关独立控制。
 - **`sysupgrade` 保留**：订阅、mixin、`api.secret`、UCI 与 Geo 规则集跨升级保留。
-- **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。
+- **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。全局 mixin 中引用当前订阅不存在策略组的规则，会在**应用该订阅时**明确报错并给出提示，但不会再阻断其他未启用订阅的后台更新、导入和离线缓存生成。
+- **诊断包脱敏**：公共 DNS 地址保持可读；机场私有 DNS、节点 `server` 域名/IP、订阅与节点链接会按上下文脱敏，并清理 URL userinfo、查询凭据以及路径中的 UUID/长 token。已识别的机场主机会在后续日志中一并替换，避免同一域名或 IP 从连接日志再次泄露。
 
 ## 快速开始
 
