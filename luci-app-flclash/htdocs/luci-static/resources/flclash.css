@@ -208,6 +208,18 @@ td.flclash-url small {
 	opacity: .75;
 }
 
+.flclash-profile-error {
+	margin: 7px 0 0;
+	padding: 6px 8px;
+	max-width: 24rem;
+	line-height: 1.45;
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow-wrap: anywhere;
+}
+
 .flclash-empty {
 	padding: 12px 0;
 	opacity: .6;

@@ -54,6 +54,11 @@
             '<div class="profile-meta"><span>更新于 ' + ui.esc(item.updatedAt || '—') + '</span>' +
               (item.expireDays ? '<span>剩余 ' + ui.esc(item.expireDays) + ' 天</span>' : '') +
               '<span>' + ui.esc(item.proxies || 0) + ' 节点 · ' + ui.esc(item.groups || 0) + ' 组 · ' + ui.esc(item.rules || 0) + ' 规则</span></div>' +
+            (item.lastError
+              ? '<div class="profile-error" role="alert" title="' + ui.esc(item.lastError) + '">' +
+                  '<span>最近更新失败：' + ui.esc(item.lastError) + '</span>' +
+                '</div>'
+              : '') +
             '<div class="profile-usage"><div class="usage-row"><strong>' + (share * 100).toFixed(1).replace(/\.0$/, '') + '% 已用</strong>' +
               '<span>' + ui.esc(item.used || '0 B') + ' / ' + ui.esc(item.total || '0 B') + '</span></div>' +
               '<svg class="wave" viewBox="0 0 300 12" preserveAspectRatio="none">' + ui.wave(share, 300, 12) + '</svg></div>' +

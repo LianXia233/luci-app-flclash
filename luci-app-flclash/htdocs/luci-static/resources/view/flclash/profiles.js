@@ -221,7 +221,7 @@ return view.extend({
 			const sig = JSON.stringify([ state.busy, state.profiles.map((p) => [
 				p.id, p.name, p.active, p.type, p.url, p.updatedAt, p.expireDays,
 				p.proxies, p.groups, p.rules, p.interval, p.singboxReady,
-				p.used, p.total, p.usedShare
+				p.used, p.total, p.usedShare, p.lastError
 			]) ]);
 			if (sig === lastPaintSig)
 				return;
@@ -233,7 +233,14 @@ return view.extend({
 					E('td', { 'class': 'td' }, [
 						E('strong', {}, profile.name || profile.id),
 						' ',
-						active ? E('span', { 'class': 'label success' }, _('In use')) : ''
+						active ? E('span', { 'class': 'label success' }, _('In use')) : '',
+						profile.lastError
+							? E('div', {
+								'class': 'alert-message warning flclash-profile-error',
+								'title': profile.lastError,
+								'role': 'alert'
+							}, '最近更新失败：' + profile.lastError)
+							: ''
 					]),
 					E('td', { 'class': 'td flclash-url' }, [
 						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
