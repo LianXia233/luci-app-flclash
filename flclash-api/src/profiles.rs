@@ -236,26 +236,62 @@ pub fn active_singbox_path_for(data_dir: &std::path::Path) -> PathBuf {
     data_dir.join("config.yaml.singbox.json")
 }
 
+fn enforce_router_layer(yaml: &str) -> Result<String, String> {
+    crate::config::enforce_invariants(yaml).map_err(|e| format!("应用路由器不变式失败: {e}"))
+}
+
+fn validate_rendered_yaml(yaml: &str) -> Result<(), String> {
+    let (errors, _warnings) = crate::mixin::validate(yaml);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
+}
+
 /// Applies user mixin + router invariants and returns the exact YAML that
 /// mihomo would run. Both the mihomo file and its sing-box sibling are built
 /// from this same document, so the two cores cannot drift apart.
+///
+/// This strict path is used when a profile is actually applied. A global mixin
+/// may intentionally reference policy groups that only exist in the active
+/// subscription, so it must not block background updates of other profiles.
 fn render_core_yaml(st: &AppState, yaml: &str) -> Result<(String, Vec<String>), String> {
     let (merged, touched) = crate::mixin::apply_mixin(&st.data_dir, yaml)
         .map_err(|e| format!("应用 mixin 失败: {e}"))?;
-    let final_yaml = crate::config::enforce_invariants(&merged)
-        .map_err(|e| format!("应用路由器不变式失败: {e}"))?;
-    let (errors, _warnings) = crate::mixin::validate(&final_yaml);
-    if !errors.is_empty() {
-        return Err(format!("配置校验失败: {}", errors.join("；")));
+    let final_yaml = enforce_router_layer(&merged)?;
+    if let Err(errors) = validate_rendered_yaml(&final_yaml) {
+        let mut message = format!("配置校验失败: {errors}");
+        if touched.iter().any(|key| key == "rules") && errors.contains("规则指向不存在的出口") {
+            message.push_str(
+                "。全局「配置混入」的 rules 可能引用了当前订阅不存在的策略组；\
+                 后台更新其他订阅不会再被它阻断，但启用该订阅前需要调整混入规则。",
+            );
+        }
+        return Err(message);
     }
     Ok((final_yaml, touched))
+}
+
+/// Builds the offline cached sing-box document for a stored profile.
+///
+/// The global mixin is deliberately not baked into inactive profiles: its
+/// rule targets belong to the currently selected airport, while each stored
+/// subscription has its own group names. [`render_core_yaml`] still applies
+/// the mixin atomically when the user switches to or updates the active
+/// profile. Router-owned DNS/listener invariants are independent of policy
+/// groups and remain in this cache.
+fn render_stored_profile_yaml(yaml: &str) -> Result<String, String> {
+    let final_yaml = enforce_router_layer(yaml)?;
+    validate_rendered_yaml(&final_yaml).map_err(|errors| format!("配置校验失败: {errors}"))?;
+    Ok(final_yaml)
 }
 
 /// Converts a normalized subscription YAML to a native sing-box JSON document.
 /// This is offline: it never starts or checks a core, so importing still
 /// works while the proxy is disabled.
-pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> {
-    let (final_yaml, _) = render_core_yaml(st, yaml)?;
+pub fn singbox_for_profile(_st: &AppState, yaml: &str) -> Result<String, String> {
+    let final_yaml = render_stored_profile_yaml(yaml)?;
     crate::singbox::convert(&final_yaml).map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 
@@ -264,8 +300,8 @@ pub fn singbox_for_profile(st: &AppState, yaml: &str) -> Result<String, String> 
 /// The conversion may resolve every node domain through the airport DoH and
 /// TCP-probe the answers, so it is CPU/IO bound and must never run on a
 /// Tokio worker thread (on a 1-2 core router that stalls the whole API).
-pub async fn singbox_for_profile_async(st: &AppState, yaml: &str) -> Result<String, String> {
-    let (final_yaml, _) = render_core_yaml(st, yaml)?;
+pub async fn singbox_for_profile_async(_st: &AppState, yaml: &str) -> Result<String, String> {
+    let final_yaml = render_stored_profile_yaml(yaml)?;
     let owned = final_yaml.clone();
     let json = tokio::task::spawn_blocking(move || crate::singbox::convert(&owned))
         .await
@@ -644,7 +680,18 @@ pub async fn update_profile(st: &AppState, id: &str) -> Result<Value, String> {
     if was_active {
         // Route through the same candidate + preflight + atomic rename path as
         // a manual apply; a bad subscription must not overwrite a working one.
-        apply_profile(st, id).await?;
+        if let Err(err) = apply_profile(st, id).await {
+            let redacted = crate::ctrl::redact_error(&err);
+            let _ = update_profiles(st, |list| {
+                for item in list.iter_mut() {
+                    if item.id == id {
+                        item.last_error = redacted.clone();
+                    }
+                }
+                Ok(())
+            });
+            return Err(err);
+        }
     }
     Ok(
         json!({"id": id, "updatedAt": now_secs(), "used": meta.used, "total": meta.total, "expire": meta.expire}),
@@ -1209,5 +1256,51 @@ mod tests {
         assert!(validate_subscription_url("http://2130706433/x").is_err());
         // The metadata address in decimal form.
         assert!(validate_subscription_url("http://2852039166/x").is_err());
+    }
+
+    #[test]
+    fn stored_profile_cache_does_not_apply_another_profiles_mixin_targets() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "flclash-profile-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("mixin.yaml"),
+            "rules:\n  - DOMAIN-SUFFIX,example.com,节点选择☁\n",
+        )
+        .unwrap();
+
+        let st = AppState::new(
+            String::new(),
+            String::new(),
+            dir.to_string_lossy().into_owned(),
+            String::new(),
+            None,
+        );
+        let yaml = "\
+proxies: []
+proxy-groups:
+  - name: 选择节点
+    type: select
+    proxies: [DIRECT]
+rules:
+  - MATCH,选择节点
+";
+
+        let apply_error = render_core_yaml(&st, yaml).unwrap_err();
+        assert!(
+            apply_error.contains("节点选择☁"),
+            "active apply should still validate global mixin: {apply_error}"
+        );
+
+        let cached = render_stored_profile_yaml(yaml)
+            .expect("background cache generation must not require another profile's group");
+        assert!(cached.contains("选择节点"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
