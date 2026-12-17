@@ -36,8 +36,8 @@ fn read(path: &str) -> String {
 }
 
 /// Read-only IPv6 egress probe for the diagnostics bundle. A subscription with
-/// `ipv6-prefer` nodes resolves them to IPv6 literals; if the router has no
-/// working IPv6 egress every node times out and looks "dead" in the UI.
+/// `ipv6-prefer` nodes dials IPv6 first; if the router has no working IPv6
+/// egress those nodes time out and look "dead" in the UI.
 /// Uses a public anycast resolver over IPv6 with a short timeout, and binds
 /// curl's connect time so the one-shot report can never hang.
 fn ipv6_egress_probe() -> String {
@@ -62,7 +62,7 @@ fn ipv6_egress_probe() -> String {
         format!("ipv6_egress=reachable http={code}")
     } else {
         format!(
-            "ipv6_egress=unreachable detail={code} hint=ipv6-prefer 节点会解析为 IPv6 字面量，本机 IPv6 出口不可达会导致所有此类节点超时"
+            "ipv6_egress=unreachable detail={code} hint=ipv6-prefer 节点优先解析为 IPv6 地址，本机 IPv6 出口不可达会导致所有此类节点超时"
         )
     }
 }

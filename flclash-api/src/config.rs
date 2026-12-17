@@ -945,6 +945,45 @@ fn apply_split_dns(dns: &mut serde_json::Map<String, Value>) {
 /// CN domain/IP bypass at the top; foreign traffic keeps falling through to
 /// the subscription's MATCH/selector rules.
 fn ensure_cn_bypass_rules(root: &mut serde_json::Map<String, Value>) {
+    // geosite-cn (SagerNet sing-geosite) carries a few Google-owned suffixes
+    // (googleapis.com / gstatic.com / google-analytics.com) that are only
+    // intermittently reachable direct. Because GEOSITE,cn,DIRECT is pinned
+    // ahead of everything, those domains fall into DIRECT and time out whenever
+    // DNS returns a blocked Google address. Route them through the same proxy
+    // the subscription uses for GEOSITE,google (or the manual selector) and put
+    // these explicit overrides ahead of the CN bypass.
+    const GOOGLE_OVERLAP_SUFFIXES: [&str; 3] =
+        ["googleapis.com", "gstatic.com", "google-analytics.com"];
+    let google_target: Option<String> = {
+        let mut explicit_google: Option<String> = None;
+        for text in root
+            .get("rules")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.as_str())
+        {
+            let mut parts = text.split(',').map(str::trim);
+            if parts.next() == Some("GEOSITE")
+                && parts
+                    .next()
+                    .map(|code| code.eq_ignore_ascii_case("google"))
+                    .unwrap_or(false)
+            {
+                explicit_google = parts.next().map(str::to_string);
+                break;
+            }
+        }
+        match explicit_google {
+            // A subscription that explicitly routes google to DIRECT/REJECT
+            // keeps that intent.
+            Some(target) if matches!(target.as_str(), "DIRECT" | "REJECT" | "REJECT-DROP") => {
+                None
+            }
+            Some(target) if !target.is_empty() => Some(target),
+            _ => primary_proxy_group(root),
+        }
+    };
     let Some(rules) = root.get_mut("rules").and_then(|v| v.as_array_mut()) else {
         return;
     };
@@ -963,8 +1002,21 @@ fn ensure_cn_bypass_rules(root: &mut serde_json::Map<String, Value>) {
                 .any(|prefix| text.starts_with(prefix))
         })
     });
-    let insert_at = explicit.len();
+    let mut overrides: Vec<Value> = Vec::new();
+    if let Some(target) = google_target.as_deref() {
+        for suffix in GOOGLE_OVERLAP_SUFFIXES {
+            let rule = format!("DOMAIN-SUFFIX,{suffix},{target}");
+            if !explicit
+                .iter()
+                .any(|r| r.as_str() == Some(rule.as_str()))
+            {
+                overrides.push(Value::String(rule));
+            }
+        }
+    }
+    let insert_at = explicit.len() + overrides.len();
     *rules = explicit;
+    rules.extend(overrides);
     rules.push(Value::String(cn.into()));
     rules.extend(rest.into_iter().filter(|r| r.as_str() != Some(cn)));
 
@@ -1999,7 +2051,11 @@ rules:
         );
         assert!(doc["dns"]["nameserver-policy"]["geosite:cn"].is_array());
         assert!(doc["dns"]["nameserver-policy"]["geosite:geolocation-!cn"].is_array());
-        assert_eq!(doc["rules"][0], "GEOSITE,cn,DIRECT");
+        assert!(doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "GEOSITE,cn,DIRECT"));
         assert_eq!(doc["rules"].as_array().unwrap().last().unwrap(), "MATCH,节点选择");
     }
 
@@ -2017,10 +2073,34 @@ rules:
         // still fall behind it and cannot swallow domestic traffic.
         assert_eq!(texts[0], "DOMAIN-SUFFIX,googlevideo.com,节点选择");
         assert_eq!(texts[1], "DOMAIN,connectivitycheck.gstatic.com,节点选择");
-        assert_eq!(texts[2], "GEOSITE,cn,DIRECT");
-        assert!(texts.iter().position(|t| *t == "GEOSITE,google,节点选择").unwrap() > 2);
+        // Google-owned suffixes that geosite-cn swallows are lifted ahead of
+        // the CN bypass onto the GEOSITE,google target.
+        assert_eq!(texts[2], "DOMAIN-SUFFIX,googleapis.com,节点选择");
+        assert_eq!(texts[3], "DOMAIN-SUFFIX,gstatic.com,节点选择");
+        assert_eq!(texts[4], "DOMAIN-SUFFIX,google-analytics.com,节点选择");
+        assert_eq!(texts[5], "GEOSITE,cn,DIRECT");
+        assert!(texts.iter().position(|t| *t == "GEOSITE,google,节点选择").unwrap() > 5);
         assert_eq!(texts.iter().filter(|t| **t == "GEOSITE,cn,DIRECT").count(), 1);
     }
+
+    #[test]
+    fn invariants_google_overlap_does_not_override_explicit_google_direct() {
+        let out = enforce_invariants(
+            "proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [A]\nproxies:\n  - name: A\n    type: ss\nrules:\n  - GEOSITE,google,DIRECT\n  - MATCH,节点选择\n",
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        let texts: Vec<&str> = doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!texts
+            .iter()
+            .any(|t| t.starts_with("DOMAIN-SUFFIX,gstatic.com,") || t.starts_with("DOMAIN-SUFFIX,googleapis.com,")));
+        assert_eq!(texts[0], "GEOSITE,cn,DIRECT");
+      }
 
     #[test]
     fn invariants_keep_cn_bypass_ahead_of_broad_proxy_rules() {
@@ -2029,7 +2109,17 @@ rules:
         )
         .unwrap();
         let doc: Value = serde_yaml::from_str(&out).unwrap();
-        assert_eq!(doc["rules"][0], "GEOSITE,cn,DIRECT");
+        let texts: Vec<&str> = doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        let cn = texts.iter().position(|t| *t == "GEOSITE,cn,DIRECT").unwrap();
+        let google = texts.iter().position(|t| *t == "GEOSITE,google,节点选择").unwrap();
+        assert!(cn < google, "CN bypass must stay ahead of broad GEOSITE rules");
+        // Only the explicit Google overlap exceptions precede the CN bypass.
+        assert_eq!(cn, 3);
     }
 
     #[test]

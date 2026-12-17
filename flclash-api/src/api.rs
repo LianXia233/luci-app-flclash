@@ -182,10 +182,11 @@ fn proxy_type(proxy: &Value) -> String {
         .to_lowercase()
 }
 
-/// Classify a node's server address by family. `ipv6-prefer` subscriptions
-/// resolve a domain to an IPv6 literal at conversion time, so the controller
-/// reports a bare IPv6 address. knowing the family lets the UI explain a
-/// timeout as "本机 IPv6 出口不可达" instead of a generic node failure.
+/// Classify a node's server address by family. Node domains are kept intact
+/// and resolved by sing-box at dial time, so the controller usually reports a
+/// hostname; an `ipv6-prefer` node that dials an IPv6 address still surfaces a
+/// bare IPv6 literal. Knowing the family lets the UI explain a timeout as
+/// "本机 IPv6 出口不可达" instead of a generic node failure.
 /// No DNS/network access here — pure string inspection for the payload.
 pub(crate) fn server_family(server: &str) -> &'static str {
     let host = server_host(server);
@@ -678,8 +679,8 @@ pub(crate) fn build_proxies(proxies: &serde_json::Map<String, Value>) -> Value {
                 "delay": proxy_delay(item),
                 "tested": proxy_tested(item),
                 // Address-family hints for diagnosing "all nodes timeout":
-                // an ipv6-prefer subscription resolved to a literal IPv6 host
-                // that the router cannot reach is the field case this fixes.
+                // an ipv6-prefer node that resolves to an unreachable IPv6
+                // address is the field case this fixes.
                 "serverFamily": server_family(&server),
                 "serverHost": server_host(&server),
                 // Empty lets the UI fall back to `groups[0]` (which may be

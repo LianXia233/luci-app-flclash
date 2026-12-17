@@ -307,10 +307,7 @@ pub async fn singbox_for_profile_async(_st: &AppState, yaml: &str) -> Result<Str
         .await
         .map_err(|e| format!("sing-box 转换任务失败: {e}"))?
         .map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
-    // Some airports only publish a usable address through their own DoH
-    // `proxy-server-nameserver`; ask it here (and persist the answer) so the
-    // applied document dials the peer mihomo used to learn at runtime.
-    Ok(crate::peer::patch_singbox_peers_for(&json, &final_yaml).await)
+    Ok(json)
 }
 
 /// Async twin of `singbox::convert` for a raw YAML document.
@@ -352,10 +349,6 @@ pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
     let allow_lan = crate::config::uci_get_cached("flclash.proxy.mode") != "off";
     let ipv6 = runtime_ipv6();
     let json = crate::singbox::ensure_runtime_listeners(&json, allow_lan, ipv6);
-    // Re-apply learned peers offline. A boot-time core start uses this base
-    // directly, and some providers only publish the reachable address through
-    // their private DoH (learned during the last online switch).
-    let json = crate::peer::apply_cached_peers(&json, &st.config_path());
     let active = load_profiles(st)
         .into_iter()
         .find(|item| item.active)
@@ -391,10 +384,7 @@ pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
         if let Ok(text) = std::fs::read_to_string(&base_path) {
             if !text.trim().is_empty() {
                 let text = crate::singbox::ensure_runtime_listeners(&text, allow_lan, ipv6);
-                return Ok(crate::peer::apply_cached_peers(
-                    &text,
-                    &st.config_path(),
-                ));
+                return Ok(text);
             }
         }
     }
@@ -402,7 +392,6 @@ pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
         std::fs::read_to_string(&config_path).map_err(|e| format!("read config.yaml: {e}"))?;
     crate::singbox::convert(&config)
         .map(|json| crate::singbox::ensure_runtime_listeners(&json, allow_lan, ipv6))
-        .map(|json| crate::peer::apply_cached_peers(&json, &st.config_path()))
         .map_err(|e| format!("sing-box 配置生成失败: {e}"))
 }
 

@@ -36,7 +36,6 @@ mod logring;
 mod loops;
 mod mixin;
 mod preflight;
-mod peer;
 mod probe;
 mod profiles;
 mod rules;
@@ -276,7 +275,6 @@ async fn main() {
             .map_err(|e| format!("读取失败: {}", e))
             .and_then(|yaml| singbox::convert(&yaml))
             .map(|json| singbox::normalize_converted_json(&json))
-            .map(|json| peer::apply_cached_peers(&json, std::path::Path::new(&args[2])))
             .and_then(|json| std::fs::write(&args[3], json).map_err(|e| format!("写入失败: {}", e)))
         {
             Ok(()) => {

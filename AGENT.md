@@ -40,7 +40,7 @@ flclash-api/src/
   rules.rs / preflight.rs        nft / fw4 / 透明代理状态机、converge 自愈循环、环境预检
   dnsengine/                     内置 Rust/Tokio DNS 引擎（上游、缓存、规则、审计、wire）
   convert.rs / singbox.rs        Clash YAML 解析与 Clash → sing-box JSON 结构化转换
-  peer.rs / mixin.rs             节点 peer 解析与 mixin.yaml 深合并
+  mixin.rs                       mixin.yaml 深合并
   probe/                         异步节点测速与直连探针引擎
   profiles.rs / config.rs        订阅管理、配置校验与持久化
   backup.rs / update.rs / uci.rs / diagnostics.rs

@@ -2468,6 +2468,10 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
                 &[
                     "ct state established,related accept".to_string(),
                     "ct direction reply accept".to_string(),
+                    // Health probes (e.g. h5000m-netmode WAN/modem reachability)
+                    // use raw ICMPv6 echo sockets that cannot carry the core mark;
+                    // let echo through so the guard only blocks leaked payload traffic.
+                    "icmpv6 type { echo-request, echo-reply } accept".to_string(),
                     "oif lo accept".to_string(),
                     "ip6 daddr @private_v6 accept".to_string(),
                     "ct original ip6 daddr @private_v6 accept".to_string(),
@@ -4309,6 +4313,8 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("chain v6_block"));
         assert!(plan.contains("chain v6_output_guard"));
+        // ICMPv6 health probes must not be blocked by the local leak guard.
+        assert!(plan.contains("icmpv6 type { echo-request, echo-reply } accept"));
         assert!(!plan.contains("chain prerouting_tcp_tproxy"));
     }
 

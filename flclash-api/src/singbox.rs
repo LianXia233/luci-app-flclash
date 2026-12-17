@@ -599,288 +599,22 @@ fn supports_transport(typ: &str) -> bool {
 }
 
 thread_local! {
-    /// Outbounds whose server is still a domain: (tag, domain, port).
-    /// Resolved in one batch after all proxies are converted, but only for
-    /// subscriptions that publish their own `proxy-server-nameserver`.
-    static IPV6_TARGETS: std::cell::RefCell<Vec<(String, String, i64)>> =
-        std::cell::RefCell::new(Vec::new());
+    /// Proxy outbound tags whose subscription entry asked for
+    /// `ip-version: ipv6-prefer`. Their domain server is resolved by sing-box
+    /// at runtime through `domain_resolver` with `strategy: prefer_ipv6`;
+    /// every other node keeps the document-wide strategy.
+    static IPV6_PREFER_TAGS: std::cell::RefCell<HashSet<String>> =
+        std::cell::RefCell::new(HashSet::new());
 }
-
-/// Build an RFC 1035 AAAA query for one domain.
-fn dns_query_aaaa(domain: &str) -> Vec<u8> {
-    let mut q = Vec::with_capacity(32);
-    q.extend_from_slice(&[0x11, 0x22, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-    for label in domain.split('.').filter(|l| !l.is_empty()) {
-        let n = label.len().min(63);
-        q.push(n as u8);
-        q.extend_from_slice(&label.as_bytes()[..n]);
-    }
-    q.push(0);
-    q.extend_from_slice(&[0x00, 0x1c, 0x00, 0x01]); // QTYPE AAAA, QCLASS IN
-    q
-}
-
-/// Parse AAAA answers out of a DNS wire response.
-fn parse_aaaa(resp: &[u8]) -> Vec<String> {
-    if resp.len() < 12 {
-        return Vec::new();
-    }
-    let qd = u16::from_be_bytes([resp[4], resp[5]]) as usize;
-    let an = u16::from_be_bytes([resp[6], resp[7]]) as usize;
-    let mut off = 12usize;
-    let skip_name = |off: &mut usize| -> bool {
-        while *off < resp.len() {
-            let b = resp[*off];
-            if b & 0xc0 == 0xc0 {
-                *off += 2;
-                return *off <= resp.len();
-            }
-            if b == 0 {
-                *off += 1;
-                return true;
-            }
-            *off += 1 + b as usize;
-        }
-        false
-    };
-    for _ in 0..qd {
-        if !skip_name(&mut off) || off + 4 > resp.len() {
-            return Vec::new();
-        }
-        off += 4;
-    }
-    let mut out = Vec::new();
-    for _ in 0..an {
-        if !skip_name(&mut off) || off + 10 > resp.len() {
-            break;
-        }
-        let typ = u16::from_be_bytes([resp[off], resp[off + 1]]);
-        let rdlen = u16::from_be_bytes([resp[off + 8], resp[off + 9]]) as usize;
-        off += 10;
-        if off + rdlen > resp.len() {
-            break;
-        }
-        if typ == 28 && rdlen == 16 {
-            let mut b = [0u8; 16];
-            b.copy_from_slice(&resp[off..off + 16]);
-            out.push(std::net::Ipv6Addr::from(b).to_string());
-        }
-        off += rdlen;
-    }
-    out
-}
-
-fn airport_servers(doc: &Y, key: &str) -> Vec<String> {
-    let Some(dns) = doc.get("dns") else { return Vec::new() };
-    let Some(v) = dns.get(key) else { return Vec::new() };
-    let mut out = Vec::new();
-    let mut push = |s: &str| {
-        let s = s.trim().trim_matches('"').trim();
-        if s.starts_with("https://") && !out.iter().any(|x: &String| x == s) {
-            out.push(s.to_string());
-        }
-    };
-    match v {
-        Y::String(s) => push(s),
-        Y::Sequence(seq) => {
-            for i in seq {
-                if let Some(s) = i.as_str() {
-                    push(s);
-                }
-            }
-        }
-        _ => {}
-    }
-    out
-}
-
-/// Query the airport's own DoH (`proxy-server-nameserver`) for AAAA.
-fn doh_aaaa(server: &str, domain: &str) -> Vec<String> {
-    use base64::Engine;
-    let wire = dns_query_aaaa(domain);
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&wire);
-    let ok = std::process::Command::new("curl")
-        .args([
-            "-sS", "-m", "6", "--get", "--data-urlencode", &format!("dns={b64}"),
-            "-H", "accept: application/dns-message", server,
-        ])
-        .output();
-    match ok {
-        Ok(o) if o.status.success() && !o.stdout.is_empty() => parse_aaaa(&o.stdout),
-        _ => Vec::new(),
-    }
-}
-
-
-/// TCP probe to an IPv6 node address. The router's transparent-proxy OUTPUT
-/// rules only exempt traffic carrying the core's routing mark, so a plain
-/// connect() from the API process is redirected and fails even when the node
-/// is reachable. Mark the probe socket with ROUTE_MARK to see the real path.
-fn probe_v6(ip: &str, port: i64) -> bool {
-    use std::mem::size_of;
-    let Ok(addr) = ip.parse::<std::net::Ipv6Addr>() else {
-        return false;
-    };
-    unsafe {
-        let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
-        if fd < 0 {
-            return false;
-        }
-        let mark: libc::c_int = ROUTE_MARK as libc::c_int;
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_MARK,
-            &mark as *const _ as *const libc::c_void,
-            size_of::<libc::c_int>() as u32,
-        );
-        let tv = libc::timeval { tv_sec: 1, tv_usec: 200_000 };
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_SNDTIMEO,
-            &tv as *const _ as *const libc::c_void,
-            size_of::<libc::timeval>() as u32,
-        );
-        let mut sa: libc::sockaddr_in6 = std::mem::zeroed();
-        sa.sin6_family = libc::AF_INET6 as u16;
-        sa.sin6_port = (port.clamp(1, 65535) as u16).to_be();
-        sa.sin6_addr = libc::in6_addr { s6_addr: addr.octets() };
-        let rc = libc::connect(
-            fd,
-            &sa as *const _ as *const libc::sockaddr,
-            size_of::<libc::sockaddr_in6>() as u32,
-        );
-        libc::close(fd);
-        rc == 0
-    }
-}
-
-
-fn active_profile_id() -> Option<String> {
-    let txt = std::fs::read_to_string("/etc/flclash/index.json").ok()?;
-    let v: J = serde_json::from_str(&txt).ok()?;
-    for p in v.as_array()? {
-        if p.get("active").and_then(|a| a.as_bool()) == Some(true) {
-            return p.get("id").and_then(|i| i.as_str()).map(|s| s.to_string());
-        }
-    }
-    None
-}
-
-/// Upper bound on how many distinct node domains are resolved through the
-/// airport DoH during one conversion.
-///
-/// The AAAA lookup is a synchronous `curl` child process (up to 6 s each), so
-/// a large subscription could otherwise keep the conversion busy for minutes.
-/// Beyond the budget the remaining nodes keep their domain and are resolved by
-/// sing-box itself, which is the correct fallback.
-const MAX_IPV6_PROBE_DOMAINS: usize = 24;
-
-/// Wall-clock budget for the whole IPv6 resolution pass.
-const IPV6_PROBE_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
-
-/// Replace domain servers of ipv6-prefer outbounds with an AAAA that actually
-/// accepts a TCP connection on that proxy port. Airport DNS often returns
-/// several AAAA records and only one is reachable from this network, so
-/// probing beats blindly taking the first record.
-fn apply_ipv6_targets(outbounds: &mut [J], doc: &Y) {
-    let targets = IPV6_TARGETS.with(|c| std::mem::take(&mut *c.borrow_mut()));
-    if targets.is_empty() {
-        return;
-    }
-    // Per-subscription isolation: only the active subscription's own
-    // proxy-server-nameserver may resolve its nodes. A profile without one
-    // must keep the domain and let sing-box's normal DNS handle it; it must
-    // never borrow another profile's cached address.
-    if airport_servers(doc, "proxy-server-nameserver").is_empty() {
-        return;
-    }
-    let servers = airport_servers(doc, "proxy-server-nameserver");
-    // Addresses already verified for THIS subscription: cache lines are
-    // "<profile-id> <domain> <ipv6>". Unscoped lines are ignored so a profile
-    // switch cannot inject a foreign airport's address.
-    let profile = active_profile_id();
-    let mut known_domain: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    if let Some(pid) = profile.as_deref() {
-        for path in [
-            "/etc/flclash/singbox-node-ipv6.map",
-            "/var/run/flclash/singbox-node-ipv6.map",
-        ] {
-            if let Ok(txt) = std::fs::read_to_string(path) {
-                for line in txt.lines() {
-                    let mut it = line.split_whitespace();
-                    if let (Some(p), Some(d), Some(ip)) = (it.next(), it.next(), it.next()) {
-                        if p == pid {
-                            known_domain.insert(d.to_string(), ip.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut candidates: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut chosen: std::collections::HashMap<(String, i64), Option<String>> =
-        std::collections::HashMap::new();
-    // Budget: stop resolving new domains once the cap or the deadline is hit.
-    let deadline = std::time::Instant::now() + IPV6_PROBE_BUDGET;
-    let mut resolved_domains = 0usize;
-    for (tag, domain, port) in targets {
-        let key = (domain.clone(), port);
-        let pick = if let Some(v) = chosen.get(&key) {
-            v.clone()
-        } else {
-            let list = candidates.entry(domain.clone()).or_insert_with(|| {
-                // A domain we already resolved for another node reuses the
-                // answer; a new one only costs a lookup while budget remains.
-                if resolved_domains >= MAX_IPV6_PROBE_DOMAINS
-                    || std::time::Instant::now() >= deadline
-                {
-                    return Vec::new();
-                }
-                resolved_domains += 1;
-                let mut list = Vec::new();
-                for s in &servers {
-                    list = doh_aaaa(s, &domain);
-                    if !list.is_empty() {
-                        break;
-                    }
-                }
-                // No system-resolver fallback here: this profile's airport
-                // published its own resolver, so only its answer is trusted.
-                list
-            });
-            let known = known_domain
-                .get(&domain)
-                .cloned()
-                .filter(|ip| list.iter().any(|x| x == ip));
-            let mut found = known;
-            if found.is_none() {
-                for ip in list.iter() {
-                    if probe_v6(ip, port) {
-                        found = Some(ip.clone());
-                        break;
-                    }
-                }
-            }
-            chosen.insert(key, found.clone());
-            found
-        };
-        if let Some(ip) = pick {
-            if let Some(o) = outbounds.iter_mut().find(|o| o.get("tag").and_then(|v| v.as_str()) == Some(tag.as_str())) {
-                o["server"] = json!(ip);
-            }
-        }
-    }
-}
-
 fn common(typ: &str, name: &str, y: &Y) -> J {
     let server = ystr(y, "server").unwrap_or_default();
-    if !is_ip(&server) {
-        IPV6_TARGETS.with(|c| {
-            c.borrow_mut().push((name.to_string(), server.clone(), port_of(y)))
+    if !is_ip(&server)
+        && ystr(y, "ip-version")
+            .map(|v| v.to_ascii_lowercase().contains("ipv6"))
+            .unwrap_or(false)
+    {
+        IPV6_PREFER_TAGS.with(|c| {
+            c.borrow_mut().insert(name.to_string());
         });
     }
     let mut o = json!({
@@ -1837,8 +1571,8 @@ struct DnsOut {
 }
 
 /// Provider resolvers (`proxy-server-nameserver`). Only HTTPS endpoints can
-/// carry the per-subscription DoH path, and only they know a node's live peer
-/// set, so they are the only upstreams allowed to answer node names.
+/// carry the per-subscription DoH path, and only they know a node's current
+/// addresses, so they are the only upstreams allowed to answer node names.
 fn proxy_server_dns_endpoints(y: &Y) -> Vec<String> {
     let Some(dns) = y.get("dns").and_then(Y::as_mapping) else {
         return Vec::new();
@@ -2497,7 +2231,7 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     // Export the same view of the document mihomo has: YAML 1.1 merge keys
     // are expanded before groups/proxies are translated.
     crate::convert::expand_yaml_merges(&mut doc, 0);
-    IPV6_TARGETS.with(|c| c.borrow_mut().clear());
+    IPV6_PREFER_TAGS.with(|c| c.borrow_mut().clear());
     if !doc.is_mapping() {
         return Err("config.yaml 顶层必须是映射".into());
     }
@@ -2809,15 +2543,17 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         }
     }
 
-    apply_ipv6_targets(&mut outbounds, &doc);
-
     // A node name must be answered by the provider resolver. sing-box dials an
     // outbound's `server` through its own `domain_resolver`, not through the
     // DNS rules, and the bootstrap answer is a polluted address the node is
     // unreachable on - so pin every node outbound to the provider resolver.
+    // The domain stays in the config (never rewritten to a literal address) so
+    // airport IP rotation / address-family changes are picked up at dial time
+    // by sing-box itself, honouring TTLs.
+    let ipv6_prefer_tags = IPV6_PREFER_TAGS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let node_domains = node_server_domains(&doc);
     if dns.is_some() && !node_domains.is_empty() && !proxy_server_dns_endpoints(&doc).is_empty() {
-        let node_strategy = if ipv6 { "prefer_ipv4" } else { "ipv4_only" };
+        let default_strategy = if ipv6 { "prefer_ipv4" } else { "ipv4_only" };
         for outbound in outbounds.iter_mut() {
             let host = outbound
                 .get("server")
@@ -2828,8 +2564,14 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
                 continue;
             }
             if outbound.get("domain_resolver").is_none() {
+                let tag = outbound.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                let strategy = if ipv6_prefer_tags.contains(tag) {
+                    "prefer_ipv6"
+                } else {
+                    default_strategy
+                };
                 outbound["domain_resolver"] =
-                    json!({"server": "dns-provider-0", "strategy": node_strategy});
+                    json!({"server": "dns-provider-0", "strategy": strategy});
             }
         }
     }
@@ -3908,13 +3650,40 @@ rules:
     }
 
     #[test]
-    fn parses_airport_doh_aaaa_response() {
-        let bytes: Vec<u8> = (0..178)
-            .map(|i| u8::from_str_radix(&"12348180000100050000000106636e6e642d32057374756978036f726700001c0001c00c000500010000000a000906636e6e642d34c013c02e001c0001000000f300102406da16022d04016468814342e52773c02e001c0001000000f300102406da1814c06d005b15ec6661446841c02e001c0001000000f3001026003c1500000000200076fffe887b2bc02e001c0001000000f3001026003c18000000002000cbfffee4756d0000291000000000000000"[i * 2..i * 2 + 2], 16).unwrap())
-            .collect();
-        let addrs = parse_aaaa(&bytes);
-        assert!(addrs.iter().any(|a| a == "2600:3c15::2000:76ff:fe88:7b2b"), "{addrs:?}");
-        assert_eq!(addrs.len(), 4);
+    fn ipv6_prefer_nodes_keep_domain_and_use_runtime_resolver_strategy() {
+        let dir = temp_geo(&[]);
+        let yaml = r#"
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver: [223.5.5.5]
+  direct-nameserver: [119.29.29.29]
+  proxy-server-nameserver: ['https://doh.airport.example/dns-query']
+proxies:
+  - {name: v6prefer, type: ss, server: node.example.com, port: 8388, cipher: aes-256-gcm, password: x, ip-version: ipv6-prefer}
+  - {name: v4default, type: ss, server: node.example.com, port: 8389, cipher: aes-256-gcm, password: x}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [v6prefer, v4default, DIRECT]}
+rules:
+  - MATCH,PROXY
+"#;
+        let json = convert_with_geo(yaml, &dir).unwrap();
+        let v = parse(&json);
+        let outbounds = v["outbounds"].as_array().unwrap();
+        for tag in ["v6prefer", "v4default"] {
+            let o = outbounds.iter().find(|o| o["tag"] == tag).unwrap();
+            // The domain must survive conversion: sing-box re-resolves it at
+            // dial time through the airport resolver, so rotated node addresses
+            // are picked up without regenerating the config.
+            assert_eq!(o["server"], json!("node.example.com"), "{tag}");
+        }
+        let v6 = outbounds.iter().find(|o| o["tag"] == "v6prefer").unwrap();
+        assert_eq!(v6["domain_resolver"]["server"], json!("dns-provider-0"));
+        assert_eq!(v6["domain_resolver"]["strategy"], json!("prefer_ipv6"));
+        let v4 = outbounds.iter().find(|o| o["tag"] == "v4default").unwrap();
+        assert_eq!(v4["domain_resolver"]["server"], json!("dns-provider-0"));
+        assert_ne!(v4["domain_resolver"]["strategy"], json!("prefer_ipv6"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
