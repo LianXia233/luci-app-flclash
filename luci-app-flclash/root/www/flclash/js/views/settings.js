@@ -29,7 +29,7 @@
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">出站模式</div><div class="row-desc">规则 / 全局 / 直连</div></div>' +
             '<select class="select" data-cfg="mode"><option value="rule">规则</option><option value="global">全局</option><option value="direct">直连</option></select></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">透明代理模式</div><div class="row-desc" data-role="proxy-desc">off 关闭 / REDIRECT(兼容) / TPROXY(含UDP) / TUN(三层接管)</div></div>' +
+          '<div class="settings-row"><div class="row-copy"><div class="row-title">透明代理模式</div><div class="row-desc" data-role="proxy-desc">off 关闭 / TPROXY(默认，含UDP) / REDIRECT(仅 TCP 兼容) / TUN(三层接管)</div></div>' +
             '<div class="row" style="gap:8px;flex-wrap:nowrap"><span class="chip" data-role="proxy-chip">—</span>' +
             '<select class="select" data-cfg="proxyMode"><option value="off">关闭</option><option value="redirect">REDIRECT (TCP)</option><option value="tproxy">TPROXY (TCP+UDP)</option><option value="tun">TUN (虚拟网卡)</option></select></div></div>' +
           '<div class="settings-row" data-role="redir-port-row" hidden><div class="row-copy"><div class="row-title">Redirect 端口</div><div class="row-desc">仅 REDIRECT 模式使用，默认 7893</div></div>' +

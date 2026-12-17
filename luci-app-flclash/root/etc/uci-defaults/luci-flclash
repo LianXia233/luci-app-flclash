@@ -123,10 +123,21 @@ if ! uci -q get flclash.proxy.mode >/dev/null 2>&1; then
 	if [ "$(uci -q get flclash.main.tun_enabled)" = "1" ]; then
 		uci set flclash.proxy.mode='tun'
 	elif [ "$(uci -q get flclash.proxy.enabled)" = "1" ]; then
-		uci set flclash.proxy.mode='redirect'
+		uci set flclash.proxy.mode='tproxy'
 	else
 		uci set flclash.proxy.mode='off'
 	fi
+fi
+# 2.2.11+: TPROXY is the default takeover mode. Migrate the old
+# auto-promoted REDIRECT default once, and keep proxy.enabled in sync.
+if [ "$(uci -q get flclash.proxy.mode)" = "redirect" ] && [ "$(uci -q get flclash.proxy.tproxy_default_migrated)" != "1" ]; then
+	uci set flclash.proxy.mode='tproxy'
+	uci set flclash.proxy.tproxy_default_migrated='1'
+fi
+if [ "$(uci -q get flclash.proxy.mode)" = "off" ]; then
+	uci set flclash.proxy.enabled='0'
+else
+	uci set flclash.proxy.enabled='1'
 fi
 if ! uci -q get flclash.proxy.ipv6 >/dev/null 2>&1; then
 	if [ "$(uci -q get flclash.proxy.filter_aaaa)" = "1" ]; then

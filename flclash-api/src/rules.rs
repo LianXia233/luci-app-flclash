@@ -416,7 +416,7 @@ pub fn proxy_mode(flclash: &Uci) -> String {
             if flclash.get("main", "tun_enabled").as_deref() == Some("1") {
                 "tun".to_string()
             } else if flclash.get("proxy", "enabled").as_deref() == Some("1") {
-                "redirect".to_string()
+                "tproxy".to_string()
             } else {
                 "off".to_string()
             }
@@ -2226,6 +2226,33 @@ fn dns_hijack_rules(ctx: &Ctx) -> Vec<String> {
     out
 }
 
+/// TCP escape rule lines for IPs whose direct dial timed out. Used inline by
+/// the REDIRECT nat chain and by a dedicated nat prerouting chain in TPROXY
+/// mode (a filter/mangle chain cannot emit a redirect verdict).
+fn escape_tcp_rules(ctx: &Ctx) -> Vec<String> {
+    let lan = nft_if_list(&ctx.lan_ifs);
+    let ports = port_match(&proxy_ports(ctx));
+    let rule = format!(
+        "ip daddr @failed_direct_v4 tcp dport {ports} redirect to :{ESCAPE_PORT_DEFAULT}"
+    );
+    let mut out = Vec::new();
+    if ctx.acl.mode != "allow" {
+        out.push(format!("iifname {{ {lan} }} {rule}"));
+        return out;
+    }
+    for ip in &ctx.acl.ips {
+        out.push(format!("iifname {{ {lan} }} ip saddr {ip} {rule}"));
+    }
+    for mac in &ctx.acl.macs {
+        out.push(format!("iifname {{ {lan} }} ether saddr {mac} {rule}"));
+    }
+    if out.is_empty() {
+        log("acl_mode=allow but client list is empty; TCP escape falls back to all");
+        out.push(format!("iifname {{ {lan} }} {rule}"));
+    }
+    out
+}
+
 fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
     let lan = nft_if_list(&ctx.lan_ifs);
     let ports = port_match(&proxy_ports(ctx));
@@ -2239,7 +2266,7 @@ fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
     let tail = if proto == "tcp" {
         if ctx.mode == "tproxy" {
             format!(
-                "ip daddr != @private_v4 tcp dport {ports} meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
+                "ip daddr != @private_v4 ip daddr != @failed_direct_v4 tcp dport {ports} meta mark set {FWMARK} tproxy ip to 127.0.0.1:{} accept",
                 ctx.tproxy_port
             )
         } else {
@@ -2442,6 +2469,19 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
                 "mangle - 10",
                 &tcp_rules,
             );
+            // TPROXY filter chains cannot redirect; let failed-DIRECT IPv4 TCP
+            // traverse to a nat prerouting chain that redirects it to escape-in.
+            let escape_rules = escape_tcp_rules(ctx);
+            if !escape_rules.is_empty() {
+                push_chain(
+                    &mut out,
+                    "prerouting_escape",
+                    "nat",
+                    "prerouting",
+                    "dstnat + 10",
+                    &escape_rules,
+                );
+            }
         } else {
             push_chain(
                 &mut out,
@@ -4034,7 +4074,7 @@ pub fn cli(args: &[String]) -> i32 {
         "start" => {
             let mut mode = proxy_mode(&Ctx::load().flclash);
             if mode == "off" {
-                mode = "redirect".into();
+                mode = "tproxy".into();
             }
             set_mode(&mode);
             let code = service_core_start();
@@ -4375,11 +4415,20 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             "{acl_plan}"
         );
 
-        // TPROXY is a filter chain and cannot emit a redirect verdict.
+        // TPROXY is a filter chain and cannot emit redirect itself; the same
+        // escape rule lives in the companion nat chain and the tproxy rule
+        // skips the failed-IP set so those packets reach it.
         let mut tctx = ctx_for_test();
         tctx.mode = "tproxy".into();
+        tctx.port_mode = "common".into();
         let tplan = render_nft(&tctx, NftKind::Tproxy);
-        assert!(!tplan.contains("redirect to :7895"), "{tplan}");
+        assert!(tplan.contains("chain prerouting_escape"), "{tplan}");
+        let tescape = "iifname { \"br-lan\" } ip daddr @failed_direct_v4 tcp dport { 80, 443, 8080, 8443 } redirect to :7895";
+        assert!(tplan.contains(tescape), "{tplan}");
+        assert!(
+            tplan.contains("ip daddr != @private_v4 ip daddr != @failed_direct_v4 tcp dport { 80, 443, 8080, 8443 } meta mark set 0x162 tproxy ip to 127.0.0.1:7894 accept"),
+            "{tplan}"
+        );
     }
 
     #[test]

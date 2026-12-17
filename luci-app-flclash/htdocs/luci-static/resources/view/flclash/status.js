@@ -229,13 +229,21 @@ function chip(ok, okText, badText, idleText) {
 	return E('span', { 'class': 'label warning' }, badText || okText);
 }
 
-function takeoverLabel(state) {
+function takeoverLabel(state, mode) {
+	if (mode === 'tproxy' && (state === 'on' || state === 'tproxy'))
+		return _('TPROXY (TCP + UDP)');
+	if (mode === 'redirect' && (state === 'on' || state === 'redirect'))
+		return _('Redirect (TCP)');
+	if (mode === 'tun' && (state === 'on' || state === 'tun'))
+		return _('TUN');
 	switch (state) {
 	case 'tun':
 		return _('TUN');
-	case 'on':
-	case 'redirect':
 	case 'tproxy':
+		return _('TPROXY (TCP + UDP)');
+	case 'redirect':
+		return _('Redirect (TCP)');
+	case 'on':
 		return _('REDIRECT / TPROXY');
 	default:
 		return _('Off');
@@ -319,7 +327,7 @@ return view.extend({
 				chip(enabled, _('Boot enabled'), _('Boot disabled')),
 				chip(api, _('API running'), _('API stopped')),
 				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core) || 'sing-box')),
-				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover))),
+				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover, status && status.proxy_mode))),
 				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
 			]);
 			paintServiceButtons();

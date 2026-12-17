@@ -1040,8 +1040,8 @@ msgstr "分域名策略（nameserver-policy）"
 msgid "not installed"
 msgstr "未安装"
 #: # htdocs/luci-static/resources/view/flclash/client.js
-msgid "off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level."
-msgstr "off 不接管；REDIRECT 兼容性最好；TPROXY 支持 UDP；TUN 为内核级接管。"
+msgid "off disables interception; TPROXY is the default (TCP + UDP); REDIRECT is TCP-only compatibility mode; TUN is kernel-level."
+msgstr "off 不接管；默认 TPROXY（支持 TCP + UDP）；REDIRECT 为仅 TCP 兼容模式；TUN 为内核级接管。"
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover."
 msgstr "off 在 DNS 层过滤 AAAA；direct 不接管 IPv6 流量。"
@@ -1356,8 +1356,8 @@ msgstr "巴黎"
 msgid "应用"
 msgstr "应用"
 #: # htdocs/luci-static/resources/view/flclash
-msgid "开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。"
-msgstr "开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。"
+msgid "开启后接管局域网流量，接管模式默认使用 TPROXY（可在下方“透明代理模式”改成 redirect/tun）。"
+msgstr "开启后接管局域网流量，接管模式默认使用 TPROXY（可在下方“透明代理模式”改成 redirect/tun）。"
 #: # htdocs/luci-static/resources/view/flclash
 msgid "当前配置"
 msgstr "当前配置"

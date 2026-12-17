@@ -480,7 +480,7 @@ pub async fn save_config(
         let mut proxy_touched = false;
         let mut mode: Option<String> = parse_str(patch, "proxyMode").map(|s| s.to_string());
         if let Some(enabled) = parse_bool(patch, "proxyLan") {
-            mode = Some(if enabled { "redirect".into() } else { "off".into() });
+            mode = Some(if enabled { "tproxy".into() } else { "off".into() });
         }
         if let Some(ipv6) = parse_str(patch, "ipv6Mode") {
             uci_set_key("flclash.proxy.ipv6", ipv6)?;
@@ -800,7 +800,7 @@ pub fn runtime_mode() -> String {
         return mode;
     }
     if uci_get_key("flclash.proxy.enabled") == "1" {
-        "redirect".into()
+        "tproxy".into()
     } else {
         "off".into()
     }

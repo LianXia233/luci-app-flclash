@@ -41,13 +41,21 @@ function validPlainIp(value) {
 	return /^[0-9A-Fa-f:]+$/.test(value) && value.includes(':');
 }
 
-function takeoverText(state) {
+function takeoverText(state, mode) {
+	if (mode === 'tproxy' && (state === 'on' || state === 'tproxy'))
+		return _('TPROXY (TCP + UDP)');
+	if (mode === 'redirect' && (state === 'on' || state === 'redirect'))
+		return _('Redirect (TCP)');
+	if (mode === 'tun' && (state === 'on' || state === 'tun'))
+		return _('TUN');
 	switch (state) {
 	case 'tun':
 		return _('TUN');
-	case 'on':
-	case 'redirect':
 	case 'tproxy':
+		return _('TPROXY (TCP + UDP)');
+	case 'redirect':
+		return _('Redirect (TCP)');
+	case 'on':
 		return _('Redirect / TPROXY');
 	default:
 		return _('Off');
@@ -60,6 +68,7 @@ function serviceStrip(status, container, controller) {
 		const enabled = !!(s && s.enabled);
 		const api = !!(s && s.api_running);
 		const takeover = (s && s.takeover) || 'off';
+		const proxyMode = (s && s.proxy_mode) || '';
 		dom.content(container, E('div', { 'class': 'flclash-badges', 'style': 'padding:2px 0 6px' }, [
 			E('span', { 'class': 'label ' + (running ? 'success' : 'warning') },
 				running ? _('Core running') : _('Core stopped')),
@@ -68,7 +77,7 @@ function serviceStrip(status, container, controller) {
 			E('span', { 'class': 'label ' + (enabled ? 'success' : '') },
 				enabled ? _('Boot enabled') : _('Boot disabled')),
 			E('span', { 'class': 'label ' + (takeover === 'off' ? '' : 'success') },
-				_('Takeover: %s').format(takeoverText(takeover))),
+				_('Takeover: %s').format(takeoverText(takeover, proxyMode))),
 			E('span', { 'class': 'flclash-v', 'style': 'margin-left:4px' },
 				_('%s %s · mixed %s').format(
 					(s && s.core) || 'sing-box',
@@ -441,13 +450,13 @@ return view.extend({
 		};
 
 		/* 紧跟内核开关的“启用代理”：打开即接管局域网流量，并把接管模式从 off
-		 * 自动提升为 redirect（仍可在下方“透明代理模式”改成 tproxy/tun）；
+		 * 自动提升为 tproxy（仍可在下方“透明代理模式”改成 redirect/tun）；
 		 * 关闭时把模式退回 off，nft 规则随状态机一起下线。
 		 * 这是虚拟选项（UCI 里没有对应键），写入逻辑自己落到 proxy 段。
 		 * 绝不写 main.enabled：内核开关是独立表单项，回写 1 会在 uci.save()
 		 * 阶段覆盖用户刚关闭的内核状态。 */
 		o = s.taboption('service', form.Flag, '_enable_proxy', _('启用代理'),
-			_('开启后接管局域网流量，接管模式默认使用 redirect（可在下方“透明代理模式”改成 tproxy/tun）。'));
+			_('开启后接管局域网流量，接管模式默认使用 TPROXY（可在下方“透明代理模式”改成 redirect/tun）。'));
 		o.default = '0';
 		o.rmempty = false;
 		o.cfgvalue = function () {
@@ -459,7 +468,7 @@ return view.extend({
 			if (on) {
 				const mode = uci.get('flclash', 'proxy', 'mode');
 				if (!mode || mode === 'off')
-					uci.set('flclash', 'proxy', 'mode', 'redirect');
+					uci.set('flclash', 'proxy', 'mode', 'tproxy');
 			}
 			else {
 				uci.set('flclash', 'proxy', 'mode', 'off');
@@ -522,7 +531,7 @@ return view.extend({
 		ss = o.subsection;
 
 		so = ss.option(form.ListValue, 'mode', _('Transparent proxy mode'),
-			_('off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level.'));
+			_('off disables interception; TPROXY is the default (TCP + UDP); REDIRECT is TCP-only compatibility mode; TUN is kernel-level.'));
 		so.value('off', _('Off'));
 		so.value('redirect', _('Redirect (TCP)'));
 		so.value('tproxy', _('TPROXY (TCP + UDP)'));

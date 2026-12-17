@@ -962,7 +962,7 @@ fn proxy_mode() -> String {
         return mode;
     }
     if proxy_wish() {
-        "redirect".into()
+        "tproxy".into()
     } else {
         "off".into()
     }

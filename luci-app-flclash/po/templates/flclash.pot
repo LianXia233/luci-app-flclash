@@ -1040,7 +1040,7 @@ msgstr ""
 msgid "not installed"
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
-msgid "off disables interception; redirect/wireless REDIRECT is the most compatible; TPROXY carries UDP; TUN is kernel-level."
+msgid "off disables interception; TPROXY is the default (TCP + UDP); REDIRECT is TCP-only compatibility mode; TUN is kernel-level."
 msgstr ""
 #: # htdocs/luci-static/resources/view/flclash/client.js
 msgid "off filters AAAA records at the DNS layer; direct leaves IPv6 traffic outside the takeover."
