@@ -40,7 +40,7 @@ function renderDnsEnginePanel() {
 	const table = (headers, rows) => {
 		if (!rows.length)
 			return E('div', { 'class': 'cbi-section-descr flclash-empty' }, _('No data yet.'));
-		return E('div', { 'style': 'overflow-x:auto' }, [
+		return E('div', { 'class': 'flclash-table-wrap' }, [
 			E('table', { 'class': 'table flclash-table' }, [
 				E('tr', { 'class': 'tr table-titles' }, headers.map((h) => E('th', { 'class': 'th' }, h))),
 				...rows.map((cells) => E('tr', { 'class': 'tr' },
@@ -49,9 +49,29 @@ function renderDnsEnginePanel() {
 		]);
 	};
 
-	const kvItem = (label, value) => E('div', {}, [
+	const kvItem = (label, value, extraClass) => E('div', { 'class': extraClass || '' }, [
 		E('span', { 'class': 'flclash-k' }, label),
 		E('span', { 'class': 'flclash-v' }, value)
+	]);
+
+	const notice = (text, kind) => {
+		const lines = String(text || '').split(/;\s+/).map((line) => line.trim()).filter(Boolean);
+		if (!lines.length)
+			return '';
+		const tone = kind === 'error' ? 'error' : 'warning';
+		return E('div', { 'class': 'flclash-notice ' + tone }, [
+			E('div', { 'class': 'flclash-notice-title' }, tone === 'error' ? _('Error') : _('Notice')),
+			...lines.map((line) => E('div', { 'class': 'flclash-notice-line' }, line))
+		]);
+	};
+
+	const endpointBlock = (urls, title, detail, tone) => E('div', { 'class': 'flclash-psn' }, [
+		E('div', { 'class': 'flclash-psn-head' }, [
+			E('span', { 'class': 'flclash-psn-title' }, title),
+			E('span', { 'class': 'label ' + (tone || '') }, detail)
+		]),
+		E('div', { 'class': 'flclash-psn-list' },
+			urls.map((url) => E('code', { 'class': 'flclash-psn-url' }, url)))
 	]);
 
 	const resolveOut = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:4px' });
@@ -79,33 +99,41 @@ function renderDnsEnginePanel() {
 			const ruleCounts = data.rules || {};
 			const hitRate = Math.round((cache.hit_rate || 0) * 1000) / 10;
 
+			const ap = cfg.airport_proxy_dns || [];
+			const def = cfg.proxy_dns || [];
+			const psnBlock = ap.length
+				? endpointBlock(ap, _('机场下发 proxy-server-nameserver'),
+					_('直连隔离 · 仅解析当前机场节点域名 · %d 个').format(ap.length), 'success')
+				: (def.length
+					? endpointBlock(def, _('默认 proxy-server-nameserver'),
+						_('机场未下发 · 默认设置 · %d 个').format(def.length), '')
+					: E('div', { 'class': 'flclash-psn is-empty' }, [
+						E('span', { 'class': 'flclash-k' }, 'proxy-server-nameserver'),
+						E('span', { 'class': 'flclash-psn-empty' }, _('未指定（跟随国内 DNS 直连解析）'))
+					]));
+
 			dom.content(status, [
-				E('div', { 'class': 'flclash-kv', 'style': 'margin:10px 0 12px' }, [
+				E('div', { 'class': 'flclash-kv flclash-dns-stats' }, [
 					kvItem(_('Status'), data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative')),
 					kvItem(_('Listen'), E('code', {}, data.listen || '—')),
 					kvItem(_('Core'), E('code', {}, data.core || '—')),
 					kvItem(_('Split mode'), '%s · %s'.format(cfg.mode || '—', cfg.foreign_via || '—')),
 					kvItem(_('Cache'), '%d / %d (%s%%)'.format(cache.entries || 0, cache.capacity || 0, hitRate)),
+					kvItem(_('Learned'), String(data.learned || 0)),
 					kvItem(_('Queries'), '%d (%s %d · %s %d · %s %d · %s %d)'.format(
 						audit.total || 0, _('Direct'), audit.domestic || 0,
 						_('Proxy'), audit.foreign || 0, _('Blocked'), audit.blocked || 0,
-						_('Failed'), audit.failed || 0)),
+						_('Failed'), audit.failed || 0), 'flclash-kv-wide'),
 					kvItem(_('Rules'), '%s %d · %s %d · %s %d · %s %d · CN %d'.format(
 						_('domestic'), ruleCounts.domestic || 0,
 						_('foreign'), ruleCounts.foreign || 0,
 						_('block'), ruleCounts.block || 0,
 						_('adblock'), ruleCounts.adblock || 0,
-						ruleCounts.cn_ips || 0)),
-					kvItem(_('Learned'), String(data.learned || 0)),
-					kvItem('proxy-server-nameserver', (cfg.airport_proxy_dns && cfg.airport_proxy_dns.length)
-						? _('机场下发（直连隔离）: %s').format(cfg.airport_proxy_dns.join(', '))
-						: ((cfg.proxy_dns && cfg.proxy_dns.length)
-							? _('默认设置: %s').format(cfg.proxy_dns.join(', '))
-							: _('未指定（跟随国内 DNS 直连解析）')))
+						ruleCounts.cn_ips || 0), 'flclash-kv-full')
 				]),
-				data.last_error ? E('p', { 'class': 'alert-message warning' }, data.last_error) : '',
-				data.rule_update && data.rule_update.error
-					? E('p', { 'class': 'alert-message warning' }, data.rule_update.error) : ''
+				psnBlock,
+				notice(data.last_error, 'warning'),
+				notice(data.rule_update && data.rule_update.error, 'warning')
 			]);
 
 			const upstreams = [].concat(data.domestic || [], data.foreign || []);
@@ -154,8 +182,7 @@ function renderDnsEnginePanel() {
 				)
 			]);
 		}).catch((error) => {
-			dom.content(status, E('div', { 'class': 'alert-message error' },
-				error && error.message ? error.message : String(error)));
+			dom.content(status, notice(error && error.message ? error.message : String(error), 'error'));
 		});
 	};
 
@@ -289,11 +316,11 @@ function renderMixinPanel() {
 function renderRulesPanel() {
 	const controller = this;
 	const geoBody = E('tbody');
-	const geoTable = E('table', { 'class': 'table flclash-table' }, [
+	const geoTable = E('table', { 'class': 'table flclash-table flclash-geo-table' }, [
 		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th flclash-col-mid' }, _('Geo Rule-Set')),
-			E('th', { 'class': 'th flclash-col-narrow' }, _('Status')),
-			E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
+			E('th', { 'class': 'th' }, _('Geo Rule-Set')),
+			E('th', { 'class': 'th flclash-col-status' }, _('Status')),
+			E('th', { 'class': 'th flclash-col-size' }, _('Size')),
 			E('th', { 'class': 'th' }, _('Updated'))
 		]),
 		geoBody
@@ -397,7 +424,7 @@ function renderRulesPanel() {
 							.catch(fc.notifyError))
 				}, [ _('Update Geo/.srs') ])
 			]),
-			E('div', { 'style': 'overflow-x:auto' }, [ geoTable ])
+			E('div', { 'class': 'flclash-table-wrap' }, [ geoTable ])
 		]),
 		E('div', { 'class': 'cbi-section' }, [
 			E('div', { 'class': 'flclash-toolbar' }, [
@@ -405,7 +432,7 @@ function renderRulesPanel() {
 				E('span', { 'class': 'flclash-fill' }),
 				search
 			]),
-			E('div', { 'style': 'overflow-x:auto' }, [
+			E('div', { 'class': 'flclash-table-wrap' }, [
 				E('table', { 'class': 'table flclash-table' }, [
 					E('tr', { 'class': 'tr table-titles' }, [
 						E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
@@ -539,7 +566,7 @@ function renderBackupPanel() {
 			E('button', { 'type': 'button',
 				'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
 		]),
-		E('div', { 'style': 'overflow-x:auto;margin-top:10px' }, [
+		E('div', { 'class': 'flclash-table-wrap', 'style': 'margin-top:10px' }, [
 			E('table', { 'class': 'table flclash-table' }, [
 				E('tr', { 'class': 'tr table-titles' }, [
 					E('th', { 'class': 'th' }, _('Name')),

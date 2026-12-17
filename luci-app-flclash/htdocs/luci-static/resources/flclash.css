@@ -1360,3 +1360,156 @@ table.flclash-table td.flclash-actions .btn {
 		transition: none !important;
 	}
 }
+
+/* --------------------------------------------------- DNS stats & endpoints
+ *
+ * The DNS Engine overview used an auto-fill grid where long counters wrapped
+ * mid-phrase and airport DoH URLs were squeezed into one narrow column. Four
+ * fixed columns with span classes keep short fields compact while Queries and
+ * Rules get room to breathe; endpoint URLs are listed one per row instead of
+ * being packed into a single label. */
+.flclash-dns-stats {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 14px 22px;
+	margin: 10px 0 12px;
+}
+
+.flclash-dns-stats > div {
+	min-width: 0;
+}
+
+.flclash-dns-stats .flclash-kv-wide {
+	grid-column: span 2;
+}
+
+.flclash-dns-stats .flclash-kv-full {
+	grid-column: 1 / -1;
+}
+
+.flclash-dns-stats .flclash-v {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.flclash-psn {
+	margin: 10px 0;
+	min-width: 0;
+}
+
+.flclash-psn-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	margin-bottom: 6px;
+}
+
+.flclash-psn-title {
+	font-size: .8em;
+	letter-spacing: .02em;
+	text-transform: uppercase;
+	opacity: .55;
+}
+
+.flclash-psn-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.flclash-psn-url {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 100%;
+	padding: 5px 9px;
+	border: 1px solid rgba(127, 127, 127, .2);
+	border-radius: 6px;
+	background: rgba(127, 127, 127, .08);
+	font-family: monospace;
+	font-size: .88em;
+	line-height: 1.45;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+}
+
+.flclash-psn-empty {
+	font-size: .92em;
+	opacity: .65;
+}
+
+.flclash-notice {
+	margin: 10px 0;
+	padding: 10px 12px 10px 14px;
+	border: 1px solid rgba(127, 127, 127, .22);
+	border-left: 3px solid #d99a2b;
+	border-radius: 8px;
+	background: rgba(217, 154, 43, .08);
+	line-height: 1.55;
+	font-size: .94em;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.flclash-notice.error {
+	border-left-color: #e04f4f;
+	background: rgba(224, 79, 79, .08);
+}
+
+.flclash-notice-title {
+	margin-bottom: 4px;
+	font-weight: 600;
+	font-size: .9em;
+	opacity: .75;
+}
+
+.flclash-notice-line {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.flclash-notice-line + .flclash-notice-line {
+	margin-top: 3px;
+}
+
+/* Tables scroll inside their own wrapper; forcing the table to fill the
+ * wrapper also removes the spurious hairline horizontal scrollbar some
+ * themes introduced by adding padding/borders around width:100%. */
+.flclash-table-wrap {
+	width: 100%;
+	max-width: 100%;
+	overflow-x: auto;
+	box-sizing: border-box;
+	-webkit-overflow-scrolling: touch;
+}
+
+.flclash-table-wrap > table.flclash-table {
+	display: table;
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	box-sizing: border-box;
+}
+
+table.flclash-geo-table th.flclash-col-status,
+table.flclash-geo-table td:nth-child(2) {
+	width: 16%;
+}
+
+table.flclash-geo-table th.flclash-col-size,
+table.flclash-geo-table td:nth-child(3) {
+	width: 16%;
+}
+
+@media (max-width: 1000px) {
+	.flclash-dns-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 14px;
+	}
+
+	.flclash-dns-stats .flclash-kv-wide,
+	.flclash-dns-stats .flclash-kv-full {
+		grid-column: 1 / -1;
+	}
+}

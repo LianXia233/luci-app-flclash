@@ -606,7 +606,8 @@ return view.extend({
 
 		/* ------------------------------------------------------- Split DNS */
 
-		const psnStatus = E('span', { 'class': 'label' }, _('Collecting data...'));
+		const psnStatus = E('div', { 'class': 'flclash-psn' },
+			E('span', { 'class': 'label' }, _('Collecting data...')));
 		o = s.taboption('dns', form.DummyValue, '_psn_status', _('机场下发 proxy-server-nameserver'));
 		o.render = function () {
 			return E('div', { 'class': 'cbi-value' }, [
@@ -618,22 +619,32 @@ return view.extend({
 				])
 			]);
 		};
+		const renderPsn = (title, detail, urls, tone) => E('div', { 'class': 'flclash-psn' }, [
+			E('div', { 'class': 'flclash-psn-head' }, [
+				E('span', { 'class': 'flclash-psn-title' }, title),
+				E('span', { 'class': 'label ' + (tone || '') }, detail)
+			]),
+			E('div', { 'class': 'flclash-psn-list' },
+				urls.map((url) => E('code', { 'class': 'flclash-psn-url' }, url)))
+		]);
 		L.resolveDefault(fc.dnsEngine(), {}).then((res) => {
 			const cfg = (res && res.settings) || {};
 			const ap = cfg.airport_proxy_dns || [];
 			const def = cfg.proxy_dns || [];
 			if (ap.length) {
-				psnStatus.className = 'label success';
-				dom.content(psnStatus, _('已识别机场下发: %s').format(ap.join(', ')));
+				dom.content(psnStatus, renderPsn(
+					'proxy-server-nameserver',
+					_('已识别机场下发 · %d 个 · 直连隔离').format(ap.length), ap, 'success'));
 			} else if (def.length) {
-				psnStatus.className = 'label';
-				dom.content(psnStatus, _('未下发，使用默认: %s').format(def.join(', ')));
+				dom.content(psnStatus, renderPsn(
+					'proxy-server-nameserver',
+					_('机场未下发 · 默认设置 · %d 个').format(def.length), def, ''));
 			} else {
-				psnStatus.className = 'label';
-				dom.content(psnStatus, _('未下发（跟随国内 DNS 直连解析）'));
+				dom.content(psnStatus, E('div', { 'class': 'flclash-psn is-empty' },
+					E('span', { 'class': 'flclash-psn-empty' }, _('未下发（跟随国内 DNS 直连解析）'))));
 			}
 		}).catch(() => {
-			dom.content(psnStatus, _('DNS 引擎未运行'));
+			dom.content(psnStatus, E('span', { 'class': 'flclash-psn-empty' }, _('DNS 引擎未运行')));
 		});
 
 		o = s.taboption('dns', form.SectionValue, '_dns_split', form.NamedSection, 'dns', 'flclash');

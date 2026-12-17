@@ -90,7 +90,7 @@
         '<textarea class="input dns-area" data-role="bootstrap_dns" rows="2" spellcheck="false"></textarea>' +
         '<div class="settings-row"><div class="row-copy"><div class="row-title">节点域名默认 DNS（proxy-server-nameserver）</div>' +
           '<div class="row-desc">按顺序优先解析：首个上游单独优先尝试，超时后其余上游并发兜底。直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。</div>' +
-          '<div class="row-desc" data-role="airport-psn" style="color:var(--primary);margin-top:3px"></div></div></div>' +
+          '<div class="dns-psn" data-role="airport-psn"></div></div></div>' +
         '<textarea class="input dns-area" data-role="proxy_dns" rows="2" spellcheck="false" placeholder="留空则使用国内 DNS，如 https://223.5.5.5/dns-query"></textarea>' +
 
         '<div class="settings-row"><div class="row-copy"><div class="row-title">EDNS Client Subnet</div>' +
@@ -178,6 +178,19 @@
     function joined(values) { return (values || []).join('\n'); }
     function chip(text, tone) { return '<span class="chip ' + (tone || 'chip-plain') + '">' + ui.esc(text) + '</span>'; }
 
+    function psnListHtml(urls) {
+      return '<div class="dns-psn-list">' + (urls || []).map(function (url) {
+        return '<code class="dns-psn-url" title="' + ui.esc(url) + '">' + ui.esc(url) + '</code>';
+      }).join('') + '</div>';
+    }
+
+    function noticeHtml(text, kind) {
+      const lines = String(text || '').split(/;\s+/).map(function (line) { return line.trim(); }).filter(Boolean);
+      if (!lines.length) return '';
+      return '<div class="dns-notice' + (kind === 'error' ? ' is-error' : '') + '">' +
+        lines.map(function (line) { return '<div>' + ui.esc(line) + '</div>'; }).join('') + '</div>';
+    }
+
     /* colClasses (optional): per-column class names. Phones hide every
      * column marked c-opt (see app.css) instead of letting nine nowrap
      * columns squeeze each other into three-character ellipses. */
@@ -235,10 +248,30 @@
       summary.innerHTML = rows.map(function (row) {
         return '<div class="kv"><span class="k">' + ui.esc(row[0]) + '</span><span class="v">' + ui.esc(row[1]) + '</span></div>';
       }).join('') +
-        (status.last_error ? '<div class="settings-row"><div class="row-copy"><div class="row-title" style="color:var(--danger)">' + ui.esc(status.last_error) + '</div></div></div>' : '');
-      ruleState.textContent = update.running ? '正在更新…' :
-        (update.error ? ('上次更新失败：' + update.error) :
+        (status.last_error
+          ? '<div class="settings-row"><div class="row-copy"><div class="row-title">最近错误</div>' +
+            noticeHtml(status.last_error, 'error') + '</div></div>'
+          : '');
+      ruleState.innerHTML = update.running ? '正在更新…' :
+        (update.error ? '上次更新失败：' + noticeHtml(update.error) :
           (update.last ? ('上次更新：' + ui.clock(update.last)) : '尚未更新'));
+    }
+
+    function renderAirportPsn() {
+      const psnBox = field('airport-psn');
+      if (!psnBox) return;
+      const ap = (status.settings && status.settings.airport_proxy_dns) || [];
+      const key = ap.join('\n');
+      if (psnBox.getAttribute('data-psn-key') === key) return;
+      psnBox.setAttribute('data-psn-key', key);
+      if (ap.length) {
+        psnBox.innerHTML = '<div class="dns-psn-head">' +
+          '<span class="dns-psn-badge">机场下发 · 直连隔离</span>' +
+          '<span class="dns-psn-meta">共 ' + ap.length + ' 个 · 仅解析当前机场节点域名</span>' +
+          '</div>' + psnListHtml(ap);
+      } else {
+        psnBox.innerHTML = '<div class="dns-psn-empty">当前订阅未下发专用解析器，将使用下方默认设置（留空则走国内 DNS）</div>';
+      }
     }
 
     function paintPresetHints() {
@@ -262,8 +295,8 @@
             hint.textContent = '已使用上方自定义列表（覆盖预设）';
             hint.style.color = 'var(--muted)';
           } else if (urls.length) {
-            hint.textContent = '当前预设生效：' + urls.join(' , ');
-            hint.style.color = 'var(--primary)';
+            hint.innerHTML = '<div class="dns-preset-caption">当前预设生效</div>' + psnListHtml(urls);
+            hint.style.color = '';
           } else {
             hint.textContent = '';
           }
@@ -280,13 +313,7 @@
       field('foreign_dns').value = joined(cfg.foreign);
       field('bootstrap_dns').value = joined(cfg.bootstrap);
       field('proxy_dns').value = joined(cfg.proxy_dns);
-      const psnBox = field('airport-psn');
-      if (psnBox) {
-        const ap = cfg.airport_proxy_dns || [];
-        psnBox.textContent = ap.length
-          ? ('当前订阅已识别机场下发：' + ap.join(' , ') + '（直连解析，仅用于当前机场节点域名）')
-          : '当前订阅未下发专用解析器，将使用下方默认设置（留空则走国内 DNS）';
-      }
+      renderAirportPsn();
       field('ecs').value = cfg.ecs || '';
       field('cache_size').value = String(cfg.cache_size || 20000);
       field('cache_lazy_ttl').value = String(cfg.cache_lazy_ttl || 0);
@@ -371,6 +398,7 @@
         status = results[0] || {};
         queries = (results[1] && results[1].queries) || [];
         renderSummary();
+        renderAirportPsn();
         if (!formDirty) {
           renderToggles();
           fillForm();

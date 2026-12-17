@@ -1698,6 +1698,7 @@ impl Engine {
             let client = match reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(8))
+                .user_agent(concat!("luci-app-flclash/", env!("CARGO_PKG_VERSION")))
                 // Try direct first; download_rule() retries through the core's
                 // mixed proxy explicitly. Inheriting HTTP(S)_PROXY here would
                 // make the "direct" attempt silently proxied (and fail when
@@ -2329,28 +2330,139 @@ fn default_route(settings: &Settings, rule: &mut String) -> Route {
     }
 }
 
+/// Waits briefly for the core's local mixed port to come up. Rule refreshes
+/// can race a core reload/restart, and dialing the port before sing-box binds
+/// it only produces a misleading "connection refused".
+async fn wait_for_local_port(port: u16, timeout: Duration) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + timeout;
+    loop {
+        if matches!(
+            tokio::time::timeout(Duration::from_millis(200), TcpStream::connect(addr)).await,
+            Ok(Ok(_))
+        ) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+}
+
 /// Downloads one rule source, direct first and through the local mixed proxy
-/// second (many rule repositories are unreachable without the proxy).
+/// second (many rule repositories are unreachable without the proxy). A
+/// transient TLS EOF or a core reload that has not opened the mixed port yet
+/// is retried instead of failing the whole refresh.
 async fn download_rule(
     client: &reqwest::Client,
     url: &str,
     mixed_port: u16,
 ) -> Result<Vec<u8>, String> {
-    let direct = fetch_rule(client, url).await;
-    if direct.is_ok() {
-        return direct;
+    const ATTEMPTS: usize = 3;
+    let (proxied, mut proxy_error) = match reqwest::Proxy::all(format!("http://127.0.0.1:{mixed_port}")) {
+        Ok(proxy) => match reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(8))
+            .user_agent(concat!("luci-app-flclash/", env!("CARGO_PKG_VERSION")))
+            .proxy(proxy)
+            .build()
+        {
+            Ok(proxied) => (Some(proxied), String::new()),
+            Err(error) => (None, format!("proxy client: {error}")),
+        },
+        Err(error) => (None, format!("proxy: {error}")),
+    };
+    let mut direct_error = String::new();
+    for attempt in 0..ATTEMPTS {
+        match fetch_rule(client, url).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => direct_error = error,
+        }
+        if let Some(proxy_client) = proxied.as_ref() {
+            let port_wait = if attempt == 0 {
+                Duration::from_millis(800)
+            } else {
+                Duration::from_millis(1500)
+            };
+            if wait_for_local_port(mixed_port, port_wait).await {
+                match fetch_rule(proxy_client, url).await {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(error) => proxy_error = error,
+                }
+            } else {
+                proxy_error = format!("127.0.0.1:{mixed_port} 未监听");
+            }
+        }
+        if attempt + 1 < ATTEMPTS {
+            let backoff = if attempt == 0 { 500 } else { 1200 };
+            tokio::time::sleep(Duration::from_millis(backoff)).await;
+        }
     }
-    let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{mixed_port}"))
-        .map_err(|error| format!("proxy: {error}"))?;
-    match reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(8))
-        .proxy(proxy)
-        .build()
+    Err(format!(
+        "直连未成功（{}）；经本地代理 127.0.0.1:{mixed_port} 重试也未成功（{}）",
+        summarize_rule_error(&direct_error),
+        summarize_rule_error(&proxy_error)
+    ))
+}
+
+fn clip_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+/// Turns reqwest/rustls error chains into one short, UI-friendly sentence.
+/// The raw chains are many layers deep and often include a docs.rs URL, which
+/// used to turn the DNS Engine page into a wall of orange text.
+fn summarize_rule_error(error: &str) -> String {
+    let trimmed = error.trim();
+    if trimmed.is_empty() {
+        return "未知错误".into();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let short_prefix = trimmed.starts_with("HTTP ")
+        || trimmed.starts_with("rule source exceeds")
+        || trimmed.starts_with("proxy:")
+        || trimmed.starts_with("proxy client:");
+    if short_prefix {
+        return clip_text(trimmed, 96);
+    }
+    if lower.contains("connection refused") {
+        return "连接被拒绝".into();
+    }
+    if lower.contains("close_notify")
+        || lower.contains("unexpected eof")
+        || lower.contains("error decoding response body")
+        || lower.contains("error reading a body")
+        || lower.contains("unexpected end of file")
     {
-        Ok(proxied) => fetch_rule(&proxied, url).await,
-        Err(error) => direct.map_err(|direct_error| format!("{direct_error}; proxy: {error}")),
+        return "TLS 连接被远端提前关闭".into();
     }
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return "请求超时".into();
+    }
+    if lower.contains("connection reset") || lower.contains("os error 104") {
+        return "连接被重置".into();
+    }
+    if lower.contains("dns error")
+        || lower.contains("failed to lookup")
+        || lower.contains("could not resolve")
+    {
+        return "域名解析失败".into();
+    }
+    if lower.contains("certificate") || lower.contains("handshake") || lower.contains("tls") {
+        return "TLS 握手失败".into();
+    }
+    if lower.contains("network is unreachable") || lower.contains("no route to host") {
+        return "网络不可达".into();
+    }
+    let first = trimmed.split(" <- ").next().unwrap_or(trimmed);
+    let clean = first.split(": https://").next().unwrap_or(first);
+    clip_text(clean, 96)
 }
 
 fn download_error(error: &dyn std::error::Error) -> String {
@@ -2557,6 +2669,19 @@ mod tests {
             .domestic_specs()
             .iter()
             .any(|spec| spec.contains("223.5.5.5")));
+    }
+
+    #[test]
+    fn rule_download_errors_are_summarized() {
+        let tls = "error decoding response body <- request or response body error <- error reading a body from connection <- peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof";
+        assert_eq!(summarize_rule_error(tls), "TLS 连接被远端提前关闭");
+        let refused = "error sending request for url (https://example.com/a.txt) <- client error (Connect) <- tunnel error: failed to create underlying connection <- tcp connect error <- Connection refused (os error 111)";
+        assert_eq!(summarize_rule_error(refused), "连接被拒绝");
+        assert_eq!(summarize_rule_error("HTTP 404"), "HTTP 404");
+        assert_eq!(summarize_rule_error("operation timed out"), "请求超时");
+        let missing = "127.0.0.1:7892 未监听";
+        assert_eq!(summarize_rule_error(missing), missing);
+        assert!(summarize_rule_error(tls).len() < 40);
     }
 
     #[test]

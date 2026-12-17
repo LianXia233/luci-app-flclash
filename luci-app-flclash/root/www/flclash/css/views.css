@@ -339,6 +339,36 @@
   font-size: 12px;
 }
 .settings-row + .dns-area { margin-top: -4px; }
+
+/* DNS engine: airport-provided resolver lists and rule-update warnings.
+ * Long DoH URLs get one compact row each instead of wrapping in the middle
+ * of a sentence; update errors are shown as short stacked lines. */
+.dns-psn { margin-top: 8px; min-width: 0; }
+.dns-psn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
+.dns-psn-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 700;
+}
+.dns-psn-meta { font-size: 11.5px; color: var(--muted); }
+.dns-psn-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dns-psn-url {
+  display: block; width: 100%; max-width: 100%; box-sizing: border-box;
+  padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--tile); color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px; line-height: 1.45;
+  white-space: normal; overflow-wrap: anywhere; word-break: break-all;
+}
+.dns-psn-empty { font-size: 12px; color: var(--muted); }
+.dns-preset-caption { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.dns-notice {
+  margin-top: 6px; padding: 8px 10px; border-radius: 9px;
+  border: 1px solid var(--line); border-left: 3px solid var(--warn);
+  background: var(--warn-soft); color: var(--text);
+  font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; word-break: break-word;
+}
+.dns-notice.is-error { border-left-color: var(--bad); background: var(--bad-soft); }
+.dns-notice > div + div { margin-top: 3px; }
 .editor-area { min-height: 220px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 .chip.is-warn { background: var(--warn-soft); color: var(--warn); }
 
