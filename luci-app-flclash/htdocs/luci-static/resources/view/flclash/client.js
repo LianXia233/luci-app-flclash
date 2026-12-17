@@ -194,10 +194,10 @@ function pickerMembers(state, group) {
 }
 
 function manualNodePicker(state, controller) {
-	const profSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
-	const groupSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
-	const nodeSel = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:12rem' });
-	const note = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:8px' });
+	const profSel = E('select', { 'class': 'cbi-input-select' });
+	const groupSel = E('select', { 'class': 'cbi-input-select' });
+	const nodeSel = E('select', { 'class': 'cbi-input-select' });
+	const note = E('span', { 'class': 'cbi-section-descr flclash-node-note' });
 	let current = state || { groups: [], nodes: [] };
 	let groupName = null;
 	let profiles = [];
@@ -376,16 +376,22 @@ function manualNodePicker(state, controller) {
 	}).catch(() => {});
 
 	return {
-		element: E('div', { 'class': 'flclash-toolbar', 'style': 'gap:8px;margin:0' }, [
-			E('span', { 'class': 'cbi-section-descr' }, _('配置')),
-			profSel,
-			profBtn,
-			E('span', { 'class': 'cbi-section-descr' }, _('Proxy group')),
-			groupSel,
-			E('span', { 'class': 'cbi-section-descr' }, _('Node')),
-			nodeSel,
-			applyBtn,
-			note
+		element: E('div', { 'class': 'flclash-node-picker' }, [
+			E('div', { 'class': 'flclash-node-row' }, [
+				E('span', { 'class': 'flclash-node-label' }, _('配置')),
+				profSel,
+				profBtn
+			]),
+			E('div', { 'class': 'flclash-node-row' }, [
+				E('span', { 'class': 'flclash-node-label' }, _('Proxy group')),
+				groupSel
+			]),
+			E('div', { 'class': 'flclash-node-row' }, [
+				E('span', { 'class': 'flclash-node-label' }, _('Node')),
+				nodeSel,
+				applyBtn
+			]),
+			E('div', { 'class': 'flclash-node-row is-note' }, note)
 		]),
 		update: update
 	};
@@ -619,9 +625,8 @@ return view.extend({
 				])
 			]);
 		};
-		const renderPsn = (title, detail, urls, tone) => E('div', { 'class': 'flclash-psn' }, [
+		const renderPsn = (detail, urls, tone) => E('div', { 'class': 'flclash-psn' }, [
 			E('div', { 'class': 'flclash-psn-head' }, [
-				E('span', { 'class': 'flclash-psn-title' }, title),
 				E('span', { 'class': 'label ' + (tone || '') }, detail)
 			]),
 			E('div', { 'class': 'flclash-psn-list' },
@@ -633,11 +638,9 @@ return view.extend({
 			const def = cfg.proxy_dns || [];
 			if (ap.length) {
 				dom.content(psnStatus, renderPsn(
-					'proxy-server-nameserver',
 					_('已识别机场下发 · %d 个 · 直连隔离').format(ap.length), ap, 'success'));
 			} else if (def.length) {
 				dom.content(psnStatus, renderPsn(
-					'proxy-server-nameserver',
 					_('机场未下发 · 默认设置 · %d 个').format(def.length), def, ''));
 			} else {
 				dom.content(psnStatus, E('div', { 'class': 'flclash-psn is-empty' },
@@ -656,7 +659,7 @@ return view.extend({
 		so.rmempty = false;
 
 		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
-		so.placeholder = 'tls://dot.pub';
+		so.placeholder = _('输入地址后点击 + 添加');
 		so.validate = function (section_id, value) {
 			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
@@ -665,7 +668,7 @@ return view.extend({
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'foreign_dns', _('国外 DNS 服务器'));
-		so.placeholder = 'https://1.1.1.1/dns-query';
+		so.placeholder = _('输入地址后点击 + 添加');
 		so.validate = function (section_id, value) {
 			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
@@ -674,7 +677,7 @@ return view.extend({
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'bootstrap_dns', _('Bootstrap DNS（纯 IP）'));
-		so.placeholder = '223.5.5.5';
+		so.placeholder = _('输入纯 IP 后点击 + 添加');
 		so.validate = function (section_id, value) {
 			return (!value || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('plain IP address'));
@@ -684,7 +687,7 @@ return view.extend({
 
 		so = ss.option(form.DynamicList, 'proxy_dns', _('节点域名默认 DNS（proxy-server-nameserver）'),
 			_('机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。'));
-		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.placeholder = _('输入地址后点击 + 添加');
 		so.validate = function (section_id, value) {
 			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));
