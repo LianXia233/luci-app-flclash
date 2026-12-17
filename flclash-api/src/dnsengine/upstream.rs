@@ -544,32 +544,35 @@ impl Upstream {
         sni: Option<&str>,
     ) -> Result<Vec<u8>, String> {
         let addr = self.resolve(bootstrap).await?;
-        let connect = TcpStream::connect(addr);
-        let stream = tokio::time::timeout(self.timeout, connect)
-            .await
-            .map_err(|_| "connect timeout".to_string())?
-            .map_err(|error| format!("connect: {error}"))?;
-        let _ = stream.set_nodelay(true);
-        match sni {
-            Some(sni) => {
-                let config = tls_config()?;
-                let connector = tokio_rustls::TlsConnector::from(config);
-                let server_name = match sni.parse::<IpAddr>() {
-                    Ok(ip) => tokio_rustls::rustls::pki_types::ServerName::IpAddress(ip.into()),
-                    Err(_) => {
-                        tokio_rustls::rustls::pki_types::ServerName::try_from(sni.to_string())
-                            .map_err(|_| format!("invalid TLS server name `{sni}`"))?
-                    }
-                };
-                let tls =
-                    tokio::time::timeout(self.timeout, connector.connect(server_name, stream))
-                        .await
-                        .map_err(|_| "TLS handshake timeout".to_string())?
-                        .map_err(|error| format!("TLS handshake: {error}"))?;
-                exchange_stream(tls, wire, self.timeout).await
+        let Some(sni) = sni else {
+            let mut stream = connect_tcp(addr, self.timeout).await?;
+            return exchange_stream(&mut stream, wire, self.timeout).await;
+        };
+        let key = format!("{addr}|{sni}");
+        // Reuse an idle DoT connection when one is pooled. A server-side idle
+        // close shows up as a fast read/write EOF on the stale socket, so fall
+        // through to one fresh connection instead of surfacing the failure.
+        if let Some(mut stream) = dot_take(&key) {
+            if let Ok(response) = exchange_stream(&mut stream, wire, self.timeout).await {
+                dot_put(key, stream);
+                return Ok(response);
             }
-            None => exchange_stream(stream, wire, self.timeout).await,
         }
+        let stream = connect_tcp(addr, self.timeout).await?;
+        let config = tls_config()?;
+        let connector = tokio_rustls::TlsConnector::from(config);
+        let server_name = match sni.parse::<IpAddr>() {
+            Ok(ip) => tokio_rustls::rustls::pki_types::ServerName::IpAddress(ip.into()),
+            Err(_) => tokio_rustls::rustls::pki_types::ServerName::try_from(sni.to_string())
+                .map_err(|_| format!("invalid TLS server name `{sni}`"))?,
+        };
+        let mut tls = tokio::time::timeout(self.timeout, connector.connect(server_name, stream))
+            .await
+            .map_err(|_| "TLS handshake timeout".to_string())?
+            .map_err(|error| format!("TLS handshake: {error}"))?;
+        let response = exchange_stream(&mut tls, wire, self.timeout).await?;
+        dot_put(key, tls);
+        Ok(response)
     }
 
     async fn query_doh(
@@ -742,8 +745,53 @@ async fn resolve_host(
     })
 }
 
+type DotStream = tokio_rustls::client::TlsStream<TcpStream>;
+
+const DOT_IDLE: Duration = Duration::from_secs(25);
+const DOT_POOL_PER_KEY: usize = 4;
+
+fn dot_pools() -> &'static Mutex<HashMap<String, Vec<(DotStream, Instant)>>> {
+    static POOLS: OnceLock<Mutex<HashMap<String, Vec<(DotStream, Instant)>>>> = OnceLock::new();
+    POOLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dot_take(key: &str) -> Option<DotStream> {
+    let mut pools = dot_pools().lock().ok()?;
+    let entries = pools.get_mut(key)?;
+    while let Some((stream, idle_since)) = entries.pop() {
+        if idle_since.elapsed() < DOT_IDLE {
+            return Some(stream);
+        }
+    }
+    None
+}
+
+fn dot_put(key: String, stream: DotStream) {
+    let Ok(mut pools) = dot_pools().lock() else {
+        return;
+    };
+    if pools.len() > 64 {
+        pools.clear();
+    }
+    let entries = pools.entry(key).or_default();
+    entries.retain(|(_, idle_since)| idle_since.elapsed() < DOT_IDLE);
+    if entries.len() < DOT_POOL_PER_KEY {
+        entries.push((stream, Instant::now()));
+    }
+}
+
+async fn connect_tcp(addr: SocketAddr, timeout: Duration) -> Result<TcpStream, String> {
+    let connect = TcpStream::connect(addr);
+    let stream = tokio::time::timeout(timeout, connect)
+        .await
+        .map_err(|_| "connect timeout".to_string())?
+        .map_err(|error| format!("connect: {error}"))?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
 async fn exchange_stream<S>(
-    mut stream: S,
+    stream: &mut S,
     wire: &[u8],
     timeout: Duration,
 ) -> Result<Vec<u8>, String>
