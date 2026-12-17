@@ -360,7 +360,13 @@ impl Settings {
     /// rules file, the bundled SRS files and downloaded subscriptions.
     fn files_signature(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        for path in [&self.custom_rules, &self.cn_srs, &self.cn_ips_srs] {
+        let core_config = PathBuf::from("/etc/flclash/config.yaml");
+        for path in [
+            &self.custom_rules,
+            &self.cn_srs,
+            &self.cn_ips_srs,
+            &core_config,
+        ] {
             hash_file(&mut hasher, path);
         }
         if let Ok(entries) = std::fs::read_dir(&self.rules_dir) {
@@ -739,6 +745,13 @@ pub struct Engine {
     audit: Audit,
     domestic: RwLock<Arc<Group>>,
     foreign: RwLock<Arc<Group>>,
+    /// Airport-private DoH resolvers (`dns.proxy-server-nameserver`). Raced as
+    /// a group so one unreachable provider endpoint does not break every node
+    /// lookup.
+    provider: RwLock<Arc<Group>>,
+    /// Node server hostnames from the active config.yaml; only these names are
+    /// routed to the provider group.
+    node_domains: RwLock<Arc<Vec<String>>>,
     bootstrap: RwLock<Vec<SocketAddr>>,
     /// domain → unix expiry for names the compat path decided to proxy.
     learned: Mutex<HashMap<String, i64>>,
@@ -778,6 +791,12 @@ pub fn note_core_log(payload: &str) -> Vec<IpAddr> {
     ips
 }
 
+/// Loopback port the engine listens on; sing-box points node `domain_resolver`
+/// at this server so node names go through the airport-provider race group.
+pub fn guard_listen_port() -> u16 {
+    Settings::load().listen.port()
+}
+
 /// Starts the engine and its supervisor. Safe to call once at process start.
 pub fn spawn(state: Arc<crate::state::AppState>) {
     let settings = Settings::load();
@@ -790,6 +809,8 @@ pub fn spawn(state: Arc<crate::state::AppState>) {
         audit: Audit::new(),
         domestic: RwLock::new(Arc::new(Group::new(&[], 1500, 2))),
         foreign: RwLock::new(Arc::new(Group::new(&[], 1500, 2))),
+        provider: RwLock::new(Arc::new(Group::new(&[], 1500, 2))),
+        node_domains: RwLock::new(Arc::new(Vec::new())),
         bootstrap: RwLock::new(bootstrap),
         learned: Mutex::new(HashMap::new()),
         refresh_inflight: Mutex::new(HashSet::new()),
@@ -833,6 +854,61 @@ fn bootstrap_addrs(settings: &Settings) -> Vec<SocketAddr> {
     out
 }
 
+/// Reads the active config.yaml for node server hostnames and the airport's
+/// private `proxy-server-nameserver` DoH list. Returns (node_domains, specs).
+fn active_airport_resolvers() -> (Vec<String>, Vec<String>) {
+    let Ok(text) = std::fs::read_to_string("/etc/flclash/config.yaml") else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut domains: Vec<String> = Vec::new();
+    if let Some(proxies) = doc.get("proxies").and_then(|v| v.as_sequence()) {
+        for proxy in proxies {
+            let Some(server) = proxy.get("server").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let host = server
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_ascii_lowercase();
+            if host.is_empty() || host.parse::<IpAddr>().is_ok() {
+                continue;
+            }
+            if !domains.contains(&host) {
+                domains.push(host);
+            }
+        }
+    }
+    let mut specs: Vec<String> = Vec::new();
+    if let Some(value) = doc
+        .get("dns")
+        .and_then(|dns| dns.get("proxy-server-nameserver"))
+    {
+        let items: Vec<String> = match value {
+            serde_yaml::Value::String(s) => s
+                .split(',')
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect(),
+            serde_yaml::Value::Sequence(seq) => seq
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .filter(|item| !item.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        };
+        for item in items {
+            if !specs.contains(&item) {
+                specs.push(item);
+            }
+        }
+    }
+    (domains, specs)
+}
+
 impl Engine {
     // ---------------------------------------------------------- lifecycle
 
@@ -857,9 +933,12 @@ impl Engine {
             settings.timeout_ms,
             settings.concurrent,
         );
+        let (provider_domains, provider_specs) = active_airport_resolvers();
+        let provider = Group::new(&provider_specs, settings.timeout_ms, settings.concurrent);
         let mut errors = Vec::new();
         errors.extend(domestic.errors.iter().cloned());
         errors.extend(foreign.errors.iter().cloned());
+        errors.extend(provider.errors.iter().cloned());
         if domestic.is_empty() {
             errors.push("no usable domestic upstream".into());
         }
@@ -906,6 +985,12 @@ impl Engine {
         }
         if let Ok(mut slot) = self.foreign.write() {
             *slot = Arc::new(foreign);
+        }
+        if let Ok(mut slot) = self.provider.write() {
+            *slot = Arc::new(provider);
+        }
+        if let Ok(mut slot) = self.node_domains.write() {
+            *slot = Arc::new(provider_domains);
         }
         if let Ok(mut slot) = self.bootstrap.write() {
             *slot = bootstrap;
@@ -1008,6 +1093,24 @@ impl Engine {
             .unwrap_or_else(|_| Arc::new(Group::new(&[], 1500, 1)))
     }
 
+    fn provider_group(&self) -> Arc<Group> {
+        self.provider
+            .read()
+            .map(|group| group.clone())
+            .unwrap_or_else(|_| Arc::new(Group::new(&[], 1500, 1)))
+    }
+
+    fn is_node_domain(&self, name: &str) -> bool {
+        self.node_domains
+            .read()
+            .map(|domains| {
+                domains
+                    .iter()
+                    .any(|domain| name == domain.as_str() || name.ends_with(&format!(".{domain}")))
+            })
+            .unwrap_or(false)
+    }
+
     fn bootstrap_snapshot(&self) -> Vec<SocketAddr> {
         self.bootstrap
             .read()
@@ -1072,6 +1175,64 @@ impl Engine {
                 qtype,
                 String::new(),
             ));
+        }
+
+        // Node server hostnames resolve through every airport-private DoH endpoint
+        // at once (with failover to the domestic group) so a single dead
+        // provider endpoint cannot knock all nodes offline.
+        if self.is_node_domain(&name) {
+            let provider = self.provider_group();
+            if !provider.is_empty() {
+                let bootstrap = self.bootstrap_snapshot();
+                let (result, used_rule) = match provider.query(wire_bytes, None, &bootstrap).await {
+                    Ok(answer) => (Ok(answer), "airport-provider"),
+                    Err(_) => (
+                        self.group(false).query(wire_bytes, None, &bootstrap).await,
+                        "airport-provider-fallback",
+                    ),
+                };
+                return Some(match result {
+                    Ok((mut reply, upstream_tag)) => {
+                        if reply.len() >= 2 {
+                            wire::set_id(&mut reply, query.id);
+                        }
+                        self.finish(
+                            reply,
+                            "direct",
+                            upstream_tag,
+                            used_rule.into(),
+                            false,
+                            false,
+                            started,
+                            client,
+                            transport,
+                            &name,
+                            qtype,
+                            String::new(),
+                        )
+                    }
+                    Err(error) => {
+                        let reply = wire::build_reply(wire_bytes, wire::RCODE_SERVFAIL);
+                        if reply.is_empty() {
+                            return None;
+                        }
+                        self.finish(
+                            reply,
+                            "error",
+                            String::new(),
+                            used_rule.into(),
+                            false,
+                            false,
+                            started,
+                            client,
+                            transport,
+                            &name,
+                            qtype,
+                            error,
+                        )
+                    }
+                });
+            }
         }
 
         // Rule decision.

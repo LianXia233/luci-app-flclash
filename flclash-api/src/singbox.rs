@@ -1873,30 +1873,29 @@ fn dns_object(
         foreign_tags.push(tag);
     }
 
-    // 4.5) Provider resolvers. Dialed directly, never through the tunnel:
-    //      routing them through it would make resolving a node depend on that
-    //      very node. Their hostnames are bootstrapped by the domestic
-    //      encrypted resolver, and they are wired to the node names only.
-    let mut provider_tags: Vec<String> = Vec::new();
-    for (idx, url) in proxy_server_dns_endpoints(y).iter().enumerate() {
-        let tag = format!("dns-provider-{idx}");
-        let mut srv = dns_server_tagged(url, &tag, "", Some(DNS_DIRECT_DETOUR));
-        if let Some(path) = doh_path(url) {
-            srv["path"] = json!(path);
-        }
-        let (_, host, _) = parse_dns_addr(url);
-        if !host.is_empty() && !is_ip(&host) {
-            srv["domain_resolver"] = json!({"server": domestic.clone(), "strategy": strategy});
-        }
-        servers.push(srv);
-        provider_tags.push(tag);
+    // 4.5) Provider resolvers. The subscription usually lists several private
+    //      DoH endpoints; sing-box's `domain_resolver` takes a single server
+    //      tag, so node names are pointed at the local dnsengine which races
+    //      every airport endpoint as a failover group and falls back to the
+    //      domestic resolver if all of them fail.
+    let provider_local = !proxy_server_dns_endpoints(y).is_empty();
+    if provider_local {
+        servers.push(json!({
+            "type": "udp",
+            "tag": "dns-provider-local",
+            "server": "127.0.0.1",
+            "server_port": crate::dnsengine::guard_listen_port(),
+        }));
     }
     let node_domains = node_server_domains(y);
-    if let Some(tag) = provider_tags.first() {
+    if provider_local {
         if !node_domains.is_empty() {
             // First rule wins: node names must never fall through to a public
             // or proxied resolver and come back polluted.
-            rules.insert(0, json!({"domain": node_domains, "server": tag}));
+            rules.insert(
+                0,
+                json!({"domain": node_domains, "server": "dns-provider-local"}),
+            );
         }
     } else if !node_domains.is_empty() {
         // No airport-provided resolver: resolve node names through the direct
@@ -2571,7 +2570,7 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
                     default_strategy
                 };
                 outbound["domain_resolver"] =
-                    json!({"server": "dns-provider-0", "strategy": strategy});
+                    json!({"server": "dns-provider-local", "strategy": strategy});
             }
         }
     }
@@ -3678,10 +3677,10 @@ rules:
             assert_eq!(o["server"], json!("node.example.com"), "{tag}");
         }
         let v6 = outbounds.iter().find(|o| o["tag"] == "v6prefer").unwrap();
-        assert_eq!(v6["domain_resolver"]["server"], json!("dns-provider-0"));
+        assert_eq!(v6["domain_resolver"]["server"], json!("dns-provider-local"));
         assert_eq!(v6["domain_resolver"]["strategy"], json!("prefer_ipv6"));
         let v4 = outbounds.iter().find(|o| o["tag"] == "v4default").unwrap();
-        assert_eq!(v4["domain_resolver"]["server"], json!("dns-provider-0"));
+        assert_eq!(v4["domain_resolver"]["server"], json!("dns-provider-local"));
         assert_ne!(v4["domain_resolver"]["strategy"], json!("prefer_ipv6"));
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -4702,7 +4701,7 @@ rules:
         let servers = out.object["servers"].as_array().unwrap();
         assert!(!servers
             .iter()
-            .any(|server| server["tag"] == "dns-provider-0"));
+            .any(|server| server["tag"] == "dns-provider-local"));
 
         // Airport publishes its own resolver: only that resolver answers the
         // node names, it is always direct (no detour), and its hostname is
@@ -4720,15 +4719,15 @@ rules:
             .iter()
             .find(|rule| rule["domain"] == json!(["node.example.com"]))
             .expect("node domain rule");
-        assert_eq!(rule["server"], "dns-provider-0");
+        assert_eq!(rule["server"], "dns-provider-local");
         let provider = out.object["servers"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|server| server["tag"] == "dns-provider-0")
+            .find(|server| server["tag"] == "dns-provider-local")
             .expect("provider server");
-        assert_eq!(provider["detour"], "dns-direct");
-        assert_eq!(provider["domain_resolver"]["server"], "dns-domestic-0");
+        assert_eq!(provider["type"], "udp");
+        assert_eq!(provider["server"], "127.0.0.1");
         std::fs::remove_dir_all(&dir).ok();
     }
 
