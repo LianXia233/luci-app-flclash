@@ -62,6 +62,7 @@ test/dns-handooff.sh             DNS 接管与交接测试脚本
    - `flclash-api/Cargo.toml`（`version`）
    - `flclash-api/Cargo.lock`（`flclash-api` 包版本）
    - `luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js`（`FLCLASH_UI_VERSION`）
+6. **DNS 上游与规则源策略**：DoT 上游复用持久 TLS 连接池（每上游 key 最多 4 条、空闲 25 秒回收，连接过期/被关闭自动重建重试），改动上游连接逻辑时不要退回“每次查询新建连接”。在线规则源下载必须带 `User-Agent`；直连失败时等待本地 mixed 端口就绪后经代理最多重试 3 次；对外错误摘要保持中文短句，不暴露完整英文错误链。
 
 ## 4. 构建与静态校验
 
@@ -114,6 +115,10 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
 - **表单行**：手机端统一标题在上、控件在下且占满整行（沿用 `#cbi-flclash .cbi-value` 结构）。
 - **主题变量**：颜色、圆角、间距统一使用主题变量（如 `var(--primary)`、`var(--radius-card)`），禁止硬编码色值以兼容亮暗主题。
 - **WebUI 无框架**：使用字符串模板 + 原生 DOM，事件通过 `ui.$` 绑定 `addEventListener`，不要引入第三方前端库。
+- **DNS 分区展示**：机场下发的 `proxy-server-nameserver` 用独立区块逐条展示（状态徽标 + 完整 URL），不要再重复输出 `Proxy-server-nameserver` 小标题；动态 DNS 列表新增行用占位输入框，不要预填看起来像已生效配置的值。
+- **错误与长 URL**：DNS 规则更新失败等错误在 LuCI/WebUI 中按中文短句逐行展示并留出行距，不直接铺原始多层错误链；长 URL 使用 `overflow-wrap: anywhere` 自然折行，避免在 `dns-` 等片段中间生硬截断或撑破 label。
+- **手动节点选择器**：LuCI 客户端设置里的手动指定节点保持“配置 / 代理组 / 节点”三行结构，下拉框与操作按钮等宽对齐，不要把下拉框拉成整行。
+- **轮询渲染**：WebUI 的 DNS 引擎页轮询只更新变化字段，长列表（机场 DoH / 规则源）缓存渲染结果，避免整页闪烁与重复请求。
 
 ## 7. i18n
 
@@ -132,11 +137,21 @@ apk add --allow-untrusted --force-overwrite /tmp/luci-app-flclash_*.apk
 
 3. 浏览器强刷（`Ctrl/Cmd+Shift+R`）后验证 LuCI 与 WebUI。
 4. 常用排查命令：
-   - 运行日志：`logread | grep -E "flclash|sing-box"`
+   - 运行日志：`logread | grep -E "flclash|sing-box|dnsmasq"`
    - 防火墙规则：`nft list chain inet fw4 input`、`nft list table inet flclash`
+   - 预检：`flclash-api --rules preflight`
+   - DNS 引擎状态/清空缓存/刷新规则（需 Bearer secret）：
+     ```sh
+     SECRET="$(cat /etc/flclash/api.secret)"
+     curl -s -H "Authorization: Bearer $SECRET" http://127.0.0.1:9098/flclash/api/dns/engine
+     curl -s -X POST -H "Authorization: Bearer $SECRET" http://127.0.0.1:9098/flclash/api/dns/engine/flush
+     curl -s -X POST -H "Authorization: Bearer $SECRET" http://127.0.0.1:9098/flclash/api/dns/engine/rules/update
+     ```
+   - 部署/调试期间重载 DNS 优先 `killall -HUP dnsmasq`；仅当进程缺失时再 `/etc/init.d/dnsmasq start`，避免 SSH 会话结束时把正在使用的 dnsmasq 停掉导致短暂断网。
+5. 实机验证后清理临时日志与 DNS 缓存，再检查一次日志确认无持续报错。
 
 ## 9. 安全与提交规范
 
 - **严禁入库**：`api.secret`、WebUI 登录密钥、订阅 URL 中的 token 及任何私有凭证不得提交到仓库（CI 配有 `gitleaks` 检查）。
-- **日志脱敏**：贴日志前脱敏订阅地址、节点密码、公网 IP 与设备序列号；不得为图省事关闭 TLS 证书校验。
+- **日志脱敏**：贴日志前脱敏机场私有 DNS、机场/节点域名与 IP、订阅链接中的 token、节点密码与设备序列号；公共 DNS（如 `dot.pub`、`223.5.5.5`、`1.1.1.1`）与常规公网 IP 保持可读，无需脱敏；不得为图省事关闭 TLS 证书校验。
 - **提交规范**：前缀使用 `feat:` / `fix:` / `ui:` / `style:` / `chore:` / `docs:`，一次提交只做一件事；保留解释“为什么不能删”的历史注释；涉及 UI 改动时建议附手机（≈390px）与桌面（≥1280px）截图。
