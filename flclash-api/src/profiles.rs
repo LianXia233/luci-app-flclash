@@ -338,9 +338,26 @@ fn write_profile_files(
 /// Rebuilds the active profile's sing-box file and the active init.d base from
 /// the current config.yaml. Called after settings saves / applies, so a core
 /// switch can use the prebuilt document directly.
-pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
+/// Reads config.yaml and re-applies the router invariants. The stored file may
+/// predate a plugin upgrade, so the live sing-box document must not be built
+/// from stale bypass rules; when invariants change the file it is rewritten
+/// atomically so mihomo and sing-box stay in step.
+fn read_enforced_active_config(st: &AppState) -> Result<String, String> {
     let config =
         std::fs::read_to_string(st.config_path()).map_err(|e| format!("read config.yaml: {e}"))?;
+    match crate::config::enforce_invariants(&config) {
+        Ok(enforced) => {
+            if enforced != config {
+                let _ = crate::config::write_atomic(&st.config_path(), enforced.as_bytes());
+            }
+            Ok(enforced)
+        }
+        Err(_) => Ok(config),
+    }
+}
+
+pub fn refresh_active_singbox(st: &AppState) -> Result<(), String> {
+    let config = read_enforced_active_config(st)?;
     let json =
         crate::singbox::convert(&config).map_err(|e| format!("sing-box 配置生成失败: {e}"))?;
     // A document generated while the proxy was off binds loopback only; keep
@@ -388,8 +405,7 @@ pub fn active_singbox_json(st: &AppState) -> Result<String, String> {
             }
         }
     }
-    let config =
-        std::fs::read_to_string(&config_path).map_err(|e| format!("read config.yaml: {e}"))?;
+    let config = read_enforced_active_config(st)?;
     crate::singbox::convert(&config)
         .map(|json| crate::singbox::ensure_runtime_listeners(&json, allow_lan, ipv6))
         .map_err(|e| format!("sing-box 配置生成失败: {e}"))

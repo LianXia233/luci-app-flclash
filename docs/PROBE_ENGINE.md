@@ -134,7 +134,7 @@ ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
 - HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
 - 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
 - sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
-- `1.7.5`–`2.2.5` 曾由 `peer::patch_singbox_peers` 在转换阶段查询机场私有 DoH 并把节点 `server` 改写为字面量 IP。该做法在机场轮换节点 IP（或地址族变化）后会让所有节点拨向过期地址而超时，`2.2.6` 起已移除该模块：节点域名原样保留，由 sing-box 通过 `domain_resolver: dns-provider-0`（机场私有 DoH）在拨号时按 TTL 重新解析，`ip-version: ipv6-prefer` 的节点使用 `prefer_ipv6` 策略。
+- `1.7.5`–`2.2.5` 曾由 `peer::patch_singbox_peers` 在转换阶段查询机场私有 DoH 并把节点 `server` 改写为字面量 IP。该做法在机场轮换节点 IP（或地址族变化）后会让所有节点拨向过期地址而超时，`2.2.6` 起已移除该模块（`2.2.7` 起启动时重新应用路由器不变式，升级前生成的 config.yaml 也会自动补上新的分流规则）：节点域名原样保留，由 sing-box 通过 `domain_resolver: dns-provider-0`（机场私有 DoH）在拨号时按 TTL 重新解析，`ip-version: ipv6-prefer` 的节点使用 `prefer_ipv6` 策略。
 - `mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
 - 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
 - 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
