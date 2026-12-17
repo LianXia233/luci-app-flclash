@@ -1023,6 +1023,7 @@ table.data th {
   font-size: 11.5px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 55%, transparent);
   white-space: nowrap;
 }
 table.data td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
@@ -1370,6 +1371,10 @@ table.data .is-muted { color: var(--muted); }
   pointer-events: none;
 }
 @keyframes ripple { to { transform: scale(2.4); opacity: 0; } }
+
+.log-list, .sheet, .seg-chips, .table-wrap { scrollbar-width: thin; scrollbar-color: var(--tile-deep) transparent; }
+.log-list::-webkit-scrollbar, .sheet::-webkit-scrollbar, .table-wrap::-webkit-scrollbar { width: 8px; height: 8px; }
+.log-list::-webkit-scrollbar-thumb, .sheet::-webkit-scrollbar-thumb, .table-wrap::-webkit-scrollbar-thumb { background: var(--tile-deep); border-radius: 999px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

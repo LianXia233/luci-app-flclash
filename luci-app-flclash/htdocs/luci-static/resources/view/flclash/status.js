@@ -45,7 +45,7 @@ const LOG_LEVEL_LABEL = { error: 'ERROR', warning: 'WARN', info: 'INFO', debug: 
  * flashing red for routine retries; config errors, panics and API errors
  * keep their original severity. The message still carries sing-box's
  * leading `[uptime] [id duration]` tuple, so the pattern is not anchored. */
-const LOG_ROUTINE_DIAL_RE = /connection: open connection to .+ using outbound\/direct\[DIRECT\]: dial (?:tcp|udp) .+: (?:i\/o timeout|connect: connection refused|network is unreachable|connection reset by peer)\s*$/i;
+const LOG_ROUTINE_DIAL_RE = /connection: open connection to .+ using outbound\/direct\[DIRECT\]: .*?(?:i\/o timeout|connect: connection refused|network is unreachable|connection reset by peer)/i;
 
 function pad2(n) {
 	return (n < 10 ? '0' : '') + n;

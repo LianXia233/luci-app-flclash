@@ -47,7 +47,7 @@ pub fn push_app_log(st: &AppState, category: &str, level: &str, message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let mut raw = (secs + BEIJING_OFFSET_SECS) as libc::time_t;
+    let raw = (secs + BEIJING_OFFSET_SECS) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe {
         libc::gmtime_r(&raw, &mut tm);

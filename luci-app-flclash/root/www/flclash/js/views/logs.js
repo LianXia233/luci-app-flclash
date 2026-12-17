@@ -11,20 +11,30 @@
     let level = '';
     let source = '';
     let category = '';
+    let keyword = '';
     let paused = false;
 
     root.innerHTML =
-      '<div class="page-toolbar">' +
-        '<div class="seg-chips" data-role="levels"></div>' +
-        '<div class="seg-chips" data-role="sources"></div>' +
-        '<div class="seg-chips" data-role="categories"></div>' +
-        '<div class="grow"></div>' +
-        '<button class="btn" data-act="pause" type="button">' + icon('pause', 16) + '暂停</button>' +
-        '<button class="btn is-ghost" data-act="export" type="button">' + icon('down', 16) + '导出</button>' +
+      '<div class="log-controls">' +
+        '<div class="log-controls-main">' +
+          '<div class="search">' + icon('search', 16) +
+            '<input class="input" type="search" data-role="search" placeholder="搜索日志内容" aria-label="搜索日志">' +
+          '</div>' +
+          '<div class="grow"></div>' +
+          '<button class="btn" data-act="pause" type="button">' + icon('pause', 16) + '暂停</button>' +
+          '<button class="btn is-ghost" data-act="export" type="button">' + icon('down', 16) + '导出</button>' +
+        '</div>' +
+        '<div class="log-controls-chips">' +
+          '<div class="seg-chips" data-role="levels"></div>' +
+          '<div class="seg-chips" data-role="sources"></div>' +
+          '<div class="seg-chips" data-role="categories"></div>' +
+        '</div>' +
       '</div>' +
       '<div class="log-list" data-role="list"></div>';
 
     const list = ui.$('[data-role="list"]', root);
+    const search = ui.$('[data-role="search"]', root);
+    const LOG_LEVEL_LABEL = { error: 'ERROR', warning: 'WARN', warn: 'WARN', info: 'INFO', debug: 'DEBUG' };
     const levels = [['', '全部'], ['info', 'INFO'], ['warning', 'WARN'], ['error', 'ERROR'], ['debug', 'DEBUG']];
     const bar = ui.$('[data-role="levels"]', root);
     const sources = ui.$('[data-role="sources"]', root);
@@ -87,12 +97,16 @@
           if (!ok) return false;
         }
         if (source) {
-          const text = String(item.message || '');
-          if (text.indexOf('[' + source + '.') < 0) return false;
+          if (String(item.message || '').indexOf('[' + source + '.') < 0) return false;
         }
         if (category) {
           // category comes from classify_core_log() on the backend WS push.
           if (String(item.category || '') !== category) return false;
+        }
+        if (keyword) {
+          const hay = (String(item.message || '') + ' ' + String(item.level || '') + ' ' +
+            String(item.category || '')).toLowerCase();
+          if (hay.indexOf(keyword) < 0) return false;
         }
         return true;
       });
@@ -102,13 +116,21 @@
        * ctx.state.logs so a copy is never limited by the rendered window.
        * Newest first, so a fresh line is visible without scrolling. */
       list.innerHTML = data.slice(-4000).reverse().map(function (item) {
-        const value = String(item.level || 'info').toLowerCase();
-        return '<div class="log-line"><span class="log-time">' + ui.esc(ui.dateTime(item.time)) + '</span>' +
-          '<span class="log-level ' + ui.esc(value) + '">' + ui.esc(value) + '</span>' +
+        const raw = String(item.level || 'info').toLowerCase();
+        const value = raw === 'warn' ? 'warning' : raw;
+        const label = LOG_LEVEL_LABEL[value] || value.toUpperCase();
+        return '<div class="log-line is-' + ui.esc(value) + '">' +
+          '<span class="log-time">' + ui.esc(ui.dateTime(item.time)) + '</span>' +
+          '<span class="log-level ' + ui.esc(value) + '" title="' + ui.esc(label) + '">' + ui.esc(label) + '</span>' +
           '<span class="log-msg">' + ui.esc(item.message) + '</span></div>';
       }).join('');
       if (atTop || force) list.scrollTop = 0;
     }
+
+    search.addEventListener('input', function () {
+      keyword = String(search.value || '').trim().toLowerCase();
+      render(true);
+    });
 
     ui.$('[data-act="pause"]', root).addEventListener('click', function () {
       paused = !paused;

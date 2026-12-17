@@ -45,6 +45,32 @@ fn classify_core_log(payload: &str) -> &'static str {
     }
 }
 
+/// Routine per-connection DIRECT dial failures are normal CDN edge retries,
+/// not service faults. LuCI already demotes them when rendering syslog; mirror
+/// the same rule in the API stream so the built-in WebUI, history snapshots and
+/// log statistics use the same severity.
+fn is_routine_direct_dial(payload: &str) -> bool {
+    let lower = payload.to_ascii_lowercase();
+    lower.contains("connection: open connection to ")
+        && lower.contains("using outbound/direct[")
+        && (lower.contains("i/o timeout")
+            || lower.contains("connection refused")
+            || lower.contains("network is unreachable")
+            || lower.contains("connection reset by peer"))
+}
+
+/// Normalize sing-box log levels to the vocabulary used by both frontends.
+fn normalize_core_level(payload: &str, level: &str) -> String {
+    let lower = level.to_ascii_lowercase();
+    if (lower == "error" || lower == "err") && is_routine_direct_dial(payload) {
+        "warning".into()
+    } else if lower == "warn" || lower == "warning" {
+        "warning".into()
+    } else {
+        level.to_string()
+    }
+}
+
 /// curl 的鉴权头写进 0600 临时配置文件，再用 `-K` 传入，避免 secret 出现在
 /// argv（`ps` / `/proc/<pid>/cmdline` 对同机进程可见）。文件随 CurlStream 一起
 /// 消亡：curl 在启动阶段读取配置，流结束前文件一直存在，没有"写完就删"的竞态。
@@ -316,7 +342,10 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                     got_data = true;
                     let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     if payload.is_empty() { continue; }
-                    let level = value.get("type").and_then(|v| v.as_str()).unwrap_or("info").to_string();
+                    let level = normalize_core_level(
+                        &payload,
+                        value.get("type").and_then(|v| v.as_str()).unwrap_or("info"),
+                    );
                     // A timed-out DIRECT dial marks its destination so the DNS engine drops
                     // that address from later multi-A answers, and so nft steers
                     // LAN connections to it through the proxy escape inbound.
@@ -538,6 +567,17 @@ mod dns_log_tests {
         );
         assert_eq!(classify_core_log("inbound connection from 192.168.1.2:1234"), "other");
         assert_eq!(classify_core_log("health check failed for node-2"), "node-error");
+    }
+
+    #[test]
+    fn routine_direct_dial_errors_are_demoted_to_warnings() {
+        let single = "connection: open connection to 203.0.113.10:80 using outbound/direct[DIRECT]: dial tcp 203.0.113.10:80: connect: connection refused";
+        assert_eq!(normalize_core_level(single, "error"), "warning");
+        let dual = "connection: open connection to host.example:443 using outbound/direct[DIRECT]: (dial tcp 203.0.113.11:443: i/o timeout | dial tcp 203.0.113.12:443: connect: connection refused)";
+        assert_eq!(normalize_core_level(dual, "error"), "warning");
+        assert_eq!(normalize_core_level("flclash-api failed to bind", "error"), "error");
+        assert_eq!(normalize_core_level("connection: open connection to 203.0.113.13:443 using outbound/vmess[n1]: i/o timeout", "error"), "error");
+        assert_eq!(normalize_core_level(single, "warn"), "warning");
     }
 
     #[test]

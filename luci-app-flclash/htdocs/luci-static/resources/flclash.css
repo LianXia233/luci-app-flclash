@@ -31,6 +31,13 @@
 	align-items: center;
 }
 
+.flclash-badges .label {
+	border-radius: 999px;
+	padding: 2px 10px;
+	font-weight: 600;
+	letter-spacing: .01em;
+}
+
 .flclash-badges .flclash-spacer {
 	flex: 1 1 auto;
 }
@@ -455,9 +462,12 @@ table.flclash-table td.flclash-actions .btn {
 	overflow-x: hidden;
 	overscroll-behavior: contain;
 	scrollbar-gutter: stable;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(127, 127, 127, .45) transparent;
 	border: 1px solid rgba(127, 127, 127, .22);
-	border-radius: 10px;
+	border-radius: 12px;
 	background: rgba(127, 127, 127, .045);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .05);
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 	font-size: 12.5px;
 	line-height: 1.5;
@@ -484,6 +494,24 @@ table.flclash-table td.flclash-actions .btn {
 
 .flclash-log-row:hover {
 	background: rgba(47, 124, 246, .06);
+}
+
+.flclash-log-row.is-error {
+	background: rgba(192, 57, 43, .055);
+	box-shadow: inset 2px 0 0 rgba(192, 57, 43, .45);
+}
+
+.flclash-log-row.is-warning {
+	background: rgba(183, 121, 31, .06);
+	box-shadow: inset 2px 0 0 rgba(183, 121, 31, .4);
+}
+
+.flclash-log-row.is-error:hover {
+	background: rgba(192, 57, 43, .1);
+}
+
+.flclash-log-row.is-warning:hover {
+	background: rgba(183, 121, 31, .11);
 }
 
 .flclash-log-time {
@@ -1308,4 +1336,27 @@ table.flclash-table td.flclash-actions .btn {
 	padding: 12px 18px;
 	border-top: 1px solid rgba(128, 128, 128, .16);
 	background: rgba(128, 128, 128, .04);
+}
+
+.flclash-bubble-close:focus-visible,
+.flclash-modal-close:focus-visible,
+.flclash-logview:focus-visible,
+.flclash-field-input:focus-visible {
+	outline: 2px solid rgba(47, 124, 246, .55);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.flclash-bubble,
+	.flclash-modal,
+	.flclash-log-live .flclash-log-dot {
+		animation: none !important;
+	}
+	.flclash-log-row,
+	.flclash-bubble,
+	.flclash-modal,
+	.flclash-dot,
+	.flclash-log-live {
+		transition: none !important;
+	}
 }

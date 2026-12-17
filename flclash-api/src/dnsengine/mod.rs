@@ -954,19 +954,9 @@ impl Engine {
         }
 
         let rules = Arc::new(RuleStore::load(&settings));
-        eprintln!(
-            "flclash-dnsengine: rules direct={} foreign={} block={} adblock={} cidr={} error={}",
-            rules.direct.len(),
-            rules.foreign.len(),
-            rules.block.len(),
-            rules.adblock.len(),
-            rules.cn_ips.len(),
-            if rules.error.is_empty() {
-                "-"
-            } else {
-                rules.error.as_str()
-            }
-        );
+        if !rules.error.is_empty() {
+            errors.push(format!("rules: {}", rules.error));
+        }
         self.cache.set_capacity(settings.cache_size);
         let bind_changed = settings.listen
             != self
@@ -1067,7 +1057,7 @@ impl Engine {
                 if core_was_alive == Some(true) && !alive {
                     self.cache.flush();
                     hup_dnsmasq();
-                    eprintln!("flclash-dnsengine: core DNS went away; cache flushed");
+                    println!("flclash-dnsengine: core DNS went away; cache flushed");
                 }
                 core_was_alive = Some(alive);
             }
@@ -2179,7 +2169,7 @@ impl Engine {
             let _ = std::fs::set_permissions(&addr_path, std::fs::Permissions::from_mode(0o600));
         }
         self.listening.store(true, Ordering::Relaxed);
-        eprintln!("flclash-dnsengine: listening on {}", bound.join(", "));
+        println!("flclash-dnsengine: listening on {}", bound.join(", "));
 
         let permits = Arc::new(Semaphore::new(512));
         let mut tasks = tokio::task::JoinSet::new();
@@ -2535,7 +2525,7 @@ mod tests {
 
     #[test]
     fn explicit_urls_win_over_preset_entries() {
-        let mut sources = vec![("domestic".to_string(), "file:///etc/flclash/my-cn.txt".to_string())];
+        let sources = vec![("domestic".to_string(), "file:///etc/flclash/my-cn.txt".to_string())];
         let out = apply_rule_preset(sources, "plus");
         // The operator's file:// URL stays; the preset adds its four entries
         // (two domestic sources, foreign, block) — five in total.

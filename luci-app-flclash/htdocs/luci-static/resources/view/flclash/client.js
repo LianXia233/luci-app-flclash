@@ -536,7 +536,7 @@ return view.extend({
 		so.value('redirect', _('Redirect (TCP)'));
 		so.value('tproxy', _('TPROXY (TCP + UDP)'));
 		so.value('tun', _('TUN (virtual interface)'));
-		so.default = 'off';
+		so.default = 'tproxy';
 		so.rmempty = false;
 		so.write = function (section_id, value) {
 			this.super('write', [ section_id, value ]);

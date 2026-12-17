@@ -131,7 +131,7 @@
       const cfgNow = ctx.state.config || {};
       const statusNow = ctx.state.status || {};
       controls.mode.value = cfgNow.mode || statusNow.mode || 'rule';
-      controls.proxyMode.value = statusNow.proxyMode || cfgNow.proxyMode || 'off';
+      controls.proxyMode.value = statusNow.proxyMode || cfgNow.proxyMode || 'tproxy';
       paintProxyPorts();
       controls.redirPort.value = cfgNow.redirPort || 7893;
       controls.tproxyPort.value = cfgNow.tproxyPort || 7894;
