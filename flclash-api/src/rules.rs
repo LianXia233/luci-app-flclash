@@ -28,6 +28,7 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -41,6 +42,9 @@ pub const DNS_PORT_DEFAULT: u16 = 1053;
 pub const GUARD_PORT_DEFAULT: u16 = 1055;
 pub const REDIR_PORT_DEFAULT: u16 = 7893;
 pub const TPROXY_PORT_DEFAULT: u16 = 7894;
+/// LAN connections to a destination IP that timed out on a DIRECT dial are
+/// redirected here instead; sing-box routes this inbound through the proxy.
+pub const ESCAPE_PORT_DEFAULT: u16 = 7895;
 pub const GENERATION_FILE: &str = "generation";
 
 const PRIVATE_V4: &str = "10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4";
@@ -2225,6 +2229,13 @@ fn dns_hijack_rules(ctx: &Ctx) -> Vec<String> {
 fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
     let lan = nft_if_list(&ctx.lan_ifs);
     let ports = port_match(&proxy_ports(ctx));
+    let escape_tail = if proto == "tcp" && ctx.mode != "tproxy" {
+        Some(format!(
+            "ip daddr @failed_direct_v4 tcp dport {ports} redirect to :{ESCAPE_PORT_DEFAULT}"
+        ))
+    } else {
+        None
+    };
     let tail = if proto == "tcp" {
         if ctx.mode == "tproxy" {
             format!(
@@ -2250,19 +2261,25 @@ fn intercept_rules(ctx: &Ctx, proto: &str) -> Vec<String> {
     if !ctx.dns_ips.is_empty() {
         out.push(format!("iifname {{ {lan} }} ip daddr @dns_servers accept"));
     }
+    let push_scope = |out: &mut Vec<String>, prefix: &str| {
+        if let Some(escape) = &escape_tail {
+            out.push(format!("{prefix} {escape}"));
+        }
+        out.push(format!("{prefix} {tail}"));
+    };
     if ctx.acl.mode != "allow" {
-        out.push(format!("iifname {{ {lan} }} {tail}"));
+        push_scope(&mut out, &format!("iifname {{ {lan} }}"));
         return out;
     }
     for ip in &ctx.acl.ips {
-        out.push(format!("iifname {{ {lan} }} ip saddr {ip} {tail}"));
+        push_scope(&mut out, &format!("iifname {{ {lan} }} ip saddr {ip}"));
     }
     for mac in &ctx.acl.macs {
-        out.push(format!("iifname {{ {lan} }} ether saddr {mac} {tail}"));
+        push_scope(&mut out, &format!("iifname {{ {lan} }} ether saddr {mac}"));
     }
     if out.is_empty() {
         log("acl_mode=allow but client list is empty; falling back to all");
-        out.push(format!("iifname {{ {lan} }} {tail}"));
+        push_scope(&mut out, &format!("iifname {{ {lan} }}"));
     }
     out
 }
@@ -2378,6 +2395,10 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
     out.push_str(&format!(
         "\tset private_v6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {PRIVATE_V6} }} }}\n"
     ));
+    // Populated dynamically from core DIRECT-dial timeouts by
+    // `mark_failed_direct_ip`; elements expire on their own after the
+    // configured failed-IP TTL.
+    out.push_str("\tset failed_direct_v4 { type ipv4_addr; flags timeout; }\n");
     if !ctx.dns_ips.is_empty() {
         let elements = ctx.dns_ips.join(", ");
         if !elements.is_empty() {
@@ -2576,6 +2597,78 @@ fn nft_apply(ctx: &Ctx, ruleset: &str) -> bool {
     }
 }
 
+/// Public IPv4 only: private/CGNAT/multicast destinations must never be
+/// pulled into the proxy escape set.
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let shared = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || shared
+        || octets[0] == 0
+        || octets[0] >= 224)
+}
+
+/// Steers LAN connections to a DIRECT-dial timeout IP into the `escape-in`
+/// inbound for `ttl_secs`. The nft set element expires automatically, so a
+/// recovered route takes over again without an explicit cleanup.
+pub fn mark_failed_direct_ip(ip: IpAddr, ttl_secs: u64) {
+    let IpAddr::V4(v4) = ip else {
+        return;
+    };
+    if ttl_secs == 0 || dryrun() || !is_public_ipv4(v4) {
+        return;
+    }
+    static MARKED: OnceLock<Mutex<std::collections::HashMap<Ipv4Addr, Instant>>> = OnceLock::new();
+    let marked = MARKED.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let now = Instant::now();
+    // A burst of identical timeout lines must not fork nft per packet; refresh
+    // just before the element expires so an ongoing failure stays escaped.
+    let refresh_after = Duration::from_secs(ttl_secs.saturating_sub(10).max(1));
+    {
+        let Ok(map) = marked.lock() else {
+            return;
+        };
+        if let Some(last) = map.get(&v4) {
+            if now.duration_since(*last) < refresh_after {
+                return;
+            }
+        }
+    }
+    let timeout = format!("{ttl_secs}s");
+    let address = v4.to_string();
+    let ok = run(
+        &nft_bin(),
+        &[
+            "add",
+            "element",
+            "inet",
+            TABLE,
+            "failed_direct_v4",
+            "{",
+            &address,
+            "timeout",
+            &timeout,
+            "}",
+        ],
+    )
+    .map(|output| output.status.success())
+    .unwrap_or(false);
+    if let Ok(mut map) = marked.lock() {
+        if map.len() >= 4096 {
+            map.clear();
+        }
+        map.insert(v4, now);
+    }
+    if !ok {
+        log(&format!("failed to escape direct-timeout IP {address}"));
+    }
+}
+
 fn rules_signature(ctx: &Ctx, kind: NftKind, ruleset: &str) -> String {
     let mut hasher = DefaultHasher::new();
     kind.hash(&mut hasher);
@@ -2743,8 +2836,8 @@ fn fw4_input_render(ctx: &Ctx, on: bool) -> (bool, bool) {
     if on {
         content.push_str(&format!(
             "meta mark {FWMARK} accept comment \"FlClash TPROXY Accept\"\n\
-             iifname {{ {lan} }} ct status dnat meta l4proto {{ tcp, udp }} th dport {{ {}, {} }} accept comment \"FlClash Redirect Accept\"\n",
-            ctx.redir_port, ctx.dns_port
+             iifname {{ {lan} }} ct status dnat meta l4proto {{ tcp, udp }} th dport {{ {}, {}, {} }} accept comment \"FlClash Redirect Accept\"\n",
+            ctx.redir_port, ctx.dns_port, ESCAPE_PORT_DEFAULT
         ));
     }
     // Owned proxy/DNS/guard ports must never be reachable from WAN, whether
@@ -2755,6 +2848,7 @@ fn fw4_input_render(ctx: &Ctx, on: bool) -> (bool, bool) {
         ctx.mixed_port.to_string(),
         ctx.redir_port.to_string(),
         ctx.tproxy_port.to_string(),
+        ESCAPE_PORT_DEFAULT.to_string(),
         ctx.dns_port.to_string(),
     ];
     if ctx.guard_port != ctx.dns_port {
@@ -4252,6 +4346,50 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         assert!(plan.contains("chain prerouting_tcp_tproxy"));
         assert!(plan.contains("meta mark set 0x162 tproxy ip to 127.0.0.1:7894"));
         assert!(plan.contains("type filter hook prerouting priority mangle - 10"));
+    }
+
+    #[test]
+    fn redirect_plan_routes_failed_direct_ips_to_escape_inbound() {
+        let mut ctx = ctx_for_test();
+        ctx.port_mode = "common".into();
+        let plan = render_nft(&ctx, NftKind::Redirect);
+        assert!(plan.contains("set failed_direct_v4 { type ipv4_addr; flags timeout; }"), "{plan}");
+        let escape = "iifname { \"br-lan\" } ip daddr @failed_direct_v4 tcp dport { 80, 443, 8080, 8443 } redirect to :7895";
+        assert!(plan.contains(escape), "{plan}");
+        let normal = "iifname { \"br-lan\" } ip daddr != @private_v4 tcp dport { 80, 443, 8080, 8443 } redirect to :7893";
+        assert!(
+            plan.find(escape).unwrap() < plan.find(normal).unwrap(),
+            "escape rule must precede the generic redirect"
+        );
+
+        // ACL allow mode keeps the escape rule scoped to allowed clients.
+        let mut acl_ctx = ctx_for_test();
+        acl_ctx.port_mode = "common".into();
+        acl_ctx.acl.mode = "allow".into();
+        acl_ctx.acl.ips = vec!["192.168.1.50".into()];
+        let acl_plan = render_nft(&acl_ctx, NftKind::Redirect);
+        assert!(
+            acl_plan.contains(
+                "iifname { \"br-lan\" } ip saddr 192.168.1.50 ip daddr @failed_direct_v4"
+            ),
+            "{acl_plan}"
+        );
+
+        // TPROXY is a filter chain and cannot emit a redirect verdict.
+        let mut tctx = ctx_for_test();
+        tctx.mode = "tproxy".into();
+        let tplan = render_nft(&tctx, NftKind::Tproxy);
+        assert!(!tplan.contains("redirect to :7895"), "{tplan}");
+    }
+
+    #[test]
+    fn escape_set_accepts_public_ipv4_only() {
+        assert!(is_public_ipv4("58.60.9.47".parse().unwrap()));
+        assert!(!is_public_ipv4("10.0.0.1".parse().unwrap()));
+        assert!(!is_public_ipv4("192.168.1.1".parse().unwrap()));
+        assert!(!is_public_ipv4("100.64.1.1".parse().unwrap()));
+        assert!(!is_public_ipv4("127.0.0.1".parse().unwrap()));
+        assert!(!is_public_ipv4("224.0.0.1".parse().unwrap()));
     }
 
     #[test]

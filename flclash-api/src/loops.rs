@@ -317,9 +317,16 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                     let payload = value.get("payload").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     if payload.is_empty() { continue; }
                     let level = value.get("type").and_then(|v| v.as_str()).unwrap_or("info").to_string();
-                    // A timed-out DIRECT dial marks its destination so the
-                    // DNS engine drops that address from later multi-A answers.
-                    let _ = crate::dnsengine::note_core_log(&payload);
+                    // A timed-out DIRECT dial marks its destination so the DNS engine drops
+                    // that address from later multi-A answers, and so nft steers
+                    // LAN connections to it through the proxy escape inbound.
+                    let failed_ips = crate::dnsengine::note_core_log(&payload);
+                    if !failed_ips.is_empty() {
+                        let ttl = crate::dnsengine::failed_ip_ttl_secs();
+                        for ip in failed_ips {
+                            crate::rules::mark_failed_direct_ip(ip, ttl);
+                        }
+                    }
                     let category = classify_core_log(&payload);
                     let entry = LogEntry { time: now_secs(), level: level.clone(), message: payload.clone() };
                     {

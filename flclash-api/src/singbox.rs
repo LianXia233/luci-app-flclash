@@ -36,6 +36,10 @@ const ROUTE_MARK: u64 = 333;
 const DNS_PORT_DEFAULT: u16 = 1053;
 /// LAN DNS listener inside the core; the Rust rules engine hijacks client :53 here.
 const DNS_INBOUND_TAG: &str = "dns-in";
+/// Redirect listener for LAN destinations that timed out on a DIRECT dial;
+/// the rules engine steers those connections here so they reach the proxy
+/// group without restarting the core or touching routing rules.
+const ESCAPE_INBOUND_TAG: &str = "escape-in";
 /// Dedicated direct outbound used as `detour` by every directly-dialed DNS
 /// upstream. It carries `routing_mark` so those connections leave with the
 /// core mark and the router's OUTPUT redirect accepts them; the plain `DIRECT`
@@ -2450,6 +2454,14 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
         "listen": wildcard,
         "listen_port": 7893,
     }));
+    // Destinations that timed out on DIRECT are redirected here by nft; this
+    // inbound routes them straight through the selected proxy group.
+    inbounds.push(json!({
+        "type": "redirect",
+        "tag": ESCAPE_INBOUND_TAG,
+        "listen": wildcard,
+        "listen_port": crate::rules::ESCAPE_PORT_DEFAULT,
+    }));
     inbounds.push(json!({
         "type": "tproxy",
         "tag": "tproxy-in",
@@ -2484,6 +2496,26 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
     // own rules would send them through it.
     if let Some(rule) = provider_resolver_route(&doc) {
         pre_rules.push(rule);
+    }
+    // A DIRECT dial that timed out gets its destination IP added to the nft
+    // `failed_direct_v4` set; matching LAN connections are redirected to
+    // `escape-in` and must go through the proxy instead of retrying the dead
+    // direct path forever (observed on 5G WAN with unreachable CDN IPs).
+    if mode != "direct" {
+        let final_hint = final_out.clone().unwrap_or_default();
+        let escape_out = if final_hint != "DIRECT" && known.contains(&final_hint) {
+            Some(final_hint)
+        } else {
+            main_proxy_group(&defs, &emitted_groups, &final_hint)
+        }
+        .filter(|tag| tag != "DIRECT" && known.contains(tag));
+        if let Some(outbound) = escape_out {
+            pre_rules.push(json!({
+                "inbound": [ESCAPE_INBOUND_TAG],
+                "action": "route",
+                "outbound": outbound,
+            }));
+        }
     }
     if let Some(t) = &tun {
         inbounds.push(t.clone());
@@ -3713,6 +3745,25 @@ rules:
         assert_eq!(vm["tls"]["server_name"], "example.com");
         // mihomo's `warning` is not a sing-box level; it must become `warn`.
         assert_eq!(v["log"]["level"], "warn");
+    }
+
+    #[test]
+    fn direct_timeout_escape_inbound_routes_via_proxy_group() {
+        let v = parse(&convert(YAML).unwrap());
+        let ins = v["inbounds"].as_array().unwrap();
+        assert!(ins.iter().any(|i| i["tag"] == "escape-in"
+            && i["type"] == "redirect"
+            && i["listen_port"] == 7895));
+        let rules = v["route"]["rules"].as_array().unwrap();
+        assert!(
+            rules.iter().any(|r| r["inbound"][0] == "escape-in"
+                && r["action"] == "route"
+                && r["outbound"] == "PROXY"),
+            "{rules:?}"
+        );
+        // Sniff stays active for ordinary traffic; the escape rule is scoped
+        // strictly to its own inbound tag.
+        assert!(rules.iter().any(|r| r["action"] == "sniff"));
     }
 
     #[test]

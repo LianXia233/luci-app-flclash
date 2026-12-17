@@ -791,6 +791,11 @@ pub fn note_core_log(payload: &str) -> Vec<IpAddr> {
     ips
 }
 
+/// Current failed-direct-IP TTL (0 when the filter is disabled).
+pub fn failed_ip_ttl_secs() -> u64 {
+    engine().map(|engine| engine.failed_ip_ttl()).unwrap_or(0)
+}
+
 /// Loopback port the engine listens on; sing-box points node `domain_resolver`
 /// at this server so node names go through the airport-provider race group.
 pub fn guard_listen_port() -> u16 {
