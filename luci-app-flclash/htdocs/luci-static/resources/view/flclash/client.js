@@ -636,7 +636,7 @@ return view.extend({
 		so.rmempty = false;
 
 		so = ss.option(form.DynamicList, 'domestic_dns', _('国内 DNS 服务器'));
-		so.placeholder = 'https://223.5.5.5/dns-query';
+		so.placeholder = 'tls://dot.pub';
 		so.validate = function (section_id, value) {
 			return (!value || /^(https?|tls|quic):\/\/[^\s]+$/.test(value) || validPlainIp(value))
 				? true : _('Expecting: %s').format(_('DNS server URL or IP'));

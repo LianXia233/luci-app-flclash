@@ -309,10 +309,21 @@ fn split_host_port(value: &str, default_port: u16) -> Result<(String, u16), Stri
 
 // ------------------------------------------------------------------ groups
 
+/// When `prioritize_first` is set on a group, the first upstream gets this
+/// exclusive head start before the rest of the list is raced as fallback.
+/// Short enough that a dead primary costs only a fraction of the query
+/// timeout, long enough for a warm DoT handshake to answer first.
+const PRIORITY_HEAD_START: Duration = Duration::from_millis(300);
+
 pub struct Group {
     pub entries: Vec<Arc<Upstream>>,
     pub concurrent: usize,
     pub errors: Vec<String>,
+    /// Try the first configured upstream alone for `PRIORITY_HEAD_START`
+    /// before racing the remaining entries. Used for domestic DNS so the
+    /// operator's primary resolver (e.g. Tencent DoT) is actually preferred
+    /// instead of losing a race to a faster secondary DoH endpoint.
+    pub prioritize_first: bool,
 }
 
 impl Group {
@@ -329,7 +340,13 @@ impl Group {
             entries,
             concurrent: concurrent.clamp(1, 4),
             errors,
+            prioritize_first: false,
         }
+    }
+
+    pub fn with_priority_first(mut self) -> Group {
+        self.prioritize_first = true;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -376,33 +393,81 @@ impl Group {
             racing = self.entries.clone();
         }
         let mut last_error = String::new();
-        let mut start = 0usize;
-        while start < racing.len() {
-            let end = (start + self.concurrent).min(racing.len());
-            let mut set = tokio::task::JoinSet::new();
-            for upstream in &racing[start..end] {
-                let upstream = upstream.clone();
-                let packet = packet.clone();
-                let bootstrap = bootstrap.to_vec();
-                set.spawn(async move {
-                    (
-                        upstream.tag.clone(),
-                        upstream.query(&packet, &bootstrap).await,
-                    )
-                });
-            }
-            while let Some(joined) = set.join_next().await {
-                match joined {
-                    Ok((tag, Ok(response))) if !wire::is_bad_response(&response) => {
-                        set.abort_all();
-                        return Ok((response, tag));
-                    }
-                    Ok((_tag, Ok(_))) => last_error = "upstream returned SERVFAIL/REFUSED".into(),
-                    Ok((tag, Err(error))) => last_error = format!("{tag}: {error}"),
-                    Err(error) => last_error = format!("task failed: {error}"),
+        let mut next = 0usize;
+        let mut in_flight: tokio::task::JoinSet<(String, Result<Vec<u8>, String>)> =
+            tokio::task::JoinSet::new();
+        let mut priority_deadline = if self.prioritize_first && racing.len() > 1 {
+            let upstream = racing[0].clone();
+            let packet = packet.clone();
+            let bootstrap = bootstrap.to_vec();
+            in_flight.spawn(async move {
+                (
+                    upstream.tag.clone(),
+                    upstream.query(&packet, &bootstrap).await,
+                )
+            });
+            next = 1;
+            Some(tokio::time::Instant::now() + PRIORITY_HEAD_START)
+        } else {
+            None
+        };
+        loop {
+            if in_flight.is_empty() {
+                if next >= racing.len() {
+                    break;
                 }
+                let end = (next + self.concurrent).min(racing.len());
+                for upstream in &racing[next..end] {
+                    let upstream = upstream.clone();
+                    let packet = packet.clone();
+                    let bootstrap = bootstrap.to_vec();
+                    in_flight.spawn(async move {
+                        (
+                            upstream.tag.clone(),
+                            upstream.query(&packet, &bootstrap).await,
+                        )
+                    });
+                }
+                next = end;
             }
-            start = end;
+            let joined = if let Some(deadline) = priority_deadline {
+                tokio::select! {
+                    joined = in_flight.join_next() => joined,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        if next < racing.len() {
+                            let end = (next + self.concurrent).min(racing.len());
+                            for upstream in &racing[next..end] {
+                                let upstream = upstream.clone();
+                                let packet = packet.clone();
+                                let bootstrap = bootstrap.to_vec();
+                                in_flight.spawn(async move {
+                                    (
+                                        upstream.tag.clone(),
+                                        upstream.query(&packet, &bootstrap).await,
+                                    )
+                                });
+                            }
+                            next = end;
+                        }
+                        in_flight.join_next().await
+                    }
+                }
+            } else {
+                in_flight.join_next().await
+            };
+            // The preferred upstream produced a result (or its head start
+            // expired): either way the rest of the group may now race freely.
+            priority_deadline = None;
+            match joined {
+                Some(Ok((tag, Ok(response)))) if !wire::is_bad_response(&response) => {
+                    in_flight.abort_all();
+                    return Ok((response, tag));
+                }
+                Some(Ok((_tag, Ok(_)))) => last_error = "upstream returned SERVFAIL/REFUSED".into(),
+                Some(Ok((tag, Err(error)))) => last_error = format!("{tag}: {error}"),
+                Some(Err(error)) => last_error = format!("task failed: {error}"),
+                None => {}
+            }
         }
         Err(if last_error.is_empty() {
             "all upstreams failed".into()

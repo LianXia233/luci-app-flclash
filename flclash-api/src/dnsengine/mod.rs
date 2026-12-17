@@ -107,6 +107,7 @@ impl Default for Settings {
             listen: SocketAddr::from(([0, 0, 0, 0], DEFAULT_LISTEN_PORT)),
             core: Some(format!("127.0.0.1:{DEFAULT_CORE_PORT}")),
             domestic: vec![
+                "tls://dot.pub".into(),
                 "https://223.5.5.5/dns-query".into(),
                 "https://doh.pub/dns-query".into(),
             ],
@@ -932,7 +933,8 @@ impl Engine {
             &settings.domestic_specs(),
             settings.timeout_ms,
             settings.concurrent,
-        );
+        )
+        .with_priority_first();
         let foreign = Group::new(
             &settings.foreign_specs(),
             settings.timeout_ms,

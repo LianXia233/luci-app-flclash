@@ -819,9 +819,9 @@ pub fn runtime_ipv6() -> String {
 }
 
 const DOMESTIC_DNS: [&str; 3] = [
+    "tls://dot.pub",
     "https://223.5.5.5/dns-query",
     "https://doh.pub/dns-query",
-    "tls://dot.pub",
 ];
 const FOREIGN_DNS: [&str; 3] = [
     "https://1.1.1.1/dns-query",
@@ -1290,7 +1290,7 @@ fn render_dns_block(patch: &Value, current: &CoreConfigView) -> Option<String> {
     };
     let filters = list("fake-ip-filter", &["*.lan", "*.local", "+.msftconnecttest.com", "+.msftncsi.com"]);
     let defaults = list("default-nameserver", &["223.5.5.5", "119.29.29.29"]);
-    let nameservers = list("nameserver", &["https://223.5.5.5/dns-query", "https://doh.pub/dns-query", "tls://dot.pub"]);
+    let nameservers = list("nameserver", &["tls://dot.pub", "https://223.5.5.5/dns-query", "https://doh.pub/dns-query"]);
     if !filters.is_empty() {
         out.push_str("  fake-ip-filter:\n");
         for item in &filters {

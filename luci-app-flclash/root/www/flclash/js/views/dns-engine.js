@@ -89,7 +89,7 @@
           '<div class="row-desc">纯 IP，用于解析 DoH/DoT 主机名，避免解析回环。</div></div></div>' +
         '<textarea class="input dns-area" data-role="bootstrap_dns" rows="2" spellcheck="false"></textarea>' +
         '<div class="settings-row"><div class="row-copy"><div class="row-title">节点域名默认 DNS（proxy-server-nameserver）</div>' +
-          '<div class="row-desc">直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。</div>' +
+          '<div class="row-desc">按顺序优先解析：首个上游单独优先尝试，超时后其余上游并发兜底。直连走国内 DNS，不进代理，避免循环依赖；各机场下发的专用解析器互相隔离，仅解析当前机场节点域名。机场未下发时使用此列表（留空则用国内 DNS）。</div>' +
           '<div class="row-desc" data-role="airport-psn" style="color:var(--primary);margin-top:3px"></div></div></div>' +
         '<textarea class="input dns-area" data-role="proxy_dns" rows="2" spellcheck="false" placeholder="留空则使用国内 DNS，如 https://223.5.5.5/dns-query"></textarea>' +
 
