@@ -34,8 +34,8 @@ const MIN_OFFSET_SECS: i64 = 2;
 /// filtered, while each hostname can resolve to multiple addresses.
 const SERVERS: &[&str] = &[
     "ntp.tencent.com",
-    "ntp.aliyun.com",
     "time.cloudflare.com",
+    "ntp.aliyun.com",
 ];
 
 fn unix_secs() -> i64 {

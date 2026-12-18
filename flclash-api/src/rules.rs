@@ -162,6 +162,8 @@ pub struct Ctx {
     pub local_takeover: bool,
     pub lan_ifs: Vec<String>,
     pub lan_if: String,
+    /// Global/ULA IPv6 on-link prefixes assigned to LAN devices.
+    pub lan_v6_cidrs: Vec<String>,
     pub ssh_port: u16,
     pub acl: Acl,
     /// DNS server IPs exempted from interception (see dns_server_ips).
@@ -298,6 +300,7 @@ impl Ctx {
         let local_takeover = flclash.bool("proxy", "local_takeover", true);
 
         let (lan_ifs, lan_if) = detect_lan_interfaces(&flclash, &network, &firewall);
+        let lan_v6_cidrs = detect_lan_ipv6_cidrs(&lan_ifs);
         let ssh_port = {
             let port = dropbear
                 .get("@dropbear[0]", "Port")
@@ -349,6 +352,7 @@ impl Ctx {
             local_takeover,
             lan_ifs,
             lan_if,
+            lan_v6_cidrs,
             ssh_port,
             acl,
             dns_ips,
@@ -615,6 +619,60 @@ pub fn nft_if_list(ifs: &[String]) -> String {
         .map(|dev| format!("\"{dev}\""))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn ipv6_interface_network(value: &str) -> Option<String> {
+    let (address, prefix_len) = value.split_once('/')?;
+    let address: Ipv6Addr = address.parse().ok()?;
+    let prefix_len: u8 = prefix_len.parse().ok()?;
+    if prefix_len > 128 {
+        return None;
+    }
+
+    let bits = u128::from(address);
+    let mask = if prefix_len == 0 {
+        0
+    } else {
+        u128::MAX << (128 - u32::from(prefix_len))
+    };
+    let network = Ipv6Addr::from(bits & mask);
+    Some(format!("{network}/{prefix_len}"))
+}
+
+/// Connected global/ULA IPv6 prefixes on LAN bridges.
+///
+/// The static private_v6 set only contains ULA/link-local/multicast ranges.
+/// A dynamic carrier-delegated LAN prefix otherwise makes the output leak
+/// guard drop odhcpd replies to global client addresses.
+pub fn detect_lan_ipv6_cidrs(lan_ifs: &[String]) -> Vec<String> {
+    let mut cidrs = Vec::new();
+
+    for dev in lan_ifs {
+        if !valid_ifname(dev) {
+            continue;
+        }
+        let Some(output) = run("ip", &["-6", "addr", "show", "dev", dev]) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            let line = line.trim();
+            if !line.starts_with("inet6 ") || !line.contains(" scope global") {
+                continue;
+            }
+            let Some(address) = line.split_whitespace().nth(1) else {
+                continue;
+            };
+            let Some(cidr) = ipv6_interface_network(address) else {
+                continue;
+            };
+            if valid_ipv6_cidr(&cidr) && !cidrs.contains(&cidr) {
+                cidrs.push(cidr);
+            }
+        }
+    }
+
+    cidrs
 }
 
 // ---------------------------------------------------------------- process
@@ -2416,11 +2474,19 @@ fn output_chain_rules(ctx: &Ctx) -> Vec<String> {
 
 fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
     let mut out = format!("table inet {TABLE} {{\n");
+    let mut private_v6 = PRIVATE_V6.to_string();
+    for cidr in &ctx.lan_v6_cidrs {
+        if valid_ipv6_cidr(cidr) && !private_v6.split(", ").any(|existing| existing == cidr) {
+            private_v6.push_str(", ");
+            private_v6.push_str(cidr);
+        }
+    }
+
     out.push_str(&format!(
         "\tset private_v4 {{ type ipv4_addr; flags interval; elements = {{ {PRIVATE_V4} }} }}\n"
     ));
     out.push_str(&format!(
-        "\tset private_v6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {PRIVATE_V6} }} }}\n"
+        "\tset private_v6 {{ type ipv6_addr; flags interval; auto-merge; elements = {{ {private_v6} }} }}\n"
     ));
     // Populated dynamically from core DIRECT-dial timeouts by
     // `mark_failed_direct_ip`; elements expire on their own after the
@@ -2722,6 +2788,7 @@ fn rules_signature(ctx: &Ctx, kind: NftKind, ruleset: &str) -> String {
     ctx.acl.bypass_cidrs.hash(&mut hasher);
     ctx.acl.bypass_ports.hash(&mut hasher);
     ctx.lan_ifs.hash(&mut hasher);
+    ctx.lan_v6_cidrs.hash(&mut hasher);
     ruleset.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
@@ -4221,6 +4288,7 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
             local_takeover: true,
             lan_ifs: vec!["br-lan".into()],
             lan_if: "br-lan".into(),
+            lan_v6_cidrs: Vec::new(),
             ssh_port: 22,
             acl: Acl {
                 mode: "all".into(),
@@ -4266,6 +4334,16 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         assert!(!valid_ipv6_cidr("fd00::/129"));
         assert!(valid_mac("aa:bb:cc:dd:ee:ff"));
         assert!(!valid_mac("aa:bb:cc:dd:ee"));
+    }
+
+    #[test]
+    fn ipv6_interface_address_is_normalized_to_prefix() {
+        assert_eq!(
+            ipv6_interface_network("2409:db8:1:2:9e54:40ff:fe02:34c4/64").as_deref(),
+            Some("2409:db8:1:2::/64")
+        );
+        assert_eq!(ipv6_interface_network("fe80::1/64").as_deref(), Some("fe80::/64"));
+        assert_eq!(ipv6_interface_network("not-an-ip/64"), None);
     }
 
     #[test]
@@ -4497,9 +4575,11 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
     fn ipv6_off_emits_leak_guards() {
         let mut ctx = ctx_for_test();
         ctx.ipv6_mode = "off".into();
+        ctx.lan_v6_cidrs = vec!["2409:db8:lan::/64".into()];
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("chain v6_block"));
         assert!(plan.contains("chain v6_output_guard"));
+        assert!(plan.contains("2409:db8:lan::/64"));
         // ICMPv6 health probes must not be blocked by the local leak guard.
         assert!(plan.contains("icmpv6 type { echo-request, echo-reply } accept"));
         assert!(!plan.contains("chain prerouting_tcp_tproxy"));

@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.15-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.16-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -29,7 +29,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。手动切换前留出约 400ms 的 DNS 排空窗口，让经旧节点发出的在途 DoH 查询先结束，避免出站重建时的 `use of closed network connection` 瞬时报错。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成；机场下发 DoH 独立区块逐条展示、动态列表占位提示、运行错误短句逐行排版）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider；表格窄屏无多余横向滚动条）、**快照备份**（创建/下载/恢复/删除/上传）。
-  - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时（依次查询 ntp.tencent.com、ntp.aliyun.com、time.cloudflare.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
+  - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时（依次查询 ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
 - **三种接管路径统一收敛**：默认 TPROXY（TCP + UDP），兼容 REDIRECT / TUN，由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底；其 DoH 上游按 IP、DoT 上游按 853 端口在 OUTPUT mangle 标记为核心出站，绕过本机代理接管，避免域名型 DoT 上游被重定向。国内上游默认优先腾讯 DoT `tls://dot.pub`（独占 300ms 优先窗口，超时或失败再并发回退 `223.5.5.5` / `doh.pub`），DoT 上游复用持久 TLS 连接池（每个上游 key 最多 4 条、空闲 25 秒回收，连接被服务端关闭时自动重建重试）。在线规则源下载附带 `User-Agent`，直连失败会等待本地 mixed 端口就绪后经代理最多重试 3 次，错误摘要保持中文短句。
 - **DNS 缓存硬上限 2 分钟**：引擎对每条应答的新鲜 TTL 与乐观（stale）窗口合计强制钳制在 120 秒内，并对 dnsmasq 下发 `min-cache-ttl=0` / `max-cache-ttl=120` / `use-stale-cache=0`，覆盖固件默认的 1 小时陈旧缓存。CDN 返回的失效 IP 最多驻留 2 分钟即被刷新，避免上游已移除的节点仍被 `DIRECT` 出站反复拨号并刷 `i/o timeout` 报错。
@@ -44,6 +44,11 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **诊断包脱敏**：公共 DNS 地址保持可读；机场私有 DNS、节点 `server` 域名/IP、订阅与节点链接会按上下文脱敏，并清理 URL userinfo、查询凭据以及路径中的 UUID/长 token。已识别的机场主机会在后续日志中一并替换，避免同一域名或 IP 从连接日志再次泄露。
 
 ## 最近更新
+
+### 2.2.16
+
+- **修复 IPv6 RA/DHCPv6/RDNSS 下发**：动态获取 LAN 全局/ULA 前缀并加入 nft `private_v6`，避免 IPv6 泄漏防护把 odhcpd 发往客户端的 RA、DHCPv6 和 DNS 应答丢弃；运营商前缀变化后规则签名同步更新。
+- **NTP 默认源固定为** `ntp.tencent.com`、`time.cloudflare.com`、`ntp.aliyun.com`，内置冷启动校时顺序与系统 `ntpd` 保持一致。
 
 ### 2.2.15
 
