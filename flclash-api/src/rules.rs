@@ -4575,11 +4575,11 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
     fn ipv6_off_emits_leak_guards() {
         let mut ctx = ctx_for_test();
         ctx.ipv6_mode = "off".into();
-        ctx.lan_v6_cidrs = vec!["2409:db8:lan::/64".into()];
+        ctx.lan_v6_cidrs = vec!["2409:db8:1:2::/64".into()];
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("chain v6_block"));
         assert!(plan.contains("chain v6_output_guard"));
-        assert!(plan.contains("2409:db8:lan::/64"));
+        assert!(plan.contains("2409:db8:1:2::/64"));
         // ICMPv6 health probes must not be blocked by the local leak guard.
         assert!(plan.contains("icmpv6 type { echo-request, echo-reply } accept"));
         assert!(!plan.contains("chain prerouting_tcp_tproxy"));
