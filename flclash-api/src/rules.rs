@@ -2719,6 +2719,30 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         || octets[0] >= 224)
 }
 
+/// Last time each IPv4 was pushed into the nft `failed_direct_v4` set, so a
+/// burst of identical timeout lines does not fork nft for every packet.
+/// Module-level so `clear_failed_direct_ips` can reset it when the set is
+/// flushed on a DNS cache clear or an upstream-outage storm.
+static FAILED_DIRECT_MARKED: OnceLock<Mutex<std::collections::HashMap<Ipv4Addr, Instant>>> =
+    OnceLock::new();
+
+/// Empties the nft `failed_direct_v4` escape set and forgets the refresh
+/// cache, so a subsequent failure of the same IP is re-added immediately.
+pub fn clear_failed_direct_ips() {
+    if dryrun() {
+        return;
+    }
+    let _ = run(
+        &nft_bin(),
+        &["flush", "set", "inet", TABLE, "failed_direct_v4"],
+    );
+    if let Some(marked) = FAILED_DIRECT_MARKED.get() {
+        if let Ok(mut map) = marked.lock() {
+            map.clear();
+        }
+    }
+}
+
 /// Steers LAN connections to a DIRECT-dial timeout IP into the `escape-in`
 /// inbound for `ttl_secs`. The nft set element expires automatically, so a
 /// recovered route takes over again without an explicit cleanup.
@@ -2729,8 +2753,7 @@ pub fn mark_failed_direct_ip(ip: IpAddr, ttl_secs: u64) {
     if ttl_secs == 0 || dryrun() || !is_public_ipv4(v4) {
         return;
     }
-    static MARKED: OnceLock<Mutex<std::collections::HashMap<Ipv4Addr, Instant>>> = OnceLock::new();
-    let marked = MARKED.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let marked = FAILED_DIRECT_MARKED.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
     let now = Instant::now();
     // A burst of identical timeout lines must not fork nft per packet; refresh
     // just before the element expires so an ongoing failure stays escaped.

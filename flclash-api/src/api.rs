@@ -1991,6 +1991,10 @@ pub async fn dns_engine_flush() -> Response {
     match crate::dnsengine::engine() {
         Some(engine) => {
             engine.flush();
+            // The escape set mirrors the in-memory failed-IP registry; leaving
+            // it behind after a manual flush keeps redirecting LAN traffic to
+            // the escape proxy until its per-element timeout expires.
+            crate::rules::clear_failed_direct_ips();
             ok_json(json!({"ok": true}))
         }
         None => fail_json(StatusCode::SERVICE_UNAVAILABLE, "DNS engine is not running"),

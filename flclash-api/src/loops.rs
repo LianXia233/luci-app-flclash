@@ -313,6 +313,36 @@ pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
     }
 }
 
+/// Appends one coalesced core log line to the structured history and the
+/// pending WebSocket batch.
+fn record_core_log(
+    st: &AppState,
+    pending: &mut Vec<serde_json::Value>,
+    line: crate::logstorm::EmittedLine,
+    now: i64,
+) {
+    let entry = LogEntry {
+        time: now,
+        level: line.level.clone(),
+        message: line.message.clone(),
+    };
+    {
+        let mut hist = st.hist.lock().unwrap();
+        hist.logs.push(entry);
+        if hist.logs.len() > MAX_LOGS {
+            let excess = hist.logs.len() - MAX_LOGS;
+            hist.logs.drain(..excess);
+        }
+    }
+    pending.push(serde_json::json!({
+        "time": now,
+        "level": line.level,
+        "message": line.message,
+        "category": line.category,
+        "collapsed": line.collapsed,
+    }));
+}
+
 /// /logs?level=info → ring buffer for the logs page + batched WS pushes.
 pub async fn sample_logs(st: std::sync::Arc<AppState>) {
     let mut backoff = 1u64;
@@ -332,6 +362,11 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
         let reader = tokio::io::BufReader::new(stdout);
         let mut lines = reader.lines();
         let mut pending: Vec<serde_json::Value> = Vec::new();
+        // Fold repeated connection dial errors (5 s window) so an upstream
+        // blip cannot flood history/WebSocket clients with hundreds of
+        // near-identical rows. Failure-IP tracking still sees every line
+        // before coalescing.
+        let mut coalescer = crate::logstorm::Coalescer::new(5_000);
         let mut ticker = tokio::time::interval(Duration::from_millis(300));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -349,26 +384,38 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                     // A timed-out DIRECT dial marks its destination so the DNS engine drops
                     // that address from later multi-A answers, and so nft steers
                     // LAN connections to it through the proxy escape inbound.
-                    let failed_ips = crate::dnsengine::note_core_log(&payload);
-                    if !failed_ips.is_empty() {
+                    let notes = crate::dnsengine::note_core_log(&payload);
+                    if notes.outage_started {
+                        // Dozens of distinct destinations timing out at once mean the
+                        // uplink itself is down: drop the polluted escape set instead of
+                        // steering every LAN flow into a dead/unreachable proxy path.
+                        crate::rules::clear_failed_direct_ips();
+                        crate::logring::push_app_log(
+                            &st,
+                            "dns",
+                            "warning",
+                            "检测到上游网络瞬断，已清空直连失败 IP 集合并暂停记录 60 秒",
+                        );
+                    }
+                    if !notes.recorded.is_empty() {
                         let ttl = crate::dnsengine::failed_ip_ttl_secs();
-                        for ip in failed_ips {
+                        for ip in notes.recorded {
                             crate::rules::mark_failed_direct_ip(ip, ttl);
                         }
                     }
                     let category = classify_core_log(&payload);
-                    let entry = LogEntry { time: now_secs(), level: level.clone(), message: payload.clone() };
-                    {
-                        let mut hist = st.hist.lock().unwrap();
-                        hist.logs.push(entry);
-                        if hist.logs.len() > MAX_LOGS {
-                            let excess = hist.logs.len() - MAX_LOGS;
-                            hist.logs.drain(..excess);
-                        }
+                    let now = now_secs();
+                    let now_ms = crate::events::now_millis();
+                    for emitted in coalescer.ingest(&payload, &level, category, now_ms) {
+                        record_core_log(&st, &mut pending, emitted, now);
                     }
-                    pending.push(serde_json::json!({"time": now_secs(), "level": level, "message": payload, "category": category}));
                 }
                 _ = ticker.tick() => {
+                    let now = now_secs();
+                    let now_ms = crate::events::now_millis();
+                    for emitted in coalescer.flush_due(now_ms) {
+                        record_core_log(&st, &mut pending, emitted, now);
+                    }
                     if !pending.is_empty() {
                         let batch = std::mem::take(&mut pending);
                         st.bus.publish("logs", "logs.append", serde_json::json!({"lines": batch}));

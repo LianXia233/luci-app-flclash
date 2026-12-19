@@ -33,6 +33,7 @@ mod dnsengine;
 mod events;
 mod ipinfo;
 mod logring;
+mod logstorm;
 mod loops;
 mod mixin;
 mod preflight;

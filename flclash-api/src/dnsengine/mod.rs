@@ -771,25 +771,47 @@ pub fn engine() -> Option<Arc<Engine>> {
     ENGINE.get().cloned()
 }
 
+/// Result of feeding one core log line into the failed-direct-IP registry.
+#[derive(Debug, Default)]
+pub struct CoreLogNotes {
+    /// Newly recorded addresses that should be added to the nft escape set.
+    pub recorded: Vec<IpAddr>,
+    /// This line tripped the upstream-outage storm breaker; the caller should
+    /// flush the nft escape set because the registry was just cleared.
+    pub outage_started: bool,
+}
+
 /// Feeds one core log payload into the failed-direct-IP registry. Returns the
-/// recorded addresses so callers can tell what was learned. No-op while the
-/// filter is disabled (`dns.failed_ip_ttl = 0`) or before the engine starts.
-pub fn note_core_log(payload: &str) -> Vec<IpAddr> {
+/// recorded addresses and whether an outage storm was just detected. No-op
+/// while the filter is disabled (`dns.failed_ip_ttl = 0`) or before the
+/// engine starts.
+pub fn note_core_log(payload: &str) -> CoreLogNotes {
+    let mut notes = CoreLogNotes::default();
     let Some(engine) = engine() else {
-        return Vec::new();
+        return notes;
     };
     if engine.failed_ip_ttl() == 0 {
-        return Vec::new();
+        return notes;
     }
     let ips = failures::parse_direct_timeouts(payload);
     if ips.is_empty() {
-        return ips;
+        return notes;
     }
     let now = now_secs();
-    for ip in &ips {
-        failures::record(*ip, now);
+    for ip in ips {
+        match failures::record(ip, now) {
+            failures::RecordOutcome::Recorded => notes.recorded.push(ip),
+            failures::RecordOutcome::Outage => notes.outage_started = true,
+            failures::RecordOutcome::Suppressed => {}
+        }
     }
-    ips
+    notes
+}
+
+/// Seconds left in the upstream-outage cooldown (0 when normal per-IP
+/// tracking is active), surfaced in the DNS engine status payload.
+pub fn failed_outage_remaining() -> i64 {
+    failures::outage_remaining(now_secs())
 }
 
 /// Current failed-direct-IP TTL (0 when the filter is disabled).
@@ -1837,6 +1859,7 @@ impl Engine {
                 .into_iter()
                 .map(|(ip, age_seconds)| json!({"ip": ip, "age_seconds": age_seconds}))
                 .collect::<Vec<_>>(),
+            "failed_direct_outage_seconds": failures::outage_remaining(now_secs()),
             "domestic": domestic.snapshot(),
             "foreign": foreign.snapshot(),
             "rules": rules.counts(),

@@ -98,6 +98,41 @@ pub fn push_app_log(st: &AppState, category: &str, level: &str, message: &str) {
     );
 }
 
+/// Formats a unix timestamp as the same `Www Mmm dd HH:MM:SS YYYY` prefix
+/// `logread` emits, using Beijing time (UTC+8).
+fn beijing_stamp(secs: i64) -> String {
+    let raw = (secs + BEIJING_OFFSET_SECS) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::gmtime_r(&raw, &mut tm);
+    }
+    let wday = (tm.tm_wday.max(0) as usize) % 7;
+    let mon = (tm.tm_mon.max(0) as usize) % 12;
+    format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {}",
+        WEEKDAYS[wday],
+        MONTHS[mon],
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        tm.tm_year + 1900
+    )
+}
+
+/// Synthetic row written when a burst of identical sing-box dial errors was
+/// folded by the syslog ring gate.
+fn ring_summary_line(now: i64, signature: &str, count: u64) -> String {
+    let signature: String = signature.chars().take(300).collect();
+    format!(
+        "{} daemon.warn flclash-api[{}]: [log] 5 秒内已折叠 {} 条同类 sing-box 错误: {}",
+        beijing_stamp(now),
+        std::process::id(),
+        count,
+        signature
+    )
+}
+
 pub struct LogRing {
     path: PathBuf,
     lines: VecDeque<String>,
@@ -291,6 +326,7 @@ pub fn spawn(st: Arc<AppState>) {
             seed(&st).await;
         }
 
+        let mut gate = crate::logstorm::RingGate::new(5);
         loop {
             let mut cmd = Command::new("logread");
             cmd.arg("-f")
@@ -316,10 +352,22 @@ pub fn spawn(st: Arc<AppState>) {
                         if !accepted(&line) {
                             continue;
                         }
-                        st.log_ring.lock().unwrap().push(line);
-                        dirty = true;
+                        let now = crate::state::now_secs();
+                        if gate.admit(&line, now) {
+                            st.log_ring.lock().unwrap().push(line);
+                            dirty = true;
+                        }
                     }
                     _ = ticker.tick() => {
+                        let now = crate::state::now_secs();
+                        let due = gate.flush_due(now);
+                        if !due.is_empty() {
+                            let mut ring = st.log_ring.lock().unwrap();
+                            for (signature, count) in due {
+                                ring.push(ring_summary_line(now, &signature, count));
+                            }
+                            dirty = true;
+                        }
                         if dirty {
                             let (path, snap) = st.log_ring.lock().unwrap().snapshot();
                             dirty = false;
