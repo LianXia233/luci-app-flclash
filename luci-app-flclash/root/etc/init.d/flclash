@@ -431,7 +431,21 @@ start_service() {
 			# makes this job a no-op instead of re-arming a stopped stack.
 			if [ "${FLCLASH_RELOAD:-0}" != "1" ]; then
 				gen=$(flclash_gen)
-				( sleep 5; [ "$(flclash_gen)" = "$gen" ] && [ -x "$PROXY_RULES" ] && "$PROXY_RULES" sync >/dev/null 2>&1 ) &
+				(
+					sleep 5
+					i=0
+					while [ "$i" -lt 8 ]; do
+						[ "$(flclash_gen)" = "$gen" ] || exit 0
+						if [ -x "$PROXY_RULES" ]; then
+							"$PROXY_RULES" sync >/dev/null 2>&1
+							case "$(cat /tmp/flclash-proxy.state 2>/dev/null)" in
+								on|tun) exit 0 ;;
+							esac
+						fi
+						i=$((i + 1))
+						sleep 2
+					done
+				) &
 			fi
 		fi
 	fi

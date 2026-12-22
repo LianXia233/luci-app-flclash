@@ -3672,11 +3672,22 @@ fn stop_all() -> i32 {
 // -------------------------------------------------------------- loops/hooks
 
 fn converge_loop() -> i32 {
+    let started = Instant::now();
     loop {
         if let Some(_lock) = FileLock::acquire(&lock_path(), Duration::from_secs(5), false) {
             let _ = sync_inner();
         }
-        std::thread::sleep(Duration::from_secs(60));
+        // Right after boot or a service restart, sing-box can be live before
+        // the in-process DNS engine binds 127.0.0.1:1055; the first sync then
+        // leaves takeover off. Retry every 3 s for the first 30 s so the
+        // transparent proxy recovers in seconds instead of waiting for the
+        // 60 s steady-state interval.
+        let interval = if started.elapsed() < Duration::from_secs(30) {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_secs(60)
+        };
+        std::thread::sleep(interval);
     }
 }
 
