@@ -234,8 +234,8 @@ start_service() {
 	config_get controller main external_controller '127.0.0.1:9097'
 	config_get listen api listen '0.0.0.0:9098'
 	# Defense in depth: when WAN WebUI access is disabled, bind the API to the
-	# LAN address instead of 0.0.0.0. LuCI reaches 127.0.0.1:9098 through rpcd,
-	# and browser WebUI access still works on the LAN address.
+	# LAN address instead of 0.0.0.0. The rpcd adapter discovers this listener
+	# via RUN_DIR/api.listen; browser WebUI access works on the LAN address.
 	config_get_bool webui_wan_access webui wan_access 0
 	if [ "$webui_wan_access" = "0" ]; then
 		case "$listen" in
@@ -243,11 +243,19 @@ start_service() {
 				api_port="${listen##*:}"
 				[ -n "$api_port" ] && [ "$api_port" != "$listen" ] || api_port=9098
 				lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}')"
+				# UCI lan.ipaddr may carry a CIDR suffix (e.g. 192.168.88.1/24).
+				# TcpListener::bind expects a bare host, not a prefix.
+				lan_ip="${lan_ip%%/*}"
 				[ -n "$lan_ip" ] || lan_ip='127.0.0.1'
 				listen="$lan_ip:$api_port"
 				;;
 		esac
 	fi
+	# Publish the effective listener so the rpcd adapter always addresses the
+	# same host:port that flclash-api bound (LAN-only mode no longer uses
+	# 127.0.0.1, and the UCI value may still be the wildcard 0.0.0.0:9098).
+	mkdir -p "$RUN_DIR" 2>/dev/null
+	printf '%s\n' "$listen" > "$RUN_DIR/api.listen"
 	config_get ui api ui_dir '/www/flclash'
 	# WebUI toggle (LuCI → 客户端设置 → 访问). The REST/WS control plane stays
 	# up either way; `-ui off` only removes the static panel, so LuCI can still

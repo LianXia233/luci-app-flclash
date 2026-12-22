@@ -53,7 +53,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **收敛与轮询调频**：`sync_proxy` 与 `converge.sh` 错开 30 秒、同为 60 秒周期，避免争抢同一把锁；`/connections` 在无 WebSocket 订阅者时降至 8 秒、`/status` 降至 3 秒。
 - **时钟与 DNS 稳定性**：内置 SNTP 改为仅冷启动时钟异常时兜底，不再每 6 小时与系统 `sysntpd` 竞争并产生误报；core DNS 失活需连续 3 次探测失败才清缓存；guard fallback 不足 2 个时自动补齐公共 DNS。
 - **IPv4-only 策略一致性**：UCI `main.ipv6=0` 时忽略订阅的 `ipv6-prefer` 标签，所有节点出站强制 `ipv4_only`，消除无 IPv6 出口时的 5 秒拨号超时。
-- **监听收口与产物卫生**：`webui.wan_access=0` 时 API 绑定 LAN 地址（无 LAN 地址则回退 `127.0.0.1`），不再默认 `0.0.0.0`；`main.allow_insecure=1` 启动时输出 TLS 校验风险告警；升级时仅保留最近一份手动 UCI 配置备份。
+- **监听收口与产物卫生**：`webui.wan_access=0` 时 API 绑定 LAN 地址（自动剥离 `network.lan.ipaddr` 的 CIDR 掩码，无 LAN 地址则回退 `127.0.0.1`），不再默认 `0.0.0.0`；init.d 将实际监听地址写入 `/var/run/flclash/api.listen`，rpcd 适配器据此寻址，避免与回环地址硬编码耦合；`main.allow_insecure=1` 启动时输出 TLS 校验风险告警；升级时仅保留最近一份手动 UCI 配置备份。
 
 ### 2.2.17
 

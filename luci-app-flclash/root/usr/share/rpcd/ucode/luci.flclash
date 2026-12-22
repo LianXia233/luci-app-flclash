@@ -21,7 +21,6 @@ import { cursor } from 'uci';
 
 const RUN_DIR = '/var/run/flclash';
 const DATA_DIR = '/etc/flclash';
-const API_BASE = 'http://127.0.0.1:9098/flclash/api';
 const SECRET_FILE = '/etc/flclash/api.secret';
 const CURL_CONF = '/var/run/flclash/curl-auth.conf';
 const JUMP_TOKENS = '/var/run/flclash/jump.tokens';
@@ -289,6 +288,26 @@ function api_autostart() {
 	return true;
 }
 
+/* flclash-api binds either loopback or the LAN address: when WAN access is
+ * disabled the wildcard UCI listen is narrowed to network.lan.ipaddr. Read
+ * the effective listener published by init.d so local RPC never assumes
+ * 127.0.0.1, and fall back to loopback before the service has started. */
+function api_base() {
+	let listen = trim_nl(readfile(RUN_DIR + '/api.listen'));
+	if (!valid_listen(listen)) {
+		const ctx = uci_cursor();
+		const configured = ctx.get('flclash', 'api', 'listen');
+		listen = (type(configured) === 'string' && valid_listen(configured))
+			? configured : '127.0.0.1:9098';
+	}
+	const pair = match(listen, /^\[?([0-9A-Fa-f:.]+)\]?:([0-9]+)$/);
+	let host = pair[1];
+	const port = pair[2];
+	if (host == '0.0.0.0' || host == '::' || host == '')
+		host = '127.0.0.1';
+	return 'http://' + (match(host, /:/) ? '[' + host + ']' : host) + ':' + port + '/flclash/api';
+}
+
 function api_request(method, path, body, content_type, body_file, retried) {
 	const conf = auth_conf();
 	if (conf == null)
@@ -313,7 +332,7 @@ function api_request(method, path, body, content_type, body_file, retried) {
 		cmd += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/json')) +
 			' --data-binary ' + shquote('@' + body_tmp);
 	}
-	cmd += ' --url ' + shquote(API_BASE + path);
+	cmd += ' --url ' + shquote(api_base() + path);
 
 	const raw = run(cmd);
 	if (body_tmp != null)
