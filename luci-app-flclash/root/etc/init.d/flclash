@@ -432,6 +432,13 @@ start_service() {
 			if [ "${FLCLASH_RELOAD:-0}" != "1" ]; then
 				gen=$(flclash_gen)
 				(
+					# /etc/rc.common holds the procd instance lock on fd 1000
+					# while start_service runs. If this detached job inherits
+					# that descriptor, it keeps every subsequent init.d call
+					# blocked in `flock 1000` -- and deadlocks itself when
+					# sync_inner invokes `/etc/init.d/flclash start`. Drop the
+					# inherited lock fd before doing any work.
+					exec 1000>&- 2>/dev/null || :
 					sleep 5
 					i=0
 					while [ "$i" -lt 8 ]; do
@@ -484,7 +491,8 @@ start_service() {
 			# WebUI comes back on its own instead of waiting for a reboot.
 			logger -t flclash -p daemon.err "flclash-api binary missing; will retry"
 			gen=$(flclash_gen)
-			( sleep 5
+			( exec 1000>&- 2>/dev/null || :
+			  sleep 5
 			  [ "$(flclash_gen)" = "$gen" ] && [ -x /usr/bin/flclash-api ] &&
 				  /etc/init.d/flclash reload >/dev/null 2>&1 ) &
 		fi
