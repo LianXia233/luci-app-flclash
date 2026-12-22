@@ -3547,7 +3547,7 @@ pub fn ensure_runtime_listeners(text: &str, allow_lan: bool, ipv6: bool) -> Stri
 ///     `idle_timeout`, otherwise sing-box refuses the whole config.
 /// UCI `main.allow_insecure`：机场节点使用自签/伪装证书时，为所有 TLS
 /// outbound 强制 `insecure: true`。节点自带的 skip-cert-verify 仍按节点生效。
-fn allow_insecure_from_uci() -> bool {
+pub(crate) fn allow_insecure_from_uci() -> bool {
     let flclash = crate::uci::Uci::load(Path::new("/etc/config/flclash"));
     matches!(
         flclash

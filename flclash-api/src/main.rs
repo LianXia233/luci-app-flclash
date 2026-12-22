@@ -325,6 +325,11 @@ async fn main() {
     let init_script = flag_value(&args, "-init", "/usr/libexec/flclash/service-core");
     let secret = api_secret();
     enforce_secret(&secret);
+    if singbox::allow_insecure_from_uci() {
+        eprintln!(
+            "flclash-api: 警告 main.allow_insecure=1 已跳过 TLS 证书校验，存在中间人风险，请仅在确认节点可信时启用"
+        );
+    }
 
     // `-ui off` (or an empty value) keeps the REST/WS control plane alive but
     // disables the static WebUI. The LuCI page can toggle this through UCI
