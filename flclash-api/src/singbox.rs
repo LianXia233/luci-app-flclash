@@ -2596,7 +2596,10 @@ fn convert_with_geo(yaml: &str, geo_dir: &Path) -> Result<String, String> {
             }
             if outbound.get("domain_resolver").is_none() {
                 let tag = outbound.get("tag").and_then(|v| v.as_str()).unwrap_or("");
-                let strategy = if ipv6_prefer_tags.contains(tag) {
+                // Honour subscription IPv6-preference tags only on IPv6-capable
+                // deployments: on an IPv4-only router they cause 5 s dial
+                // timeouts before the core falls back to IPv4.
+                let strategy = if ipv6 && ipv6_prefer_tags.contains(tag) {
                     "prefer_ipv6"
                 } else {
                     default_strategy
@@ -3710,10 +3713,43 @@ rules:
         }
         let v6 = outbounds.iter().find(|o| o["tag"] == "v6prefer").unwrap();
         assert_eq!(v6["domain_resolver"]["server"], json!("dns-provider-local"));
-        assert_eq!(v6["domain_resolver"]["strategy"], json!("prefer_ipv6"));
+        // The YAML has no `ipv6: true`, so this is an IPv4-only deployment:
+        // subscription ipv6-prefer tags must not cause 5 s AAAA dial timeouts.
+        assert_eq!(v6["domain_resolver"]["strategy"], json!("ipv4_only"));
         let v4 = outbounds.iter().find(|o| o["tag"] == "v4default").unwrap();
         assert_eq!(v4["domain_resolver"]["server"], json!("dns-provider-local"));
         assert_ne!(v4["domain_resolver"]["strategy"], json!("prefer_ipv6"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ipv6_prefer_nodes_keep_prefer_ipv6_when_ipv6_enabled() {
+        let dir = std::env::temp_dir().join(format!("flclash-geo-v6-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok();
+        let yaml = r#"
+ipv6: true
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver: [223.5.5.5]
+  direct-nameserver: [119.29.29.29]
+  proxy-server-nameserver: ['https://doh.airport.example/dns-query']
+proxies:
+  - {name: v6prefer, type: ss, server: node.example.com, port: 8388, cipher: aes-256-gcm, password: x, ip-version: ipv6-prefer}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [v6prefer, DIRECT]}
+rules:
+  - MATCH,PROXY
+"#;
+        let json = convert_with_geo(yaml, &dir).unwrap();
+        let v = parse(&json);
+        let v6 = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "v6prefer")
+            .unwrap();
+        assert_eq!(v6["domain_resolver"]["strategy"], json!("prefer_ipv6"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

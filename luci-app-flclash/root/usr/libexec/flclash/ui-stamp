@@ -85,5 +85,5 @@ if [ -d "$VDIR" ]; then
 	fi
 fi
 
-rm -f /tmp/luci-indexcache.* 2>/dev/null
+rm -f "${TMPDIR:-/tmp}"/luci-indexcache.* 2>/dev/null
 echo "flclash ui stamp: $stamp"

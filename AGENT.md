@@ -10,7 +10,7 @@ FlClash 的 OpenWrt / ImmortalWrt 移植，**单个包（`.apk` / `.ipk`）**同
 | --- | --- | --- |
 | LuCI 原生五视图（`client` / `profiles` / `node` / `advanced` / `status`） | `luci-app-flclash/htdocs/luci-static/resources/` | 纯 JS（LuCI Client-side MVC，无构建步骤） |
 | HTML5 WebUI（`:9098/flclash/`） | `luci-app-flclash/root/www/flclash/` | 原生 ES5/ES6 + CSS，无框架、无打包 |
-| 后端 `flclash-api`（REST/WS、规则与 DNS 引擎、状态机、转换器、探针） | `flclash-api/src/` | Rust / Tokio + Axum |
+| 后端 `flclash-api`（REST/WS、规则与 DNS 引擎、状态机、转换器、探针） | `flclash-api/src/` | Rust / Tokio + Axum + reqwest（进程内流式采样） |
 
 `sing-box` **不在本仓库内**，它是 feed 依赖 `+sing-box (>=1.15.0_alpha13)`。本包只负责生成配置、接管数据面与提供界面。
 
@@ -63,6 +63,7 @@ test/dns-handooff.sh             DNS 接管与交接测试脚本
    - `flclash-api/Cargo.lock`（`flclash-api` 包版本）
    - `luci-app-flclash/htdocs/luci-static/resources/flclash/compat.js`（`FLCLASH_UI_VERSION`）
 6. **DNS 上游与规则源策略**：DoT 上游复用持久 TLS 连接池（每上游 key 最多 4 条、空闲 25 秒回收，连接过期/被关闭自动重建重试），改动上游连接逻辑时不要退回“每次查询新建连接”。在线规则源下载必须带 `User-Agent`；直连失败时等待本地 mixed 端口就绪后经代理最多重试 3 次；对外错误摘要保持中文短句，不暴露完整英文错误链。
+7. **控制器流式采样与密钥卫生**：`loops.rs` 的 `/traffic`、`/logs` 采样走进程内 `reqwest` 流式响应，必须 `.no_proxy()`（procd 注入 `HTTP_PROXY`/`HTTPS_PROXY` 供订阅下载）且 Bearer Secret 只在内存传递；不得恢复 `curl -K <临时文件>` 与 0600 密钥落盘。`webui.wan_access=0` 时 `init.d/flclash` 绑定 LAN 地址而非 `0.0.0.0`，LuCI 仍经 rpcd 访问 `127.0.0.1:9098`。
 
 ## 4. 构建与静态校验
 

@@ -220,6 +220,115 @@ pub fn snapshot(now: i64, ttl_secs: u64) -> Vec<(String, i64)> {
     rows
 }
 
+/// A host that answers TCP with RST (`connection refused`) is not globally
+/// unreachable, so it must never enter the DNS answer filter or the outage
+/// breaker. Yet a LAN client retrying the same polluted edge every few
+/// minutes still produces an endless stream of DIRECT dial errors. Track
+/// `(ip, port)` separately and only escalate a *repeatedly* refused target
+/// into the nft escape set for a short TTL, so the proxy outbound can rescue
+/// that flow without blacklisting a healthy address on a single refusal.
+const REFUSED_WINDOW_SECS: i64 = 60;
+const REFUSED_THRESHOLD: u32 = 3;
+const REFUSED_ESCALATE_COOLDOWN_SECS: i64 = 120;
+const MAX_REFUSED_ENTRIES: usize = 1024;
+
+#[derive(Default)]
+struct RefusedRegistry {
+    /// (ip, port) -> (hits in window, first seen unix secs, last escalation)
+    entries: HashMap<(IpAddr, u16), (u32, i64, i64)>,
+}
+
+fn refused_registry() -> &'static Mutex<RefusedRegistry> {
+    static REGISTRY: OnceLock<Mutex<RefusedRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(RefusedRegistry::default()))
+}
+
+/// Parses `outbound/direct[DIRECT]` lines that ended with `connection
+/// refused`, returning the `(ip, port)` pairs that were actually dialled.
+pub fn parse_direct_refused(payload: &str) -> Vec<(IpAddr, u16)> {
+    let lower = payload.to_ascii_lowercase();
+    if !lower.contains("open connection to ")
+        || !lower.contains("outbound/direct")
+        || !lower.contains("connection refused")
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<(IpAddr, u16)> = Vec::new();
+    let mut rest = lower.as_str();
+    while let Some(position) = rest.find("dial tcp ") {
+        let segment = &rest[position + "dial tcp ".len()..];
+        let end = segment.find(" | dial tcp ").unwrap_or(segment.len());
+        let part = &segment[..end];
+        if part.contains("connection refused") {
+            let host_end = part.find("]:").or_else(|| part.find(':')).unwrap_or(0);
+            let (host, after) = if part.starts_with('[') {
+                (&part[1..host_end], part.get(host_end + 2..).unwrap_or(""))
+            } else {
+                (&part[..host_end], part.get(host_end + 1..).unwrap_or(""))
+            };
+            let digits = after
+                .find(|ch: char| !ch.is_ascii_digit())
+                .unwrap_or(after.len());
+            if let (Ok(ip), Ok(port)) = (
+                host.parse::<IpAddr>(),
+                after[..digits].parse::<u16>(),
+            ) {
+                if ip.is_ipv4() && !out.contains(&(ip, port)) {
+                    out.push((ip, port));
+                }
+            }
+        }
+        rest = &segment[end..];
+    }
+    out
+}
+
+/// Returns an IPv4 address when repeated DIRECT refusals to the same
+/// `(ip, port)` cross `REFUSED_THRESHOLD` inside `REFUSED_WINDOW_SECS`.
+/// Escalation is rate-limited to once per `REFUSED_ESCALATE_COOLDOWN_SECS`
+/// and is suppressed during a global outage cooldown.
+pub fn record_repeated_refused(payload: &str, now: i64) -> Option<IpAddr> {
+    if outage_remaining(now) > 0 {
+        return None;
+    }
+    let pairs = parse_direct_refused(payload);
+    if pairs.is_empty() {
+        return None;
+    }
+    let Ok(mut reg) = refused_registry().lock() else {
+        return None;
+    };
+    if reg.entries.len() >= MAX_REFUSED_ENTRIES {
+        let cutoff = now.saturating_sub(REFUSED_WINDOW_SECS);
+        reg.entries.retain(|_, (_, first, escalated)| {
+            *first >= cutoff || now.saturating_sub(*escalated) < REFUSED_ESCALATE_COOLDOWN_SECS
+        });
+        if reg.entries.len() >= MAX_REFUSED_ENTRIES {
+            reg.entries.clear();
+        }
+    }
+    let mut escalated: Option<IpAddr> = None;
+    for (ip, port) in pairs {
+        let entry = reg
+            .entries
+            .entry((ip, port))
+            .or_insert((0, now, 0));
+        if now.saturating_sub(entry.1) > REFUSED_WINDOW_SECS {
+            *entry = (0, now, 0);
+        }
+        entry.0 = entry.0.saturating_add(1);
+        if entry.0 >= REFUSED_THRESHOLD
+            && now.saturating_sub(entry.2) >= REFUSED_ESCALATE_COOLDOWN_SECS
+        {
+            entry.2 = now;
+            entry.0 = 0;
+            entry.1 = now;
+            escalated = Some(ip);
+        }
+    }
+    escalated
+}
+
 /// Seconds left in the outage cooldown (0 when not tripped).
 pub fn outage_remaining(now: i64) -> i64 {
     registry()
@@ -234,6 +343,9 @@ pub fn clear() {
         reg.entries.clear();
         reg.recent.clear();
         reg.outage_until = 0;
+    }
+    if let Ok(mut reg) = refused_registry().lock() {
+        reg.entries.clear();
     }
 }
 
@@ -356,6 +468,26 @@ mod tests {
         assert_eq!(outage_remaining(after), 0);
         assert_eq!(record(ip(201), after), RecordOutcome::Recorded);
         assert_eq!(snapshot(after, 300).len(), 1);
+        clear();
+    }
+
+    #[test]
+    fn repeated_direct_refused_escalates_with_cooldown() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        clear();
+        let line = "connection: open connection to 198.51.100.7:80 using outbound/direct[DIRECT]: dial tcp 198.51.100.7:80: connect: connection refused";
+        assert_eq!(parse_direct_refused(line), vec![("198.51.100.7".parse().unwrap(), 80)]);
+        assert_eq!(record_repeated_refused(line, 50_000), None);
+        assert_eq!(record_repeated_refused(line, 50_010), None);
+        assert_eq!(
+            record_repeated_refused(line, 50_020),
+            Some("198.51.100.7".parse().unwrap())
+        );
+        // Escalation is rate-limited and never enters the timeout registry.
+        for i in 0..10 {
+            assert_eq!(record_repeated_refused(line, 50_030 + i), None);
+        }
+        assert!(snapshot(50_040, 300).is_empty());
         clear();
     }
 

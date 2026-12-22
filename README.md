@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.17-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.18-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -29,21 +29,31 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。
   - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。手动切换前留出约 400ms 的 DNS 排空窗口，让经旧节点发出的在途 DoH 查询先结束，避免出站重建时的 `use of closed network connection` 瞬时报错。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成；机场下发 DoH 独立区块逐条展示、动态列表占位提示、运行错误短句逐行排版）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider；表格窄屏无多余横向滚动条）、**快照备份**（创建/下载/恢复/删除/上传）。
-  - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 校时（依次查询 ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
+  - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 兜底校时（依次查询 ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR；常规时钟漂移交给系统 `sysntpd` 维护，避免重复校时与误报。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
 - **三种接管路径统一收敛**：默认 TPROXY（TCP + UDP），兼容 REDIRECT / TUN，由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
 - **DNS 全部由原生引擎处理**：dnsmasq 指向 `:1055` 的 Rust/Tokio 引擎；引擎完成国内/国外分流、缓存、规则订阅、广告/AAAA 屏蔽、ECS 与故障转移，代理域名仍转发核心 `:1053` 以保留代理分流（内核固定 Redir-Host，Fake-IP 已禁用）。dnsmasq 的 `strict-order` 原生上游是第二层兜底；其 DoH 上游按 IP、DoT 上游按 853 端口在 OUTPUT mangle 标记为核心出站，绕过本机代理接管，避免域名型 DoT 上游被重定向。国内上游默认优先腾讯 DoT `tls://dot.pub`（独占 300ms 优先窗口，超时或失败再并发回退 `223.5.5.5` / `doh.pub`），DoT 上游复用持久 TLS 连接池（每个上游 key 最多 4 条、空闲 25 秒回收，连接被服务端关闭时自动重建重试）。在线规则源下载附带 `User-Agent`，直连失败会等待本地 mixed 端口就绪后经代理最多重试 3 次，错误摘要保持中文短句。
 - **DNS 缓存硬上限 2 分钟**：引擎对每条应答的新鲜 TTL 与乐观（stale）窗口合计强制钳制在 120 秒内，并对 dnsmasq 下发 `min-cache-ttl=0` / `max-cache-ttl=120` / `use-stale-cache=0`，覆盖固件默认的 1 小时陈旧缓存。CDN 返回的失效 IP 最多驻留 2 分钟即被刷新，避免上游已移除的节点仍被 `DIRECT` 出站反复拨号并刷 `i/o timeout` 报错。
-- **直连超时 IP 自动剔除**：日志跟随器解析 sing-box 的 DIRECT 拨号超时日志——既支持 IP 形式 `open connection to <ip>:<port> using outbound/direct[DIRECT]: dial tcp <ip>:<port>: i/o timeout`，也支持域名形式 `open connection to <host>:<port> using outbound/direct[DIRECT]: (dial tcp <ip1>:<port>: i/o timeout | dial tcp <ip2>:<port>: i/o timeout)`，逐个取 `dial tcp` 后的目标 IP（含 `no route to host` / `network is unreachable`，不含 `connection refused` 与代理拨号），记入短期失效表（`dns.failed_ip_ttl`，默认 300 秒）。DNS 引擎在返回应答（直连、缓存命中、后台刷新）前，若该域名还存在健康的 A/AAAA 记录，则从 wire 报文里移除失效地址并重算各段计数（重建时解压所有名称压缩指针）；若全部地址都失效则原样返回，避免把域名解析成空应答。这样上游仍发布多个 A 记录、其中一个是坏节点时，客户端只会拿到可用地址，从源头减少反复的直连超时报错。
+- **直连超时 IP 自动剔除**：日志跟随器解析 sing-box 的 DIRECT 拨号超时日志——既支持 IP 形式 `open connection to <ip>:<port> using outbound/direct[DIRECT]: dial tcp <ip>:<port>: i/o timeout`，也支持域名形式 `open connection to <host>:<port> using outbound/direct[DIRECT]: (dial tcp <ip1>:<port>: i/o timeout | dial tcp <ip2>:<port>: i/o timeout)`，逐个取 `dial tcp` 后的目标 IP（含 `no route to host` / `network is unreachable`，不含 `connection refused` 与代理拨号），记入短期失效表（`dns.failed_ip_ttl`，默认 300 秒）。对反复出现的直连 `connection refused`，另按 `(IP, 端口)` 计数：60 秒内达 3 次后以 120 秒退避 TTL 加入 nft 逃生集合，单次的 RST 不会误伤正常地址。DNS 引擎在返回应答（直连、缓存命中、后台刷新）前，若该域名还存在健康的 A/AAAA 记录，则从 wire 报文里移除失效地址并重算各段计数（重建时解压所有名称压缩指针）；若全部地址都失效则原样返回，避免把域名解析成空应答。这样上游仍发布多个 A 记录、其中一个是坏节点时，客户端只会拿到可用地址，从源头减少反复的直连超时报错。
 - **直连失败 IP 自动代理逃生**：同一批失效 IPv4 还会按 TTL 动态加入 nft `failed_direct_v4` 集合，LAN 发往该地址的 TCP 80/443/8080/8443 流量会被重定向到独立 `escape-in` 入站，由 sing-box 直接交给当前代理组兜底（不重启内核、不等待 DNS 缓存过期）；例如 5G 出口无法直连的单 A 记录 CDN IP（`qpic.cn` 等）首次超时后，后续请求自动经代理完成。元素到期自动移出集合，直连恢复后自动回到直连路径；TUN 模式与直连（direct）运行模式不受影响，TPROXY 模式通过独立的 nat prerouting 链实现同样的 TCP 逃生。若短时间内大量不同目标同时超时，会识别为上游短时中断并触发风暴熔断，清空集合并暂停记录 60 秒，避免污染后续直连路径。
 - **节点地址解析**：订阅自带的 `proxy-server-nameserver` 只用于解析**当前订阅**的节点域名，直连、不经代理，避免“解析节点依赖节点”的循环；端点主机名由国内 DNS 引导。订阅未提供时使用国内/直连 DNS 兜底，且绝不借用其它订阅的解析器或缓存。
-- **连通性诊断增强**：节点域名保留在运行配置中，由 sing-box 通过机场私有 DoH 在拨号时按 TTL 重新解析（`ipv6-prefer` 节点使用 `prefer_ipv6` 策略），机场轮换节点 IP 不再导致全部超时；节点卡片显示解析出的地址族与主机地址，`ipv6-prefer` 节点超时时直接提示“IPv6 出口?”，而不是笼统的“超时”。环境体检新增 `ipv6_egress` 探测（只读访问公共 IPv6 anycast），出口不通时给出与 ipv6-prefer 节点的关系说明。日志按 `dial-ipv6 / dial-ipv4 / dns-ipv6 / dns / node-error` 分类，日志页可按类型过滤。
+- **连通性诊断增强**：节点域名保留在运行配置中，由 sing-box 通过机场私有 DoH 在拨号时按 TTL 重新解析（`ipv6-prefer` 节点仅在 IPv6 开启时使用 `prefer_ipv6`；IPv4-only 部署统一强制 `ipv4_only`），机场轮换节点 IP 不再导致全部超时；节点卡片显示解析出的地址族与主机地址，`ipv6-prefer` 节点超时时直接提示“IPv6 出口?”，而不是笼统的“超时”。环境体检新增 `ipv6_egress` 探测（只读访问公共 IPv6 anycast），出口不通时给出与 ipv6-prefer 节点的关系说明。日志按 `dial-ipv6 / dial-ipv4 / dns-ipv6 / dns / node-error` 分类，日志页可按类型过滤。
 - **切换后出口校验与兜底**：显式切换订阅后会经 mixed 端口实测外网连通性；失败不会自动回滚（保持强制切语义），但会写入带 `profile.apply` 分类的告警并指明 `config.yaml.last-good` 手动回退路径，避免“切了却上不了网”无从排查。
-- **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/7895/1053/1055/9098`，WebUI/API 的 WAN 开关独立控制。
+- **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/7895/1053/1055/9098`；`webui.wan_access=0` 时 `flclash-api` 同时绑定 LAN 地址（无 LAN 地址则 `127.0.0.1`），不监听 `0.0.0.0`，WAN 开关打开后才绑定全部接口。
 - **`sysupgrade` 保留**：订阅、mixin、`api.secret`、UCI 与 Geo 规则集跨升级保留。
 - **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。全局 mixin 中引用当前订阅不存在策略组的规则，会在**应用该订阅时**明确报错并给出提示，但不会再阻断其他未启用订阅的后台更新、导入和离线缓存生成。
 - **诊断包脱敏**：公共 DNS 地址保持可读；机场私有 DNS、节点 `server` 域名/IP、订阅与节点链接会按上下文脱敏，并清理 URL userinfo、查询凭据以及路径中的 UUID/长 token。已识别的机场主机会在后续日志中一并替换，避免同一域名或 IP 从连接日志再次泄露。
 
 ## 最近更新
+
+### 2.2.18
+
+- **彻底移除 curl 采样子进程**：`/traffic` 与 `/logs?level=info` 改为进程内 `reqwest` 流式读取（强制 `no_proxy()`，Bearer Secret 仅驻留内存），不再生成 `/tmp/flclash-curl-*.cfg` 鉴权临时文件，也不再在异常退出后遗留密钥；安装、启动与卸载时顺带清扫旧版本残留。常驻进程数、文件描述符与上下文切换同步下降。
+- **反复 `connection refused` 分级逃生**：单个 RST 仍不进入 DNS 失败表；同一 `(IP, 端口)` 在 60 秒内被直连拒绝 3 次以上时，以 120 秒退避 TTL 推入 nft `failed_direct_v4` 交由代理逃生，冷却期内不重复升级，避免同一批失效边缘每两分钟重拨刷屏。
+- **日志折叠降噪**：流式日志与 syslog 环的同类拨号错误折叠窗口由 5 秒延长至 15 秒，摘要行数量约降三分之二，API/订阅/核心生命周期日志不再被挤出 256 KiB 缓冲区。
+- **收敛与轮询调频**：`sync_proxy` 与 `converge.sh` 错开 30 秒、同为 60 秒周期，避免争抢同一把锁；`/connections` 在无 WebSocket 订阅者时降至 8 秒、`/status` 降至 3 秒。
+- **时钟与 DNS 稳定性**：内置 SNTP 改为仅冷启动时钟异常时兜底，不再每 6 小时与系统 `sysntpd` 竞争并产生误报；core DNS 失活需连续 3 次探测失败才清缓存；guard fallback 不足 2 个时自动补齐公共 DNS。
+- **IPv4-only 策略一致性**：UCI `main.ipv6=0` 时忽略订阅的 `ipv6-prefer` 标签，所有节点出站强制 `ipv4_only`，消除无 IPv6 出口时的 5 秒拨号超时。
+- **监听收口与产物卫生**：`webui.wan_access=0` 时 API 绑定 LAN 地址（无 LAN 地址则回退 `127.0.0.1`），不再默认 `0.0.0.0`；升级时仅保留最近一份手动 UCI 配置备份。
 
 ### 2.2.17
 

@@ -26,7 +26,6 @@ fn log(st: &AppState, level: &str, message: &str) {
 const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
 /// Anything older than 2024-01-01 is treated as an unsynced clock.
 const MIN_UNIX_SECS: u64 = 1_704_067_200;
-const SYNC_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const QUERY_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Ignore sub-second jitter; only write the clock when it is meaningfully off.
 const MIN_OFFSET_SECS: i64 = 2;
@@ -122,17 +121,15 @@ async fn sync_once(st: &AppState) -> bool {
     false
 }
 
-/// Start the sync loop. An obviously wrong clock is fixed immediately; later
-/// passes only run on a long interval so a reachable server can correct drift
-/// without competing with `sysntpd` for clock writes.
+/// Cold-boot clock fallback only. On OpenWrt / ImmortalWrt, `sysntpd` owns
+/// periodic clock discipline; re-running an application-level SNTP every few
+/// hours competed with `sysntpd` and produced recurring false alarms once
+/// this plugin took over DNS and transparent proxying. We only step the clock
+/// when it is obviously wrong (< 2024) and let the system daemon handle drift.
 pub fn spawn(st: Arc<AppState>) {
     tokio::spawn(async move {
         if needs_sync() {
             log(&st, "warn", "系统时钟异常，正在校时");
-            let _ = sync_once(&st).await;
-        }
-        loop {
-            tokio::time::sleep(SYNC_INTERVAL).await;
             let _ = sync_once(&st).await;
         }
     });

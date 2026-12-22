@@ -249,10 +249,11 @@ dependencies = [
 
 [[package]]
 name = "flclash-api"
-version = "2.2.17"
+version = "2.2.18"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bytes",
  "flate2",
  "futures-util",
  "libc",

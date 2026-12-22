@@ -7,9 +7,10 @@
 //! no longer mean N controller polls.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use futures_util::TryStreamExt;
 use tokio::io::AsyncBufReadExt;
+use tokio_util::io::StreamReader;
 
 use crate::state::{now_secs, AppState, LogEntry, MAX_HISTORY, MAX_LOGS};
 
@@ -71,62 +72,23 @@ fn normalize_core_level(payload: &str, level: &str) -> String {
     }
 }
 
-/// curl 的鉴权头写进 0600 临时配置文件，再用 `-K` 传入，避免 secret 出现在
-/// argv（`ps` / `/proc/<pid>/cmdline` 对同机进程可见）。文件随 CurlStream 一起
-/// 消亡：curl 在启动阶段读取配置，流结束前文件一直存在，没有"写完就删"的竞态。
-struct AuthConfig(PathBuf);
+/// Streaming line reader over the local sing-box controller.
+///
+/// Replaces the previous `curl -N -K <tmp cfg>` subprocess entirely: the
+/// Bearer secret stays in process memory, no temporary config file or child
+/// process survives a crash/SIGKILL, and cleanup is automatic on every
+/// platform (Linux / Windows / macOS).
+type BoxStream = std::pin::Pin<
+    Box<dyn futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send>,
+>;
 
-impl AuthConfig {
-    fn new(secret: &str) -> Option<Self> {
-        use std::io::Write;
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = PathBuf::from(format!(
-            "/tmp/flclash-curl-{}-{}.cfg",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path).ok()?;
-        // curl 配置里双引号内的 `"` 与 `\` 必须转义。secret 由 main.rs 限定为
-        // ASCII 可打印字符（无换行），因此无法注入额外配置行。
-        let escaped = secret.replace('\\', "\\\\").replace('"', "\\\"");
-        writeln!(file, "header = \"Authorization: Bearer {escaped}\"").ok()?;
-        Some(Self(path))
-    }
-
-    fn add_arg(&self, cmd: &mut tokio::process::Command) {
-        cmd.arg("-K").arg(&self.0);
-    }
+struct ControllerStream {
+    lines: tokio::io::Lines<tokio::io::BufReader<StreamReader<BoxStream, bytes::Bytes>>>,
 }
 
-impl Drop for AuthConfig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// curl 子进程 + 其鉴权配置，保证配置文件的生命周期覆盖整个流。
-struct CurlStream {
-    child: tokio::process::Child,
-    _auth: Option<AuthConfig>,
-}
-
-impl std::ops::Deref for CurlStream {
-    type Target = tokio::process::Child;
-    fn deref(&self) -> &Self::Target {
-        &self.child
-    }
-}
-
-impl std::ops::DerefMut for CurlStream {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.child
+impl ControllerStream {
+    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        self.lines.next_line().await
     }
 }
 
@@ -178,26 +140,33 @@ pub async fn sample_status(st: std::sync::Arc<AppState>) {
         } else if !running {
             st.core_was_running.store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
 
 
-/// Spawns the long-lived `curl` stream against the controller with stderr
-/// discarded. curl inherits stderr by default, which made every failed
-/// reconnect write "curl: (7) Failed to connect ..." straight into syslog
-/// (the two streams even interleaved into lines like "curl: (curl: (7)").
-async fn spawn_stream(st: &AppState, path: &str) -> Option<CurlStream> {
-    let mut cmd = tokio::process::Command::new("curl");
-    cmd.args(["-sS", "-N", "-m", "86400", &controller_url(&st.controller, path)]);
-    cmd.stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    let auth = st.secret.as_deref().and_then(AuthConfig::new);
-    if let Some(auth) = &auth {
-        auth.add_arg(&mut cmd);
+/// Opens a long-lived in-process HTTP stream against the local controller.
+/// `.no_proxy()` is required because procd injects HTTP_PROXY/HTTPS_PROXY for
+/// subscription downloads; loopback controller traffic must never be proxied.
+async fn spawn_stream(st: &AppState, path: &str) -> Option<ControllerStream> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(86400))
+        .build()
+        .ok()?;
+    let mut request = client.get(controller_url(&st.controller, path));
+    if let Some(secret) = st.secret.as_deref() {
+        request = request.bearer_auth(secret);
     }
-    let child = cmd.stdout(std::process::Stdio::piped()).spawn().ok()?;
-    Some(CurlStream { child, _auth: auth })
+    let resp = request.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let stream: BoxStream = Box::pin(resp.bytes_stream().map_err(std::io::Error::other));
+    Some(ControllerStream {
+        lines: tokio::io::BufReader::new(StreamReader::new(stream)).lines(),
+    })
 }
 
 /// Exponential reconnect delay: a stopped core must not turn into a 1 Hz
@@ -247,7 +216,14 @@ pub async fn sample_connections(st: std::sync::Arc<AppState>) {
             }
             st.bus.publish("connections", "connections", payload);
         }
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // Idle dashboards only need fresh totals for /status; live WS clients
+        // keep the 1.5 s cadence.
+        let interval = if st.bus.receivers() > 0 {
+            Duration::from_millis(1500)
+        } else {
+            Duration::from_secs(8)
+        };
+        tokio::time::sleep(interval).await;
     }
 }
 
@@ -255,22 +231,13 @@ pub async fn sample_connections(st: std::sync::Arc<AppState>) {
 pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
     let mut backoff = 1u64;
     loop {
-        let Some(mut child) = spawn_stream(&st, "/traffic").await else {
-            next_backoff(&mut backoff, false);
-            tokio::time::sleep(Duration::from_secs(backoff)).await;
-            continue;
-        };
-        let Some(stdout) = child.stdout.take() else {
-            // 没有 stdout 也要回收子进程，否则每次失败都留下一个僵尸进程。
-            let _ = child.kill().await;
+        let Some(mut stream) = spawn_stream(&st, "/traffic").await else {
             next_backoff(&mut backoff, false);
             tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
         let mut got_data = false;
-        let reader = tokio::io::BufReader::new(stdout);
-        let mut lines = reader.lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Ok(Some(line)) = stream.next_line().await {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
             };
@@ -307,7 +274,7 @@ pub async fn sample_traffic(st: std::sync::Arc<AppState>) {
             // Live chart data without waiting for the next status snapshot.
             st.bus.publish("traffic", "traffic", snapshot);
         }
-        let _ = child.kill().await;
+        drop(stream);
         next_backoff(&mut backoff, got_data);
         tokio::time::sleep(Duration::from_secs(backoff)).await;
     }
@@ -347,31 +314,23 @@ fn record_core_log(
 pub async fn sample_logs(st: std::sync::Arc<AppState>) {
     let mut backoff = 1u64;
     loop {
-        let Some(mut child) = spawn_stream(&st, "/logs?level=info").await else {
-            next_backoff(&mut backoff, false);
-            tokio::time::sleep(Duration::from_secs(backoff)).await;
-            continue;
-        };
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill().await;
+        let Some(mut stream) = spawn_stream(&st, "/logs?level=info").await else {
             next_backoff(&mut backoff, false);
             tokio::time::sleep(Duration::from_secs(backoff)).await;
             continue;
         };
         let mut got_data = false;
-        let reader = tokio::io::BufReader::new(stdout);
-        let mut lines = reader.lines();
         let mut pending: Vec<serde_json::Value> = Vec::new();
-        // Fold repeated connection dial errors (5 s window) so an upstream
-        // blip cannot flood history/WebSocket clients with hundreds of
-        // near-identical rows. Failure-IP tracking still sees every line
+        // Fold repeated connection dial errors over a 15 s window so a long
+        // upstream blip cannot flood history/WebSocket clients with summary
+        // rows every few seconds. Failure tracking still sees every line
         // before coalescing.
-        let mut coalescer = crate::logstorm::Coalescer::new(5_000);
+        let mut coalescer = crate::logstorm::Coalescer::new(15_000);
         let mut ticker = tokio::time::interval(Duration::from_millis(300));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                line = lines.next_line() => {
+                line = stream.next_line() => {
                     let Ok(Some(line)) = line else { break };
                     let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
                     got_data = true;
@@ -403,6 +362,14 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
                             crate::rules::mark_failed_direct_ip(ip, ttl);
                         }
                     }
+                    // Repeatedly refused DIRECT targets are steered to the
+                    // proxy escape inbound on a bounded TTL, so a single RST
+                    // never blacklists a healthy address but a persistent
+                    // polluted edge stops generating retries forever.
+                    if let Some(ip) = crate::dnsengine::note_repeated_refused(&payload) {
+                        let ttl = crate::dnsengine::failed_ip_ttl_secs().clamp(60, 300);
+                        crate::rules::mark_failed_direct_ip(ip, ttl);
+                    }
                     let category = classify_core_log(&payload);
                     let now = now_secs();
                     let now_ms = crate::events::now_millis();
@@ -427,21 +394,20 @@ pub async fn sample_logs(st: std::sync::Arc<AppState>) {
             let batch = std::mem::take(&mut pending);
             st.bus.publish("logs", "logs.append", serde_json::json!({"lines": batch}));
         }
-        let _ = child.kill().await;
+        drop(stream);
         next_backoff(&mut backoff, got_data);
         tokio::time::sleep(Duration::from_secs(backoff)).await;
     }
 }
 
 /// Reconcile transparent proxy after firewall restarts, core crashes and IPC
-/// reloads. The shell state machine is idempotent and repairs partial chains.
-/// converge.sh runs the same sync every 60 s; this faster pass only exists to
-/// shorten the repair window, so 20 s is enough and stops it from fighting
-/// converge/hotplug for the lock on every stakeout.
+/// reloads. converge.sh already syncs every 60 s; this pass is offset by 30 s
+/// to shorten the repair window without colliding with the shell flock.
 pub async fn sync_proxy(_st: std::sync::Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(30)).await;
     loop {
-        tokio::time::sleep(Duration::from_secs(20)).await;
         let _ = crate::ctrl::rules_action("sync", Duration::from_secs(30)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
 
@@ -628,16 +594,11 @@ mod dns_log_tests {
     }
 
     #[test]
-    fn auth_config_is_0600_escaped_and_removed_on_drop() {
-        use std::os::unix::fs::PermissionsExt;
-        let cfg = AuthConfig::new("a\\b\"c").expect("auth config");
-        let text = std::fs::read_to_string(&cfg.0).expect("read config");
-        assert_eq!(text.trim(), "header = \"Authorization: Bearer a\\\\b\\\"c\"");
-        let mode = std::fs::metadata(&cfg.0).expect("stat config").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "secret must not be world-readable");
-        let path = cfg.0.clone();
-        drop(cfg);
-        assert!(!path.exists(), "config must be removed when the stream ends");
+    fn controller_url_builds_loopback_target() {
+        assert_eq!(
+            controller_url("127.0.0.1:9097", "/traffic"),
+            "http://127.0.0.1:9097/traffic"
+        );
     }
 
 }

@@ -21,7 +21,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-flclash
-PKG_VERSION:=2.2.17
+PKG_VERSION:=2.2.18
 PKG_RELEASE:=1
 PKG_MAINTAINER:=FlClash WebUI
 PKG_LICENSE:=GPL-3.0-only
@@ -33,8 +33,9 @@ LUCI_DESCRIPTION:=\
 	for the FlClash OpenWrt stack: the feed's sing-box core, Rust/Tokio REST+WS \
 	bridge and native rules/DNS engine, Clash-to-sing-box converter, unified \
 	procd service and fw4/nft takeover.
-# fw4 data plane. `curl` is required at runtime: the rpcd object proxies the
-# loopback REST API through it, and the traffic/log samplers stream with it.
+# fw4 data plane. `curl` is required at runtime because the rpcd ucode object
+# proxies the loopback REST API through it; the in-process Rust samplers use
+# reqwest directly and no longer spawn curl or write auth config files.
 # The Rust rules engine serializes convergence itself (`flock` via libc), so
 # the old shell state machine dependency is gone. kmod-nft-nat/-tproxy/-tun are
 # runtime requirements but deliberately NOT hard dependencies: they are pinned
@@ -104,6 +105,10 @@ endef
 define Package/$(PKG_NAME)/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	# Sweep stale Bearer-auth configs left by the old curl samplers and keep
+	# only the most recent manual UCI config backup.
+	rm -f "$${TMPDIR:-/tmp}"/flclash-curl-*.cfg 2>/dev/null
+	ls -1t /etc/config/flclash.bak* 2>/dev/null | tail -n +2 | while IFS= read -r old_bak; do rm -f "$$old_bak"; done
 	/etc/init.d/flclash enable 2>/dev/null
 	# Run the idempotent defaults now instead of waiting for the next boot:
 	# a fresh install must have /etc/config/flclash, the API secret and the
@@ -141,6 +146,7 @@ endef
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	rm -f "$${TMPDIR:-/tmp}"/flclash-curl-*.cfg 2>/dev/null
 	# `stop`, NOT stop-all: stop-all clears the UCI proxy wish, so every
 	# upgrade used to silently turn the transparent proxy off. User data
 	# (/etc/flclash, /etc/config/flclash) is preserved here; a real purge is

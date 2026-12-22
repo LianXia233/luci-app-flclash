@@ -326,7 +326,7 @@ pub fn spawn(st: Arc<AppState>) {
             seed(&st).await;
         }
 
-        let mut gate = crate::logstorm::RingGate::new(5);
+        let mut gate = crate::logstorm::RingGate::new(15);
         loop {
             let mut cmd = Command::new("logread");
             cmd.arg("-f")

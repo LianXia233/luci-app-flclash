@@ -645,7 +645,7 @@ fn read_guard_state() -> (Option<String>, Vec<String>) {
         .map(str::trim)
         .filter(|core| !core.is_empty())
         .map(str::to_string);
-    let fallbacks = value
+    let mut fallbacks: Vec<String> = value
         .get("fallbacks")
         .and_then(Value::as_array)
         .map(|items| {
@@ -658,6 +658,20 @@ fn read_guard_state() -> (Option<String>, Vec<String>) {
                 .collect()
         })
         .unwrap_or_default();
+    // A single guard fallback is a single point of failure when the primary
+    // resolver stalls. Keep operator entries ahead and append one public
+    // fallback only when fewer than two are configured.
+    if fallbacks.len() < 2 {
+        for extra in ["119.29.29.29:53", "223.6.6.6:53"] {
+            let host = extra.split(':').next().unwrap_or("");
+            if !fallbacks.iter().any(|item| item.starts_with(host)) {
+                fallbacks.push(extra.to_string());
+            }
+            if fallbacks.len() >= 2 {
+                break;
+            }
+        }
+    }
     (core, fallbacks)
 }
 
@@ -806,6 +820,18 @@ pub fn note_core_log(payload: &str) -> CoreLogNotes {
         }
     }
     notes
+}
+
+/// Escalates a repeatedly refused DIRECT target to the nft escape inbound.
+/// Unlike `note_core_log`, this never alters DNS answers or the outage
+/// breaker: it only rescues a flow whose direct path is consistently RST by
+/// routing subsequent connections through the proxy escape listener.
+pub fn note_repeated_refused(payload: &str) -> Option<std::net::IpAddr> {
+    let engine = engine()?;
+    if engine.failed_ip_ttl() == 0 {
+        return None;
+    }
+    failures::record_repeated_refused(payload, now_secs())
 }
 
 /// Seconds left in the upstream-outage cooldown (0 when normal per-IP
@@ -1029,7 +1055,9 @@ impl Engine {
         let mut next_download = now_secs() + 20;
         let mut last_sources: Option<u64> = None;
         let mut last_core_dns: Option<u64> = None;
-        let mut core_was_alive: Option<bool> = None;
+        // Debounce core-loss detection: a single 300 ms probe timeout on a
+        // busy router must not flush the entire DNS cache and HUP dnsmasq.
+        let mut core_misses: u32 = 0;
         loop {
             self.apply(false);
             let settings = self.settings_snapshot();
@@ -1076,12 +1104,16 @@ impl Engine {
                 .await
                 .map(|result| result.is_ok())
                 .unwrap_or(false);
-                if core_was_alive == Some(true) && !alive {
-                    self.cache.flush();
-                    hup_dnsmasq();
-                    println!("flclash-dnsengine: core DNS went away; cache flushed");
+                if alive {
+                    core_misses = 0;
+                } else {
+                    core_misses = core_misses.saturating_add(1);
+                    if core_misses == 3 {
+                        self.cache.flush();
+                        hup_dnsmasq();
+                        println!("flclash-dnsengine: core DNS went away; cache flushed");
+                    }
                 }
-                core_was_alive = Some(alive);
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }

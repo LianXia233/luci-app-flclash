@@ -233,6 +233,21 @@ start_service() {
 	config_get config_file main config_file "$DATA_DIR/config.yaml"
 	config_get controller main external_controller '127.0.0.1:9097'
 	config_get listen api listen '0.0.0.0:9098'
+	# Defense in depth: when WAN WebUI access is disabled, bind the API to the
+	# LAN address instead of 0.0.0.0. LuCI reaches 127.0.0.1:9098 through rpcd,
+	# and browser WebUI access still works on the LAN address.
+	config_get_bool webui_wan_access webui wan_access 0
+	if [ "$webui_wan_access" = "0" ]; then
+		case "$listen" in
+			0.0.0.0:*|'')
+				api_port="${listen##*:}"
+				[ -n "$api_port" ] && [ "$api_port" != "$listen" ] || api_port=9098
+				lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}')"
+				[ -n "$lan_ip" ] || lan_ip='127.0.0.1'
+				listen="$lan_ip:$api_port"
+				;;
+		esac
+	fi
 	config_get ui api ui_dir '/www/flclash'
 	# WebUI toggle (LuCI → 客户端设置 → 访问). The REST/WS control plane stays
 	# up either way; `-ui off` only removes the static panel, so LuCI can still
@@ -245,6 +260,9 @@ start_service() {
 	config_get legacy api secret ''
 
 	# --- runtime directories (tmpfs) -------------------------------------
+	# Sweep stale Bearer-auth config files left by older curl-based samplers
+	# when a process was killed before its RAII cleanup could run.
+	rm -f "${TMPDIR:-/tmp}"/flclash-curl-*.cfg 2>/dev/null
 	mkdir -p "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	chmod 0700 "$RUN_DIR" "$LOG_DIR" 2>/dev/null
 	# The ring lives entirely in tmpfs: ensure it exists with private perms
