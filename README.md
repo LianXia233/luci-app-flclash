@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.18-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.19-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/LianXia233/luci-app-flclash/actions/workflows/build-apk.yml"><img alt="CI" height="20" src="https://img.shields.io/github/actions/workflow/status/LianXia233/luci-app-flclash/build-apk.yml?style=flat-square&label=CI"></a>
@@ -44,6 +44,12 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **诊断包脱敏**：公共 DNS 地址保持可读；机场私有 DNS、节点 `server` 域名/IP、订阅与节点链接会按上下文脱敏，并清理 URL userinfo、查询凭据以及路径中的 UUID/长 token。已识别的机场主机会在后续日志中一并替换，避免同一域名或 IP 从连接日志再次泄露。
 
 ## 最近更新
+
+### 2.2.19
+
+- **修复闲鱼 / QQ 等功能异常（预设拦截误伤与开关语义对齐）**：此前 `rule_preset=plus` / `full` 无视 `block_ads=0` 强行加载约 21.8 万条 `reject.txt` 拦截规则，把 QQ（Beacon/Bugly/Galileo/RMonitor）、闲鱼与淘宝调度中心 `amdc`、B 站 `httpdns`、豆包 `opt` 等功能域名一并拦截。现在预设来源中的 `block` 类别只在开启“启用广告屏蔽”时加载；用户手动填写的 `rule_block` 自定义列表不受影响、始终生效。`rule_preset` 的 `plus` 选项同步补齐到 API 校验、LuCI 下拉框与 WebUI 选择器。
+- **拦截与空应答改用 NODATA + SOA 60 秒负缓存**：广告/拦截规则、`block_qtypes`、`block_aaaa`/`ipv6_off` 和 `prefer_v4` 的合成应答统一改为空 `NOERROR`（NODATA）并附带 root SOA（TTL=60），避免 NXDOMAIN 触发客户端 HTTPDNS 回退、搜索后缀补全以及无 SOA 时的 2.5 秒级疯狂重查；多段 `*.lan` 搜索后缀泄漏（如 `*.qq.com.lan`）在引擎内直接本地应答、不再泄漏到公网 DoT。
+- **代理 IPv6 关闭时自动过滤 AAAA + nft 立即回绝防黑洞**：当代理 `ipv6` 为 `off` 时，引擎自动对 AAAA 返回带 SOA 的 NODATA（审计标签 `ipv6-off`，不改用户 `block_aaaa` 开关值），堵住 LAN 53 端口被 nft 直接重定向到引擎、绕过 dnsmasq `filter-AAAA` 的缺口；nft `v6_block` 与 `v6_output_guard` 的兜底规则由静默 `drop` 改为 `reject with icmpv6 type admin-prohibited`，让残留 IPv6 缓存的客户端在毫秒级回退 IPv4，不再卡 3–12 秒 TCP 重传。
 
 ### 2.2.18
 
@@ -207,7 +213,7 @@ opkg install ./luci-app-flclash_*.ipk
 | `dns.guard_port` | `1055` | 原生 DNS 引擎监听端口 |
 | `dns.engine_mode` | `compat` | compat / safe |
 | `dns.foreign_via` | `core` | core（经 sing-box DNS）/ direct（直连 foreign_dns） |
-| `dns.rule_preset` | `loyalsoldier` | none / loyalsoldier / full / plus（规则源预设；plus = Loyalsoldier direct+GeoX CN 并集 + block） |
+| `dns.rule_preset` | `loyalsoldier` | none / loyalsoldier / full / plus（规则源预设；plus = Loyalsoldier direct+GeoX CN 并集 + block；预设 `block` 源仅在 `dns.block_ads=1` 时加载，手动 `rule_block` 始终生效） |
 | `dns.rule_update_hours` | `12` | 在线 DNS 规则自动更新间隔（小时） |
 | `dns.cache_size` | `20000` | 缓存条数 |
 | `dns.cache_lazy_ttl` | `120` | 乐观缓存时长（秒），硬上限 120；新应答 TTL 与陈旧窗口合计不超过 2 分钟，避免失效 CDN IP 长期驻留导致 `DIRECT` 拨号超时 |

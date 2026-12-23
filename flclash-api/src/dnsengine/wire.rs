@@ -206,6 +206,31 @@ pub fn build_reply(query: &[u8], rcode: u8) -> Vec<u8> {
     response
 }
 
+/// Negative reply carrying an SOA authority record (RFC 2308). Without SOA,
+/// resolvers treat negative TTL as 0 and re-query every retry (observed in the
+/// field: a blocked QQ domain queried every ~2.5 s from one client).
+pub fn build_negative_reply(query: &[u8], rcode: u8, negative_ttl: u32) -> Vec<u8> {
+    if parse_query(query).is_none() {
+        return Vec::new();
+    }
+    let mut response = build_reply(query, rcode);
+    // Authority SOA: owner "." (root zone), class IN, ttl = negative_ttl.
+    response.extend_from_slice(&[0, 0, TYPE_SOA as u8, 0, 1]);
+    response.extend_from_slice(&negative_ttl.to_be_bytes());
+    let mut rdata = Vec::with_capacity(32);
+    write_name(&mut rdata, "ns.local");
+    write_name(&mut rdata, "hostmaster.local");
+    rdata.extend_from_slice(&1u32.to_be_bytes()); // serial
+    rdata.extend_from_slice(&3600u32.to_be_bytes()); // refresh
+    rdata.extend_from_slice(&600u32.to_be_bytes()); // retry
+    rdata.extend_from_slice(&86400u32.to_be_bytes()); // expire
+    rdata.extend_from_slice(&negative_ttl.to_be_bytes()); // minimum
+    response.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+    response.extend_from_slice(&rdata);
+    response[8..10].copy_from_slice(&1u16.to_be_bytes()); // nscount
+    response
+}
+
 /// Walks every resource record in order. The closure receives the section
 /// index (0=answer, 1=authority, 2=additional) and the record.
 fn walk_records<F: FnMut(usize, Record)>(packet: &[u8], mut f: F) -> Option<()> {
@@ -642,6 +667,31 @@ mod tests {
         assert_eq!(&reply[0..2], &packet[0..2]);
         assert_eq!(rcode(&reply), RCODE_NXDOMAIN);
         assert_eq!(&reply[12..], &packet[12..]);
+    }
+
+    #[test]
+    fn negative_reply_includes_cached_soa_and_zero_answers() {
+        let packet = query("aeventlog.beacon.qq.com", TYPE_A);
+        let nodata = build_negative_reply(&packet, RCODE_NOERROR, 60);
+        assert_eq!(rcode(&nodata), RCODE_NOERROR);
+        assert_eq!(be16(&nodata, 4), Some(1)); // qdcount
+        assert_eq!(be16(&nodata, 6), Some(0)); // ancount
+        assert_eq!(be16(&nodata, 8), Some(1)); // nscount
+        assert_eq!(&nodata[12..12 + packet[12..].len() - 4], &packet[12..packet.len() - 4]);
+        assert!(answer_addresses(&nodata).is_empty());
+        let mut soa_ttl = None;
+        let walked = walk_records(&nodata, |section, record| {
+            if section == 1 {
+                soa_ttl = Some(record.ttl);
+            }
+        });
+        assert!(walked.is_some());
+        assert_eq!(soa_ttl, Some(60));
+
+        let nx = build_negative_reply(&packet, RCODE_NXDOMAIN, 30);
+        assert_eq!(rcode(&nx), RCODE_NXDOMAIN);
+        assert_eq!(be16(&nx, 8), Some(1));
+        assert!(build_negative_reply(&[0u8, 1, 2], RCODE_NOERROR, 60).is_empty());
     }
 
     #[test]

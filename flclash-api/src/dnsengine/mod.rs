@@ -66,13 +66,16 @@ pub struct Settings {
     pub core_mode: String,
     pub fake_ip_range: String,
     pub fake_ip_filter: Vec<String>,
-    /// none | loyalsoldier | full
+    /// none | loyalsoldier | full | plus
     pub rule_preset: String,
     /// Rule sources as configured by the user (presets are applied on top).
     pub user_rule_sources: Vec<(String, String)>,
     /// core | direct
     pub foreign_via: String,
     pub block_aaaa: bool,
+    /// Proxy IPv6 mode is "off": suppress AAAA answers automatically because
+    /// v6_block drops forwarded public IPv6 traffic.
+    pub ipv6_off: bool,
     pub block_qtypes: bool,
     pub block_ads: bool,
     pub prefer_v4: bool,
@@ -123,6 +126,7 @@ impl Default for Settings {
             user_rule_sources: Vec::new(),
             foreign_via: "core".into(),
             block_aaaa: false,
+            ipv6_off: false,
             block_qtypes: true,
             block_ads: false,
             prefer_v4: false,
@@ -204,6 +208,7 @@ impl Settings {
             _ => "core".into(),
         };
         settings.block_aaaa = flclash.bool("dns", "block_aaaa", false);
+        settings.ipv6_off = crate::rules::proxy_ipv6(&flclash) == "off";
         settings.block_qtypes = flclash.bool("dns", "block_qtypes", true);
         settings.block_ads = flclash.bool("dns", "block_ads", false);
         settings.prefer_v4 = flclash.bool("dns", "prefer_v4", false);
@@ -317,7 +322,8 @@ impl Settings {
             }
         }
         settings.user_rule_sources = sources.clone();
-        settings.rule_sources = apply_rule_preset(sources, &settings.rule_preset);
+        settings.rule_sources =
+            apply_rule_preset(sources, &settings.rule_preset, settings.block_ads);
 
         settings.signature = settings.compute_signature();
         settings
@@ -334,6 +340,7 @@ impl Settings {
         self.mode.hash(&mut hasher);
         self.foreign_via.hash(&mut hasher);
         self.block_aaaa.hash(&mut hasher);
+        self.ipv6_off.hash(&mut hasher);
         self.block_qtypes.hash(&mut hasher);
         self.block_ads.hash(&mut hasher);
         self.prefer_v4.hash(&mut hasher);
@@ -535,10 +542,19 @@ fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Presets fill categories the user left empty; an explicit list always wins.
+/// Preset `block` subscriptions (reject.txt) are only loaded when `block_ads`
+/// is enabled; user-supplied `rule_block` entries always apply.
 /// URLs already loaded (by the operator or a previous preset entry) are not
 /// fetched twice, but a category may carry several sources to union.
-fn apply_rule_preset(mut sources: Vec<(String, String)>, preset: &str) -> Vec<(String, String)> {
+fn apply_rule_preset(
+    mut sources: Vec<(String, String)>,
+    preset: &str,
+    block_ads: bool,
+) -> Vec<(String, String)> {
     for (category, url) in preset_sources(preset) {
+        if category == "block" && !block_ads {
+            continue;
+        }
         if sources.iter().any(|(existing, existing_url)| {
             existing == category && existing_url == url
         }) {
@@ -547,6 +563,15 @@ fn apply_rule_preset(mut sources: Vec<(String, String)>, preset: &str) -> Vec<(S
         sources.push((category.to_string(), url.to_string()));
     }
     sources
+}
+
+/// True for multi-label search-domain leaks like `foo.bar.com.lan`. Because
+/// LAN port 53 is redirected straight to the engine, dnsmasq's `local=/lan/`
+/// never sees these names and would otherwise forward them to public DoT.
+fn is_suffix_leak_lan(name: &str) -> bool {
+    name.strip_suffix(".lan")
+        .map(|prefix| prefix.contains('.'))
+        .unwrap_or(false)
 }
 
 fn source_list_signature(sources: &[(String, String)]) -> u64 {
@@ -1184,11 +1209,13 @@ impl Engine {
         let name = matcher::normalize_domain(&query.question.name);
         let qtype = query.question.qtype;
 
-        // Request-type filters.
+        // Request-type filters. Empty NOERROR (NODATA) carries an SOA record
+        // so clients negative-cache the answer instead of re-querying every
+        // few seconds on SOA-less responses.
         if settings.block_qtypes
             && matches!(qtype, wire::TYPE_SOA | wire::TYPE_PTR | wire::TYPE_HTTPS)
         {
-            let reply = wire::build_reply(wire_bytes, wire::RCODE_NOERROR);
+            let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NOERROR, 60);
             if reply.is_empty() {
                 return None;
             }
@@ -1207,16 +1234,39 @@ impl Engine {
                 String::new(),
             ));
         }
-        if settings.block_aaaa && qtype == wire::TYPE_AAAA {
-            let reply = wire::build_reply(wire_bytes, wire::RCODE_NOERROR);
+        if (settings.block_aaaa || settings.ipv6_off) && qtype == wire::TYPE_AAAA {
+            let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NOERROR, 60);
+            if reply.is_empty() {
+                return None;
+            }
+            let tag = if settings.block_aaaa { "aaaa" } else { "ipv6-off" };
+            return Some(self.finish(
+                reply,
+                "block",
+                String::new(),
+                tag.into(),
+                false,
+                false,
+                started,
+                client,
+                transport,
+                &name,
+                qtype,
+                String::new(),
+            ));
+        }
+
+        // Multi-label `*.lan` search-suffix leaks must never leave the router.
+        if is_suffix_leak_lan(&name) {
+            let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NXDOMAIN, 60);
             if reply.is_empty() {
                 return None;
             }
             return Some(self.finish(
                 reply,
-                "block",
-                String::new(),
-                "aaaa".into(),
+                "direct",
+                "local".into(),
+                "local-lan".into(),
                 false,
                 false,
                 started,
@@ -1291,8 +1341,11 @@ impl Engine {
         let action = rules.action_for(&name, settings.block_ads);
         let route = match action {
             Some((Action::Adblock, tag)) => {
+                // NODATA (NOERROR, 0 answers, SOA 60s) avoids NXDOMAIN-triggered
+                // HTTPDNS fallback loops and `.lan` search-suffix expansion
+                // seen in QQ/Beacon telemetry clients.
                 rule = tag.into();
-                let reply = wire::build_reply(wire_bytes, wire::RCODE_NXDOMAIN);
+                let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NOERROR, 60);
                 if reply.is_empty() {
                     return None;
                 }
@@ -1313,7 +1366,7 @@ impl Engine {
             }
             Some((Action::Reject, tag)) => {
                 rule = tag.into();
-                let reply = wire::build_reply(wire_bytes, wire::RCODE_NXDOMAIN);
+                let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NOERROR, 60);
                 if reply.is_empty() {
                     return None;
                 }
@@ -1365,7 +1418,7 @@ impl Engine {
                     Box::pin(self.answer(&a_query, &a_wire, client, transport)).await
                 {
                     if !wire::answer_addresses(&a_answer.reply).is_empty() {
-                        let reply = wire::build_reply(wire_bytes, wire::RCODE_NOERROR);
+                        let reply = wire::build_negative_reply(wire_bytes, wire::RCODE_NOERROR, 60);
                         if reply.is_empty() {
                             return None;
                         }
@@ -1827,6 +1880,9 @@ impl Engine {
         let mut preset_for = Vec::new();
         let mut preset_blk = Vec::new();
         for (cat, url) in preset_sources(&settings.rule_preset) {
+            if cat == "block" && !settings.block_ads {
+                continue;
+            }
             match cat {
                 "domestic" => preset_dom.push(url),
                 "foreign" => preset_for.push(url),
@@ -1872,6 +1928,7 @@ impl Engine {
                 "proxy_dns": settings.proxy_dns,
                 "airport_proxy_dns": airport_psn,
                 "block_aaaa": settings.block_aaaa,
+                "ipv6_off": settings.ipv6_off,
                 "block_qtypes": settings.block_qtypes,
                 "block_ads": settings.block_ads,
                 "prefer_v4": settings.prefer_v4,
@@ -1979,8 +2036,8 @@ impl Engine {
                 }
                 "rule_preset" => {
                     let value = value.as_str().unwrap_or("");
-                    if !matches!(value, "none" | "loyalsoldier" | "full") {
-                        return Err("rule_preset must be none, loyalsoldier or full".into());
+                    if !matches!(value, "none" | "loyalsoldier" | "full" | "plus") {
+                        return Err("rule_preset must be none, loyalsoldier, full or plus".into());
                     }
                     sets.push((key.clone(), value.to_string()));
                 }
@@ -2679,7 +2736,7 @@ mod tests {
 
     #[test]
     fn preset_plus_unions_two_known_sources() {
-        let sources = apply_rule_preset(Vec::new(), "plus");
+        let sources = apply_rule_preset(Vec::new(), "plus", true);
         let domestic: Vec<&str> = sources
             .iter()
             .filter(|(cat, _)| cat == "domestic")
@@ -2691,9 +2748,35 @@ mod tests {
     }
 
     #[test]
+    fn preset_block_sources_follow_block_ads_switch() {
+        for preset in ["full", "plus"] {
+            let off = apply_rule_preset(Vec::new(), preset, false);
+            assert!(!off.iter().any(|(cat, _)| cat == "block"), "{preset} with ads off: {off:?}");
+            assert!(off.iter().any(|(cat, _)| cat == "domestic"));
+            assert!(off.iter().any(|(cat, _)| cat == "foreign"));
+
+            let on = apply_rule_preset(Vec::new(), preset, true);
+            assert!(on.iter().any(|(cat, url)| cat == "block" && url.contains("reject.txt")));
+        }
+        // Explicit user rule_block stays active even when block_ads is off.
+        let user_block = vec![("block".to_string(), "file:///tmp/my-block.txt".to_string())];
+        let kept = apply_rule_preset(user_block, "plus", false);
+        assert!(kept.iter().any(|(cat, url)| cat == "block" && url == "file:///tmp/my-block.txt"));
+    }
+
+    #[test]
+    fn suffix_leak_lan_only_matches_multi_label_names() {
+        assert!(is_suffix_leak_lan("aeventlog.beacon.qq.com.lan"));
+        assert!(is_suffix_leak_lan("a.b.lan"));
+        assert!(!is_suffix_leak_lan("router.lan"));
+        assert!(!is_suffix_leak_lan("lan"));
+        assert!(!is_suffix_leak_lan("www.qq.com"));
+    }
+
+    #[test]
     fn explicit_urls_win_over_preset_entries() {
         let sources = vec![("domestic".to_string(), "file:///etc/flclash/my-cn.txt".to_string())];
-        let out = apply_rule_preset(sources, "plus");
+        let out = apply_rule_preset(sources, "plus", true);
         // The operator's file:// URL stays; the preset adds its four entries
         // (two domestic sources, foreign, block) — five in total.
         assert!(out.len() == 5, "{out:?}");

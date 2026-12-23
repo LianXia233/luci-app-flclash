@@ -31,9 +31,9 @@ pub enum Action {
     Domestic,
     /// Resolve through the foreign group (core / proxy).
     Foreign,
-    /// Answer NXDOMAIN.
+    /// Answer NODATA (empty NOERROR with SOA negative TTL).
     Reject,
-    /// Answer NXDOMAIN and count as ad blocking.
+    /// Answer NODATA and count as ad blocking.
     Adblock,
 }
 

@@ -1570,16 +1570,16 @@ msgid "Block AAAA queries"
 msgstr "屏蔽 AAAA 查询"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Answer AAAA with an empty NOERROR. Use on IPv4-only networks."
-msgstr "AAAA 查询返回空 NOERROR，适用于纯 IPv4 网络。"
+msgid "Answer AAAA with an empty NOERROR (cached 60s). Also applied automatically when proxy IPv6 is off."
+msgstr "AAAA 查询返回空 NOERROR（负缓存 60 秒）；代理 IPv6 关闭时也会自动过滤 AAAA。"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Enable ad blocking"
 msgstr "启用广告屏蔽"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Answer names from the adblock rule sources with NXDOMAIN."
-msgstr "广告规则源命中的域名返回 NXDOMAIN。"
+msgid "Answer names from adblock and preset block sources with NODATA (empty NOERROR, 60s negative cache)."
+msgstr "广告与预设拦截规则命中的域名返回 NODATA（空 NOERROR，60 秒负缓存），避免重试风暴。"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "Prefer IPv4"
@@ -1838,8 +1838,12 @@ msgid "Rule preset"
 msgstr "规则预设"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins."
-msgstr "预设只填充下方留空的类别，并自动更新；手动填写的类别优先。"
+msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins. Preset block lists apply only when ad blocking is enabled."
+msgstr "预设会填充下方留空的规则类别并定期自动更新，手动列表优先；预设拦截源仅在开启“启用广告屏蔽”时生效。"
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Plus: domestic + GeoX CN union + foreign (block needs ad blocking)"
+msgstr "Plus：国内 + GeoX 国内并集 + 国外（屏蔽需开启广告屏蔽）"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
 msgid "None"
@@ -1858,8 +1862,8 @@ msgid "Default: domestic + foreign (Surge rules)"
 msgstr "默认：国内 + 国外（Surge rules）"
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Domestic + foreign + block (Surge rules)"
-msgstr "国内 + 国外 + 屏蔽（Surge rules）"
+msgid "Domestic + foreign + block (Surge rules, block needs ad blocking)"
+msgstr "国内 + 国外 + 屏蔽（Surge rules，屏蔽需开启广告屏蔽）"
 
 msgid "Auto update every %d h"
 msgstr "每 %d 小时自动更新"
@@ -1891,8 +1895,8 @@ msgstr "Geo 刷新间隔（小时）"
 msgid "GeoIP / GeoSite (.srs)"
 msgstr "GeoIP / GeoSite (.srs)"
 
-msgid "Listed names are answered with NXDOMAIN. Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
-msgstr "命中的域名直接返回 NXDOMAIN。完整预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgid "Listed names are answered with NODATA (empty NOERROR). Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
+msgstr "命中列表的域名返回 NODATA（空 NOERROR）。完整预设：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt"
 
 msgid "Listed names go to the foreign group. Preset default: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"
 msgstr "命中的域名走国外分组。预设默认：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt"

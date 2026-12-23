@@ -16,8 +16,8 @@
   const CATEGORIES = [
     ['rule_domestic', '国内规则源', '命中走国内分组；留空时由预设填充'],
     ['rule_foreign', '国外规则源', '命中走国外分组（sing-box 内核 / 国外 DNS）'],
-    ['rule_block', '屏蔽规则源', '命中返回 NXDOMAIN'],
-    ['rule_adblock', '广告规则源', '仅在“广告屏蔽”开启时生效']
+    ['rule_block', '屏蔽规则源', '命中返回 NODATA（空 NOERROR，60 秒负缓存）；手动列表始终生效'],
+    ['rule_adblock', '广告规则源', '仅在“广告屏蔽”开启时生效；预设拦截源也受广告屏蔽开关控制']
   ];
 
   const PRESET_URLS = {
@@ -29,6 +29,12 @@
     },
     full: {
       rule_domestic: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'],
+      rule_foreign: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'],
+      rule_block: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'],
+      rule_adblock: []
+    },
+    plus: {
+      rule_domestic: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt', 'https://raw.githubusercontent.com/NSZA156/surge-geox-rules/release/geo/geosite/cn.conf'],
       rule_foreign: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'],
       rule_block: ['https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'],
       rule_adblock: []
@@ -133,7 +139,8 @@
           '<div class="row-desc">预设只填充留空的类别，手动填写的类别优先；更新后自动下载。</div></div>' +
           '<select class="input" data-role="rule_preset" style="max-width:320px">' +
             '<option value="loyalsoldier">默认：国内 + 国外（Surge rules）</option>' +
-            '<option value="full">国内 + 国外 + 屏蔽（Surge rules）</option>' +
+            '<option value="full">国内 + 国外 + 屏蔽（屏蔽需开启广告屏蔽）</option>' +
+            '<option value="plus">国内双源并集 + 国外（屏蔽需开启广告屏蔽）</option>' +
             '<option value="none">不启用预设</option></select></div>' +
         '<div class="settings-row"><div class="row-copy"><div class="row-title">自动更新间隔（小时）</div>' +
           '<div class="row-desc">到期后自动拉取；也可随时点“更新规则”。</div></div>' +
@@ -278,21 +285,29 @@
       const presetName = field('rule_preset').value || 'loyalsoldier';
       const backendPresets = (status.settings && status.settings.preset_rules) || {};
       const map = PRESET_URLS[presetName] || PRESET_URLS.none;
+      const adsOn = !!(status.settings && status.settings.block_ads);
       CATEGORIES.forEach(function (item) {
         const key = item[0];
         const shortKey = key.replace('rule_', '');
-        const urls = (presetName === (status.settings && status.settings.rule_preset) && Array.isArray(backendPresets[shortKey]) && backendPresets[shortKey].length)
+        let urls = (presetName === (status.settings && status.settings.rule_preset) && Array.isArray(backendPresets[shortKey]))
           ? backendPresets[shortKey]
           : (map[key] || []);
+        if (key === 'rule_block' && !urls.length && (map[key] || []).length) {
+          urls = map[key];
+        }
         const ta = field(key);
         const hint = field('preset-hint-' + key);
         const custom = ta && ta.value.trim().length > 0;
+        const blockGated = key === 'rule_block' && !custom && urls.length && !adsOn;
         if (ta) {
           ta.placeholder = urls.length ? ('当前预设生效：\n' + urls.join('\n')) : 'https://example.com/list.txt';
         }
         if (hint) {
           if (custom) {
             hint.textContent = '已使用上方自定义列表（覆盖预设）';
+            hint.style.color = 'var(--muted)';
+          } else if (blockGated) {
+            hint.textContent = '预设拦截源需开启“广告屏蔽”后生效：' + urls.join(' ');
             hint.style.color = 'var(--muted)';
           } else if (urls.length) {
             hint.innerHTML = '<div class="dns-preset-caption">当前预设生效</div>' + psnListHtml(urls);

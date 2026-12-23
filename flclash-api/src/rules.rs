@@ -2583,7 +2583,8 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
                     "ct state established,related accept".to_string(),
                     "ip6 daddr @private_v6 accept".to_string(),
                     "ct original ip6 daddr @private_v6 accept".to_string(),
-                    "ip6 daddr != @private_v6 drop comment \"FlClash IPv6 leak guard\"".to_string(),
+                    "ip6 daddr != @private_v6 reject with icmpv6 type admin-prohibited comment \"FlClash IPv6 leak guard\""
+                        .to_string(),
                 ],
             );
             push_chain(
@@ -2603,7 +2604,7 @@ fn render_nft(ctx: &Ctx, kind: NftKind) -> String {
                     "ip6 daddr @private_v6 accept".to_string(),
                     "ct original ip6 daddr @private_v6 accept".to_string(),
                     format!("meta mark {CORE_MARK} accept"),
-                    "ip6 daddr != @private_v6 drop comment \"FlClash IPv6 local leak guard\""
+                    "ip6 daddr != @private_v6 reject with icmpv6 type admin-prohibited comment \"FlClash IPv6 local leak guard\""
                         .to_string(),
                 ],
             );
@@ -4613,6 +4614,8 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         let plan = render_nft(&ctx, NftKind::Redirect);
         assert!(plan.contains("chain v6_block"));
         assert!(plan.contains("chain v6_output_guard"));
+        // Instant ICMPv6 reject (not silent drop) so clients fall back to IPv4 immediately.
+        assert!(plan.contains("reject with icmpv6 type admin-prohibited"));
         assert!(plan.contains("2409:db8:1:2::/64"));
         // ICMPv6 health probes must not be blocked by the local leak guard.
         assert!(plan.contains("icmpv6 type { echo-request, echo-reply } accept"));

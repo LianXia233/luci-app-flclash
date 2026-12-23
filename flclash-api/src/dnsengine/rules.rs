@@ -150,8 +150,9 @@ impl RuleStore {
         target.insert(kind, value);
     }
 
-    /// First matching category. `block_ads` gates the adblock subscriptions
-    /// so a user can keep them downloaded but off.
+    /// First matching category. `block_ads` gates the adblock subscriptions;
+    /// preset `block` subscriptions are already filtered by `block_ads` in
+    /// `apply_rule_preset` (explicit user `rule_block` stays in `self.block`).
     pub fn action_for(&self, name: &str, block_ads: bool) -> Option<(Action, &'static str)> {
         if block_ads && self.adblock.matches(name) {
             return Some((Action::Adblock, "adblock"));

@@ -676,12 +676,12 @@ return view.extend({
 		so.rmempty = false;
 
 		so = ss.option(form.Flag, 'block_aaaa', _('Block AAAA queries'),
-			_('Answer AAAA with an empty NOERROR. Use on IPv4-only networks.'));
+			_('Answer AAAA with an empty NOERROR (cached 60s). Also applied automatically when proxy IPv6 is off.'));
 		so.default = '0';
 		so.rmempty = false;
 
 		so = ss.option(form.Flag, 'block_ads', _('Enable ad blocking'),
-			_('Answer names from the adblock rule sources with NXDOMAIN.'));
+			_('Answer names from adblock and preset block sources with NODATA (empty NOERROR, 60s negative cache).'));
 		so.default = '0';
 		so.rmempty = false;
 
@@ -702,9 +702,10 @@ return view.extend({
 		};
 
 		so = ss.option(form.ListValue, 'rule_preset', _('Rule preset'),
-			_('Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins.'));
+			_('Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins. Preset block lists apply only when ad blocking is enabled.'));
 		so.value('loyalsoldier', _('Default: domestic + foreign (Surge rules)'));
-		so.value('full', _('Domestic + foreign + block (Surge rules)'));
+		so.value('full', _('Domestic + foreign + block (Surge rules, block needs ad blocking)'));
+		so.value('plus', _('Plus: domestic + GeoX CN union + foreign (block needs ad blocking)'));
 		so.value('none', _('None'));
 		so.default = 'loyalsoldier';
 		so.rmempty = false;
@@ -712,12 +713,15 @@ return view.extend({
 		const presetPreview = E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:4px;line-height:1.6' });
 		const paintPresetPreview = (preset) => {
 			const lines = [];
-			if (preset === 'loyalsoldier' || preset === 'full') {
+			if (preset === 'loyalsoldier' || preset === 'full' || preset === 'plus') {
 				lines.push(_('当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'));
 				lines.push(_('当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'));
 			}
-			if (preset === 'full') {
-				lines.push(_('当前预设生效 — 屏蔽：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
+			if (preset === 'plus') {
+				lines.push(_('当前预设生效 — 国内扩展：https://raw.githubusercontent.com/NSZA156/surge-geox-rules/release/geo/geosite/cn.conf'));
+			}
+			if (preset === 'full' || preset === 'plus') {
+				lines.push(_('预设拦截源（需开启上方“启用广告屏蔽”才生效）：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
 			}
 			if (!lines.length) {
 				lines.push(_('当前未启用预设，仅使用下方手动填写的规则源。'));
@@ -754,7 +758,7 @@ return view.extend({
 		so.rmempty = true;
 
 		so = ss.option(form.DynamicList, 'rule_block', _('Block rule sources'),
-			_('Listed names are answered with NXDOMAIN. Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
+			_('Listed names are answered with NODATA (empty NOERROR). Full preset: https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
 		so.placeholder = 'https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt';
 		so.datatype = 'url';
 		so.rmempty = true;

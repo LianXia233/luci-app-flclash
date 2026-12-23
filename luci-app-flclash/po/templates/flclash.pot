@@ -1320,7 +1320,7 @@ msgid "Block AAAA queries"
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Answer AAAA with an empty NOERROR. Use on IPv4-only networks."
+msgid "Answer AAAA with an empty NOERROR (cached 60s). Also applied automatically when proxy IPv6 is off."
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
@@ -1328,7 +1328,7 @@ msgid "Enable ad blocking"
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Answer names from the adblock rule sources with NXDOMAIN."
+msgid "Answer names from adblock and preset block sources with NODATA (empty NOERROR, 60s negative cache)."
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
@@ -1588,7 +1588,11 @@ msgid "Rule preset"
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins."
+msgid "Presets fill the categories you leave empty below and are refreshed automatically. A user list always wins. Preset block lists apply only when ad blocking is enabled."
+msgstr ""
+
+#: # htdocs/luci-static/resources/view/flclash/advanced.js
+msgid "Plus: domestic + GeoX CN union + foreign (block needs ad blocking)"
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
@@ -1608,5 +1612,5 @@ msgid "Default: domestic + foreign (Surge rules)"
 msgstr ""
 
 #: # htdocs/luci-static/resources/view/flclash/advanced.js
-msgid "Domestic + foreign + block (Surge rules)"
+msgid "Domestic + foreign + block (Surge rules, block needs ad blocking)"
 msgstr ""
