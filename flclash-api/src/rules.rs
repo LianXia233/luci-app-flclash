@@ -1764,23 +1764,52 @@ fn dnsmasq_restart() -> bool {
         return true;
     }
     let _ = run("/etc/init.d/dnsmasq", &["restart"]);
-    let mut tries = 0;
-    while tries < 3 {
-        if port_listening(53, false) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(800));
-        tries += 1;
+    if dnsmasq_port_up_within(12) {
+        return true;
     }
+    // Prefer idempotent procd `start` (never SIGTERMs a running instance).
     for _ in 0..3 {
-        let _ = run("/etc/init.d/dnsmasq", &["stop"]);
-        std::thread::sleep(Duration::from_millis(500));
         let _ = run("/etc/init.d/dnsmasq", &["start"]);
-        if port_listening(53, false) {
+        if dnsmasq_port_up_within(4) {
             return true;
         }
     }
     log("dnsmasq did not come back on :53");
+    false
+}
+
+fn dnsmasq_port_up_within(tries: u32) -> bool {
+    for attempt in 0..tries {
+        if port_listening(53, false) {
+            return true;
+        }
+        if attempt + 1 < tries {
+            std::thread::sleep(Duration::from_millis(800));
+        }
+    }
+    false
+}
+
+/// A `uci commit dhcp` already fires dnsmasq's procd `config.change` trigger
+/// (full SIGTERM restart). Running `/etc/init.d/dnsmasq restart` on top of that
+/// in the same second races procd and can leave the instance stuck `inactive`
+/// (observed in 2.2.19-r1 deploy). Here we only wait for procd to settle and
+/// use idempotent `start` if it failed to come up.
+fn dnsmasq_settle_after_uci_commit() -> bool {
+    if dryrun() || !Path::new("/etc/init.d/dnsmasq").exists() {
+        return true;
+    }
+    std::thread::sleep(Duration::from_millis(4000));
+    if port_listening(53, false) {
+        return true;
+    }
+    for _ in 0..4 {
+        let _ = run("/etc/init.d/dnsmasq", &["start"]);
+        if dnsmasq_port_up_within(5) {
+            return true;
+        }
+    }
+    log("dnsmasq did not come back after procd config-change reload");
     false
 }
 
@@ -2050,10 +2079,12 @@ fn dns_on(ctx: &Ctx) -> Result<(), String> {
     let legacy = migrate_legacy_dns(ctx);
     let filter = manage_filter_aaaa(ctx);
     let cache = manage_dnsmasq_cache(ctx, true);
-    if legacy || filter || cache {
-        restart = true;
-    }
-    if restart {
+    let uci_dhcp_committed = legacy || filter || cache;
+    if uci_dhcp_committed {
+        // procd's config.change trigger restarts the full dnsmasq instance,
+        // which also loads our drop-in — do not issue a competing restart.
+        dnsmasq_settle_after_uci_commit();
+    } else if restart {
         dnsmasq_restart();
     }
     Ok(())
@@ -2071,19 +2102,16 @@ fn dns_off_inner(ctx: &Ctx, manage_filter: bool) {
             changed = true;
         }
     }
-    if migrate_legacy_dns(ctx) {
-        changed = true;
-    }
-    if manage_filter && manage_filter_aaaa(ctx) {
-        changed = true;
-    }
-    if manage_dnsmasq_cache(ctx, false) {
-        changed = true;
-    }
+    let legacy = migrate_legacy_dns(ctx);
+    let filter = manage_filter && manage_filter_aaaa(ctx);
+    let cache = manage_dnsmasq_cache(ctx, false);
+    changed |= legacy || filter || cache;
     let core = core_dns_target(ctx).unwrap_or_else(|| "127.0.0.1:1053".to_string());
     let fallbacks = collect_fallbacks(ctx, &core, &core);
     write_guard_state(ctx, false, &core, &fallbacks);
-    if changed {
+    if legacy || filter || cache {
+        dnsmasq_settle_after_uci_commit();
+    } else if changed {
         dnsmasq_restart();
     }
 }

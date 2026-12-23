@@ -47,6 +47,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 ### 2.2.19
 
+- **消除 dnsmasq 双重重启竞争（r2）**：收敛时 `uci commit dhcp` 本就会触发 procd `config.change` 完整重启 dnsmasq，此前紧接着又执行一次 `/etc/init.d/dnsmasq restart`，两路重启叠加会把 procd 实例打成 `inactive`（DNS/DHCP 静默停摆）；现在 UCI 提交后只等待 procd 收敛并用幂等 `start` 兜底，非 UCI 路径的 `dnsmasq_restart` 也去掉连续 `stop`/`start` 循环，优先幂等 `start`。
+
 - **修复闲鱼 / QQ 等功能异常（预设拦截误伤与开关语义对齐）**：此前 `rule_preset=plus` / `full` 无视 `block_ads=0` 强行加载约 21.8 万条 `reject.txt` 拦截规则，把 QQ（Beacon/Bugly/Galileo/RMonitor）、闲鱼与淘宝调度中心 `amdc`、B 站 `httpdns`、豆包 `opt` 等功能域名一并拦截。现在预设来源中的 `block` 类别只在开启“启用广告屏蔽”时加载；用户手动填写的 `rule_block` 自定义列表不受影响、始终生效。`rule_preset` 的 `plus` 选项同步补齐到 API 校验、LuCI 下拉框与 WebUI 选择器。
 - **拦截与空应答改用 NODATA + SOA 60 秒负缓存**：广告/拦截规则、`block_qtypes`、`block_aaaa`/`ipv6_off` 和 `prefer_v4` 的合成应答统一改为空 `NOERROR`（NODATA）并附带 root SOA（TTL=60），避免 NXDOMAIN 触发客户端 HTTPDNS 回退、搜索后缀补全以及无 SOA 时的 2.5 秒级疯狂重查；多段 `*.lan` 搜索后缀泄漏（如 `*.qq.com.lan`）在引擎内直接本地应答、不再泄漏到公网 DoT。
 - **代理 IPv6 关闭时自动过滤 AAAA + nft 立即回绝防黑洞**：当代理 `ipv6` 为 `off` 时，引擎自动对 AAAA 返回带 SOA 的 NODATA（审计标签 `ipv6-off`，不改用户 `block_aaaa` 开关值），堵住 LAN 53 端口被 nft 直接重定向到引擎、绕过 dnsmasq `filter-AAAA` 的缺口；nft `v6_block` 与 `v6_output_guard` 的兜底规则由静默 `drop` 改为 `reject with icmpv6 type admin-prohibited`，让残留 IPv6 缓存的客户端在毫秒级回退 IPv4，不再卡 3–12 秒 TCP 重传。
