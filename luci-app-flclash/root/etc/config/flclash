@@ -13,6 +13,10 @@ config flclash 'main'
 	# >= 1.15.0-alpha13). There is no core switch and no bundled second core.
 	option mode 'rule'
 	option log_level 'warning'
+	# 默认 0：sing-box 原始 stdout/stderr 不再由 procd 重复写入 syslog（避免断流时
+	# 每秒数十条未折叠 ERROR 冲爆 128 KiB syslog）；核心日志统一走控制器流，由
+	# flclash-api 折叠后输出到 LuCI 日志页。设为 1 可恢复旧版直写 syslog 行为。
+	option core_log_syslog '0'
 	option mixed_port '7892'
 	option external_controller '127.0.0.1:9097'
 	# Kept for API/UI compatibility; mirrors external_controller's port.

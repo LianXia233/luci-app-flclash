@@ -1,11 +1,13 @@
-//! 256 KiB file-backed ring of the OpenWrt syslog lines shown by the log page.
+//! 256 KiB file-backed ring shown by the LuCI raw-log page (`/logs/raw`).
 //!
-//! `logread` only keeps `system.log_size` (128 KiB by default) and `procd`
-//! sends core/API stdout to syslog. The ring keeps a restart-surviving window
-//! in memory and mirrors it to `/var/run/flclash/logring.log`; the LuCI status
-//! page asks the API for the tail of this ring instead of relying on the tiny
-//! system buffer. The cap is deliberately fixed at 256 KiB so a crash dump can
-//! never push persistent log storage past that budget.
+//! `logread` only keeps `system.log_size` (128 KiB by default), and procd's raw
+//! core stdout/stderr floods it with uncoalesced duplicate sing-box lines when
+//! an uplink blips. Core lines are therefore pushed here directly from the
+//! controller `/logs` stream (`loops::record_core_log`), which already folded
+//! them into 15 s buckets; `flclash-api`'s own log lines still arrive through a
+//! `logread -f` tail. The ring keeps a restart-surviving window in memory and
+//! mirrors it to `/var/run/flclash/logring.log`. The cap is deliberately fixed
+//! at 256 KiB so a crash dump can never push storage past that budget.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -13,6 +15,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -22,6 +25,10 @@ use crate::state::AppState;
 
 pub const LOG_RING_BYTES: usize = 256 * 1024;
 pub const LOG_RING_DEFAULT: &str = "/var/run/flclash/logring.log";
+
+/// Set when core controller lines were pushed into the ring outside the syslog
+/// tail loop; the single writer in `spawn` picks it up on its next 500 ms tick.
+static CORE_RING_DIRTY: AtomicBool = AtomicBool::new(false);
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = [
@@ -266,15 +273,46 @@ fn source_matches(line: &str, source: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     match source {
         "api" => lower.contains("flclash-api"),
-        "core" => lower.contains("sing-box") || lower.contains("flclash-api"),
+        "core" => {
+            lower.contains("sing-box") || lower.contains("flclash-core") || lower.contains("flclash-api")
+        }
         "profile" => lower.contains("[profile."),
         _ => true,
     }
 }
 
 fn accepted(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    lower.contains("flclash") || lower.contains("sing-box")
+    // Syslog tail only carries flclash-api's own lines now. Raw sing-box lines
+    // (if core_log_syslog=1 forwards procd stdout/stderr to syslog) are skipped
+    // here because the controller stream already supplies them, folded.
+    line.to_ascii_lowercase().contains("flclash")
+}
+
+fn format_core_ring_line(now: i64, level: &str, message: &str) -> String {
+    let prio = match level.to_ascii_lowercase().as_str() {
+        "error" | "err" | "fatal" | "critical" => "err",
+        "warn" | "warning" => "warn",
+        "info" => "info",
+        "debug" => "debug",
+        _ => "notice",
+    };
+    let message = crate::ctrl::redact_error(message.trim_end_matches('\r'));
+    format!(
+        "{} daemon.{} flclash-core[{}]: {}",
+        beijing_stamp(now),
+        prio,
+        std::process::id(),
+        message
+    )
+}
+
+/// Append an already-coalesced controller core line into the log ring.
+/// Keeps the LuCI raw-log page populated with folded sing-box logs even while
+/// procd discards sing-box's duplicate stderr/stdout stream.
+pub fn push_core_log(st: &AppState, now: i64, level: &str, message: &str) {
+    let line = format_core_ring_line(now, level, message);
+    st.log_ring.lock().unwrap().push(line);
+    CORE_RING_DIRTY.store(true, Ordering::Relaxed);
 }
 
 #[allow(dead_code)] // kept for the ring snapshot tests
@@ -368,6 +406,9 @@ pub fn spawn(st: Arc<AppState>) {
                             }
                             dirty = true;
                         }
+                        if CORE_RING_DIRTY.swap(false, Ordering::Relaxed) {
+                            dirty = true;
+                        }
                         if dirty {
                             let (path, snap) = st.log_ring.lock().unwrap().snapshot();
                             dirty = false;
@@ -438,5 +479,27 @@ mod tests {
         let api = ring.filtered_tail(1, "started", "api");
         assert_eq!(api.len(), 1);
         assert!(api[0].contains("flclash-api"));
+    }
+
+    #[test]
+    fn raw_sing_box_syslog_lines_are_skipped_by_tail() {
+        assert!(accepted("Thu Dec 24 19:20:00 2026 daemon.err flclash-api[2]: [log] ok"));
+        assert!(!accepted("Thu Dec 24 19:20:00 2026 daemon.err sing-box[1]: ERROR raw duplicate"));
+        assert!(!accepted("Thu Dec 24 19:20:00 2026 daemon.err kernel: NET_RX softirq"));
+    }
+
+    #[test]
+    fn core_ring_line_format_matches_luci_parser() {
+        let line = format_core_ring_line(
+            1_760_000_000,
+            "warning",
+            "ERROR outbound/vmess: dial tcp example.invalid:443: i/o timeout\r",
+        );
+        assert!(line.contains(" daemon.warn flclash-core["), "{line}");
+        assert!(line.ends_with("dial tcp example.invalid:443: i/o timeout"), "{line}");
+        let err_line = format_core_ring_line(1_760_000_000, "error", "outbound fatal");
+        assert!(err_line.contains(" daemon.err flclash-core["), "{err_line}");
+        assert!(source_matches(&line, "core"));
+        assert!(!source_matches(&line, "api"));
     }
 }

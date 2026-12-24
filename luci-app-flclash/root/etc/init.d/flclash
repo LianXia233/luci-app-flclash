@@ -419,8 +419,15 @@ start_service() {
 			procd_set_param limits nofile="1048576 1048576" core="unlimited"
 			procd_set_param capabilities /etc/capabilities/flclash.json
 			procd_set_param file "$config_file" /etc/config/flclash
-			procd_set_param stdout 1
-			procd_set_param stderr 1
+			# sing-box logs are streamed from its controller by flclash-api
+			# (folded there for both /logs and the 256 KiB logring). Sending
+			# procd stdout/stderr to syslog as well floods logread with raw,
+			# uncoalesced duplicates during uplink blips. Opt back in with
+			# UCI option main.core_log_syslog '1' (logring still dedups it).
+			local core_log_syslog
+			config_get_bool core_log_syslog main core_log_syslog 0
+			procd_set_param stdout "$core_log_syslog"
+			procd_set_param stderr "$core_log_syslog"
 			procd_set_param term_timeout 10
 			procd_set_param respawn 3600 5 5
 			procd_close_instance

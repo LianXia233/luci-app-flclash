@@ -288,6 +288,7 @@ fn record_core_log(
     line: crate::logstorm::EmittedLine,
     now: i64,
 ) {
+    crate::logring::push_core_log(st, now, &line.level, &line.message);
     let entry = LogEntry {
         time: now,
         level: line.level.clone(),

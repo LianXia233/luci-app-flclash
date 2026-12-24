@@ -126,7 +126,7 @@ function parseLogLine(line) {
 	const message = rawMessage.replace(/^\s*(?:\[\s*)?(?:FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\s*\]?\s*/i, '');
 	/* sing-box labels routine dial failures as ERROR; surface them as WARN. */
 	const finalLevel = (innerLevel === 'error' || (!innerLevel && level === 'error'))
-		&& source === 'sing-box' && LOG_ROUTINE_DIAL_RE.test(message)
+		&& (source === 'sing-box' || source === 'flclash-core') && LOG_ROUTINE_DIAL_RE.test(message)
 		? 'warning' : level;
 	const tm = stamp.match(/(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})/);
 	const month = tm ? LOG_MONTHS[tm[1]] : 0;

@@ -47,6 +47,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 ### 2.2.19
 
+- **核心日志管道去重与系统日志防洪（r3）**：此前 sing-box 日志同时走两条路——控制器 `/logs` 流（`flclash-api` 折叠）与 procd `stdout/stderr` 原始转发进 syslog（`logring` 再 tail 一遍），同一条拨号错误被记录两次，且瞬断时每秒数十条未折叠的 `sing-box[...]: ERROR` 会直接冲爆 `logread` 缓冲区，把网络/DHCP/UPnP 等系统日志挤出。现在 256 KiB 日志环（LuCI 原始日志页 `/logs/raw`）直接接收 `record_core_log` 已按 15 秒窗口折叠并脱敏的控制器核心日志（标签 `flclash-core`），syslog 监听只收 `flclash-api` 自身日志；init.d 核心实例默认 `stdout 0` / `stderr 0` 不再向系统 syslog 直写原始输出（新增 UCI `main.core_log_syslog`，设为 `'1'` 可切回旧行为，日志环同样自动去重）。控制器流上的断流熔断、失败 IP 逃生判定与折叠逻辑不受影响。
+
 - **消除 dnsmasq 双重重启竞争（r2）**：收敛时 `uci commit dhcp` 本就会触发 procd `config.change` 完整重启 dnsmasq，此前紧接着又执行一次 `/etc/init.d/dnsmasq restart`，两路重启叠加会把 procd 实例打成 `inactive`（DNS/DHCP 静默停摆）；现在 UCI 提交后只等待 procd 收敛并用幂等 `start` 兜底，非 UCI 路径的 `dnsmasq_restart` 也去掉连续 `stop`/`start` 循环，优先幂等 `start`。
 
 - **修复闲鱼 / QQ 等功能异常（预设拦截误伤与开关语义对齐）**：此前 `rule_preset=plus` / `full` 无视 `block_ads=0` 强行加载约 21.8 万条 `reject.txt` 拦截规则，把 QQ（Beacon/Bugly/Galileo/RMonitor）、闲鱼与淘宝调度中心 `amdc`、B 站 `httpdns`、豆包 `opt` 等功能域名一并拦截。现在预设来源中的 `block` 类别只在开启“启用广告屏蔽”时加载；用户手动填写的 `rule_block` 自定义列表不受影响、始终生效。`rule_preset` 的 `plus` 选项同步补齐到 API 校验、LuCI 下拉框与 WebUI 选择器。
