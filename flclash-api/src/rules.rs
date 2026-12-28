@@ -1805,6 +1805,22 @@ fn generated_config_has_dhcp_range(text: &str) -> bool {
         })
 }
 
+/// Rendered configs live at `<base>/dnsmasq.conf` or `<base>/dnsmasq.conf.<cfg>`;
+/// ignore ad-hoc copies such as `.bak` / `.new` (or multi-dot backups) so a
+/// leftover backup cannot mask a missing live config.
+fn is_dnsmasq_runtime_config_name(name: &str) -> bool {
+    if name == "dnsmasq.conf" {
+        return true;
+    }
+    name.strip_prefix("dnsmasq.conf.")
+        .map(|suffix| {
+            suffix.starts_with("cfg")
+                && suffix.len() > 3
+                && suffix.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .unwrap_or(false)
+}
+
 fn dnsmasq_runtime_dhcp_ranges_present() -> bool {
     for base in ["/var/etc", "/tmp/etc"] {
         let Ok(entries) = fs::read_dir(base) else {
@@ -1812,7 +1828,7 @@ fn dnsmasq_runtime_dhcp_ranges_present() -> bool {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name != "dnsmasq.conf" && !name.starts_with("dnsmasq.conf.") {
+            if !is_dnsmasq_runtime_config_name(&name) {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(entry.path()) {
@@ -5160,6 +5176,16 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
         assert!(!probe_marker_running("100 16025 tok", 107, &alive));
         assert_eq!(parse_probe_marker("garbage"), None);
         assert!(!probe_marker_running("garbage", 100, &alive));
+    }
+
+    #[test]
+    fn runtime_config_name_ignores_backups() {
+        assert!(is_dnsmasq_runtime_config_name("dnsmasq.conf"));
+        assert!(is_dnsmasq_runtime_config_name("dnsmasq.conf.cfg01411c"));
+        assert!(!is_dnsmasq_runtime_config_name("dnsmasq.conf.cfg01411c.bak"));
+        assert!(!is_dnsmasq_runtime_config_name("dnsmasq.conf.new"));
+        assert!(!is_dnsmasq_runtime_config_name("dnsmasq.conf."));
+        assert!(!is_dnsmasq_runtime_config_name("flclash-dns.conf"));
     }
 
     #[test]
