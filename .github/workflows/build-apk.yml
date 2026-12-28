@@ -69,7 +69,10 @@ jobs:
             expect: 'ARM aarch64'
             # runner 已自带 build-essential/file/binutils/curl/git/zstd；
             # arm 只需交叉 C 编译器（ring 的 C 代码），不需要 g++/musl-tools。
-            host_pkgs: gcc-aarch64-linux-gnu
+            # libc6-dev-arm64-cross 只是 gcc 的 Recommends（--no-install-recommends
+            # 不会装），新版 runner 镜像不再预装它，必须显式声明否则 ring 找不到
+            # bits/libc-header-start.h。
+            host_pkgs: gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           - platform: x86-64
             rust_target: x86_64-unknown-linux-musl
             rust_arch: x86-64
@@ -89,8 +92,10 @@ jobs:
           # ubuntu-24.04 runner 已自带 build-essential/file/binutils/curl/git/
           # zstd（package job 几十个作业零 apt 安装即可打包就是证据）。这里
           # 只装本架构真正缺的 C 交叉工具，避免每个 binaries job 重复拉
-          # ~50MB 用不到的 g++/交叉包（此前 25-42s 全耗在这）。
+          # ~50MB 用不到的 g++/交叉包。先刷新索引：预置索引常指向已从镜像撤下的
+          # noble-updates 版本导致下载 404。
           pkgs="${{ matrix.host_pkgs }}"
+          sudo apt-get update
           if ! sudo apt-get install -y --no-install-recommends $pkgs; then
             echo "install failed, refreshing index once"
             sudo apt-get update
