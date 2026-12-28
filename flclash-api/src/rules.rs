@@ -1756,26 +1756,198 @@ fn write_guard_state(ctx: &Ctx, enabled: bool, core: &str, fallbacks: &[String])
     let _ = write_atomic(&ctx.guard_state_path(), &text, 0o600);
 }
 
-fn dnsmasq_restart() -> bool {
-    if dryrun() {
-        return true;
-    }
-    if !Path::new("/etc/init.d/dnsmasq").exists() {
-        return true;
-    }
-    let _ = run("/etc/init.d/dnsmasq", &["restart"]);
-    if dnsmasq_port_up_within(12) {
-        return true;
-    }
-    // Prefer idempotent procd `start` (never SIGTERMs a running instance).
-    for _ in 0..3 {
-        let _ = run("/etc/init.d/dnsmasq", &["start"]);
-        if dnsmasq_port_up_within(4) {
-            return true;
+// Minimum spacing between FlClash-initiated config reload restarts of
+// dnsmasq. Upstream commit 64bac47f4b ("look for other DHCP servers in the
+// background") makes `dhcp_add()` skip writing `dhcp-range` while a background
+// `udhcpc` probe runs (DHCPPROBEMAX=6 s), and a non-instance `stop_service`
+// wipes `$DHCPPROBEDIR/*`. Stacking another restart on top of that probe
+// invalidates `.probing`/`.res` and can leave dnsmasq listening on TCP :53
+// with LAN DHCP permanently missing (the DHCPBOOTMAX retry timer only runs
+// for the first 15 s after boot and `boot` is removed on the first
+// non-instance start).
+const DNSMASQ_RESTART_MIN_INTERVAL_SECS: i64 = 10;
+// Minimum spacing between self-heal restarts when TCP :53 is up but LAN
+// DHCPv4 is missing. Bounded so a persistently broken environment cannot
+// turn the self-healer into a restart loop.
+const LAN_DHCP_RECOVER_MIN_INTERVAL_SECS: i64 = 45;
+const DHCP_PROBE_MAX_SECS: u64 = 6;
+const DHCP_PROBE_DIR: &str = "/var/run/dnsmasq.dhcp-probe";
+
+/// Whether UCI `dhcp` requires dnsmasq to serve IPv4 DHCP on `lan`.
+/// Never assumes or mutates `force` — only observes what is configured.
+fn lan_dhcpv4_expected_in(dhcp: &Uci) -> bool {
+    dhcp.sections_of("dhcp").any(|sec| {
+        let on_lan = sec.list("interface").iter().any(|name| name == "lan")
+            || (sec.get("interface").is_none() && sec.name == "lan");
+        if !on_lan || sec.bool("ignore", false) {
+            return false;
+        }
+        sec.get("dhcpv4")
+            .map(|mode| mode.trim() != "disabled")
+            .unwrap_or(true)
+    })
+}
+
+/// True when a rendered dnsmasq config has an IPv4 `dhcp-range` line.
+/// IPv6-only ranges (`--dhcp-range=...::,constructor:...`) are ignored so
+/// an IPv6-only range cannot masquerade as healthy IPv4 service.
+fn generated_config_has_dhcp_range(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| {
+            let Some(rest) = line.trim_start_matches('-').strip_prefix("dhcp-range=") else {
+                return false;
+            };
+            rest.split(',')
+                .take(4)
+                .any(|tok| tok.trim().parse::<std::net::Ipv4Addr>().is_ok())
+        })
+}
+
+fn dnsmasq_runtime_dhcp_ranges_present() -> bool {
+    for base in ["/var/etc", "/tmp/etc"] {
+        let Ok(entries) = fs::read_dir(base) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name != "dnsmasq.conf" && !name.starts_with("dnsmasq.conf.") {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(entry.path()) {
+                if generated_config_has_dhcp_range(&text) {
+                    return true;
+                }
+            }
         }
     }
-    log("dnsmasq did not come back on :53");
     false
+}
+
+fn lan_dhcpv4_runtime_ok(ctx: &Ctx) -> bool {
+    if !lan_dhcpv4_expected_in(&ctx.dhcp) {
+        return true;
+    }
+    port_listening(67, false) && dnsmasq_runtime_dhcp_ranges_present()
+}
+
+/// Parses `<start_uptime> <pid> <token>` (`pid` may be `-` before fork).
+fn parse_probe_marker(text: &str) -> Option<(u64, Option<u32>)> {
+    let mut fields = text.split_whitespace();
+    let start = fields.next()?.parse::<u64>().ok()?;
+    let pid = fields.next()?;
+    let pid = if pid == "-" {
+        None
+    } else {
+        pid.parse::<u32>().ok()
+    };
+    Some((start, pid))
+}
+
+fn probe_marker_running<F>(text: &str, now_uptime: u64, pid_alive: &F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    let Some((start, pid)) = parse_probe_marker(text) else {
+        return false;
+    };
+    now_uptime.saturating_sub(start) <= DHCP_PROBE_MAX_SECS
+        && match pid {
+            Some(pid) => pid_alive(pid),
+            None => true,
+        }
+}
+
+fn system_uptime_secs() -> Option<u64> {
+    let text = fs::read_to_string("/proc/uptime").ok()?;
+    text.split_whitespace().next()?.split('.').next()?.parse().ok()
+}
+
+fn probe_is_running(path: &Path, now_uptime: u64) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    probe_marker_running(&text, now_uptime, &|pid| {
+        Path::new(&format!("/proc/{pid}")).is_dir()
+    })
+}
+
+fn probes_in_flight(now_uptime: u64) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(DHCP_PROBE_DIR) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().map(|ext| ext == "probing").unwrap_or(false)
+                && probe_is_running(&path, now_uptime)
+            {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Remove only orphaned `.probing` markers (dead pid or older than
+/// DHCPPROBEMAX). Live probes and their `.res` files stay untouched.
+fn clean_stale_probe_markers() -> usize {
+    let Some(now_uptime) = system_uptime_secs() else {
+        return 0;
+    };
+    let mut removed = 0;
+    if let Ok(entries) = fs::read_dir(DHCP_PROBE_DIR) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().map(|ext| ext == "probing").unwrap_or(false)
+                && !probe_is_running(&path, now_uptime)
+                && fs::remove_file(&path).is_ok()
+            {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+fn wait_live_probes(max_wait: Duration) {
+    let start = Instant::now();
+    loop {
+        let Some(now_uptime) = system_uptime_secs() else {
+            return;
+        };
+        if probes_in_flight(now_uptime).is_empty() || start.elapsed() >= max_wait {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn dnsmasq_restart_lock_path(ctx: &Ctx) -> PathBuf {
+    ctx.run_dir.join("dnsmasq-restart.lock")
+}
+
+fn dnsmasq_restart_at_path(ctx: &Ctx) -> PathBuf {
+    ctx.run_dir.join("dnsmasq-restart.at")
+}
+
+fn dnsmasq_restart_pending_path(ctx: &Ctx) -> PathBuf {
+    ctx.run_dir.join("dnsmasq-restart.pending")
+}
+
+fn dnsmasq_recover_at_path(ctx: &Ctx) -> PathBuf {
+    ctx.run_dir.join("dnsmasq-dhcp-recover.at")
+}
+
+fn read_epoch_file(path: &Path) -> Option<i64> {
+    fs::read_to_string(path).ok()?.trim().parse::<i64>().ok()
+}
+
+fn write_epoch_file(path: &Path, value: i64) {
+    let _ = write_atomic(path, &format!("{value}\n"), 0o600);
+}
+
+fn cooldown_active(last: Option<i64>, now: i64, min_interval: i64) -> bool {
+    last.map(|t| now.saturating_sub(t) < min_interval).unwrap_or(false)
 }
 
 fn dnsmasq_port_up_within(tries: u32) -> bool {
@@ -1790,27 +1962,188 @@ fn dnsmasq_port_up_within(tries: u32) -> bool {
     false
 }
 
+fn dnsmasq_healthy_within(ctx: &Ctx, tries: u32, interval_ms: u64) -> bool {
+    for attempt in 0..tries {
+        if port_listening(53, false) && lan_dhcpv4_runtime_ok(ctx) {
+            return true;
+        }
+        if attempt + 1 < tries {
+            std::thread::sleep(Duration::from_millis(interval_ms));
+        }
+    }
+    false
+}
+
+/// Recover a missing LAN DHCPv4 service without touching UCI `force` and
+/// without touching nft rules. Caller must hold the dnsmasq restart lock.
+fn recover_lan_dhcp_once(ctx: &Ctx) -> bool {
+    if !lan_dhcpv4_expected_in(&ctx.dhcp) {
+        return true;
+    }
+    if lan_dhcpv4_runtime_ok(ctx) {
+        return true;
+    }
+    let rec_path = dnsmasq_recover_at_path(ctx);
+    let now = now_secs();
+    if cooldown_active(
+        read_epoch_file(&rec_path),
+        now,
+        LAN_DHCP_RECOVER_MIN_INTERVAL_SECS,
+    ) {
+        return false;
+    }
+    write_epoch_file(&rec_path, now);
+    clean_stale_probe_markers();
+    log("LAN DHCPv4 not served by dnsmasq; performing coordinated recovery restart");
+    let _ = run("/etc/init.d/dnsmasq", &["restart"]);
+    dnsmasq_healthy_within(ctx, 14, 800)
+}
+
+/// Caller must hold `dnsmasq_restart_lock_path(ctx)`.
+fn restart_dnsmasq_locked(ctx: &Ctx, force: bool, mark_pending: bool) -> bool {
+    let at_path = dnsmasq_restart_at_path(ctx);
+    let pending_path = dnsmasq_restart_pending_path(ctx);
+    let now = now_secs();
+    if !force
+        && cooldown_active(
+            read_epoch_file(&at_path),
+            now,
+            DNSMASQ_RESTART_MIN_INTERVAL_SECS,
+        )
+    {
+        if mark_pending {
+            // `write_if_changed` already updated the drop-in on disk; keep a
+            // separate flag so a later converge pass still applies it once
+            // the cooldown expires (otherwise write_if_changed=false would
+            // never trigger the deferred restart).
+            write_epoch_file(&pending_path, now);
+        }
+        return true;
+    }
+
+    // Never kill an in-flight background DHCP probe mid-flight; give it up
+    // to 4 s to write `.res` and finish its reload, then clean dead markers.
+    wait_live_probes(Duration::from_millis(4000));
+    clean_stale_probe_markers();
+
+    let _ = fs::remove_file(&pending_path);
+    write_epoch_file(&at_path, now_secs());
+    let _ = run("/etc/init.d/dnsmasq", &["restart"]);
+    if dnsmasq_healthy_within(ctx, 12, 800) {
+        return true;
+    }
+
+    if !port_listening(53, false) {
+        // Prefer idempotent procd `start` (never SIGTERMs a running instance).
+        for _ in 0..3 {
+            let _ = run("/etc/init.d/dnsmasq", &["start"]);
+            if dnsmasq_port_up_within(5) {
+                break;
+            }
+        }
+    }
+    if lan_dhcpv4_runtime_ok(ctx) {
+        return true;
+    }
+    recover_lan_dhcp_once(ctx)
+}
+
+fn dnsmasq_restart(ctx: &Ctx) -> bool {
+    if dryrun() || !Path::new("/etc/init.d/dnsmasq").exists() {
+        return true;
+    }
+    let lock_path = dnsmasq_restart_lock_path(ctx);
+    let Some(_guard) = FileLock::acquire(&lock_path, Duration::from_secs(20), false) else {
+        // Another FlClash process is restarting dnsmasq right now; defer to
+        // a later converge pass instead of piling onto the same window.
+        write_epoch_file(&dnsmasq_restart_pending_path(ctx), now_secs());
+        return true;
+    };
+    restart_dnsmasq_locked(ctx, false, true)
+}
+
+fn dnsmasq_pending_restart(ctx: &Ctx) -> bool {
+    dnsmasq_restart_pending_path(ctx).exists()
+}
+
 /// A `uci commit dhcp` already fires dnsmasq's procd `config.change` trigger
 /// (full SIGTERM restart). Running `/etc/init.d/dnsmasq restart` on top of that
 /// in the same second races procd and can leave the instance stuck `inactive`
 /// (observed in 2.2.19-r1 deploy). Here we only wait for procd to settle and
-/// use idempotent `start` if it failed to come up.
-fn dnsmasq_settle_after_uci_commit() -> bool {
+/// verify BOTH TCP :53 and LAN DHCPv4 (upstream's background probe takes ~3 s
+/// plus reload to publish `dhcp-range`), falling back to idempotent `start`
+/// for a dead instance and one bounded DHCP recovery when only DHCP is lost.
+fn dnsmasq_settle_after_uci_commit(ctx: &Ctx) -> bool {
     if dryrun() || !Path::new("/etc/init.d/dnsmasq").exists() {
         return true;
     }
+    let lock_path = dnsmasq_restart_lock_path(ctx);
+    let Some(_guard) = FileLock::acquire(&lock_path, Duration::from_secs(25), false) else {
+        return true;
+    };
     std::thread::sleep(Duration::from_millis(4000));
-    if port_listening(53, false) {
+    if dnsmasq_healthy_within(ctx, 10, 800) {
         return true;
     }
-    for _ in 0..4 {
-        let _ = run("/etc/init.d/dnsmasq", &["start"]);
-        if dnsmasq_port_up_within(5) {
-            return true;
+    if !port_listening(53, false) {
+        for _ in 0..4 {
+            let _ = run("/etc/init.d/dnsmasq", &["start"]);
+            if dnsmasq_port_up_within(5) {
+                break;
+            }
         }
     }
-    log("dnsmasq did not come back after procd config-change reload");
-    false
+    if lan_dhcpv4_runtime_ok(ctx) {
+        return true;
+    }
+    recover_lan_dhcp_once(ctx)
+}
+
+/// Periodic self-heal from the converge loop: never touch a setup where LAN
+/// DHCPv4 is intentionally off (`ignore=1` / `dhcpv4=disabled` / `dhcp_guard=0`).
+fn guard_lan_dhcpv4_health() {
+    if dryrun() || !Path::new("/etc/init.d/dnsmasq").exists() {
+        return;
+    }
+    let ctx = Ctx::load();
+    if !ctx.flclash.bool("proxy", "dhcp_guard", true) || !lan_dhcpv4_expected_in(&ctx.dhcp) {
+        return;
+    }
+    if lan_dhcpv4_runtime_ok(&ctx) {
+        return;
+    }
+    let lock_path = dnsmasq_restart_lock_path(&ctx);
+    let Some(_guard) = FileLock::acquire(&lock_path, Duration::ZERO, true) else {
+        return;
+    };
+    recover_lan_dhcp_once(&ctx);
+}
+
+/// Profile switches only need dnsmasq's DNS cache emptied. Route through the
+/// shared restart lock/cooldown instead of spawning an uncoordinated
+/// `/etc/init.d/dnsmasq restart` (whose 15 s `kill_on_drop` timeout could kill
+/// the script mid-DHCP-probe). If dnsmasq already restarted within the
+/// cooldown its cache is empty anyway — return without scheduling a restart.
+pub async fn flush_dnsmasq_cache_coordinated() {
+    let _ = tokio::task::spawn_blocking(|| {
+        if dryrun() || !Path::new("/etc/init.d/dnsmasq").exists() {
+            return;
+        }
+        let ctx = Ctx::load();
+        let lock_path = dnsmasq_restart_lock_path(&ctx);
+        let Some(_guard) = FileLock::acquire(&lock_path, Duration::from_secs(10), false) else {
+            return;
+        };
+        if cooldown_active(
+            read_epoch_file(&dnsmasq_restart_at_path(&ctx)),
+            now_secs(),
+            DNSMASQ_RESTART_MIN_INTERVAL_SECS,
+        ) {
+            return;
+        }
+        restart_dnsmasq_locked(&ctx, false, false);
+    })
+    .await;
 }
 
 fn manage_filter_aaaa(ctx: &Ctx) -> bool {
@@ -2083,9 +2416,9 @@ fn dns_on(ctx: &Ctx) -> Result<(), String> {
     if uci_dhcp_committed {
         // procd's config.change trigger restarts the full dnsmasq instance,
         // which also loads our drop-in — do not issue a competing restart.
-        dnsmasq_settle_after_uci_commit();
-    } else if restart {
-        dnsmasq_restart();
+        dnsmasq_settle_after_uci_commit(ctx);
+    } else if restart || dnsmasq_pending_restart(ctx) {
+        dnsmasq_restart(ctx);
     }
     Ok(())
 }
@@ -2110,9 +2443,9 @@ fn dns_off_inner(ctx: &Ctx, manage_filter: bool) {
     let fallbacks = collect_fallbacks(ctx, &core, &core);
     write_guard_state(ctx, false, &core, &fallbacks);
     if legacy || filter || cache {
-        dnsmasq_settle_after_uci_commit();
-    } else if changed {
-        dnsmasq_restart();
+        dnsmasq_settle_after_uci_commit(ctx);
+    } else if changed || dnsmasq_pending_restart(ctx) {
+        dnsmasq_restart(ctx);
     }
 }
 
@@ -3706,6 +4039,9 @@ fn converge_loop() -> i32 {
         if let Some(_lock) = FileLock::acquire(&lock_path(), Duration::from_secs(5), false) {
             let _ = sync_inner();
         }
+        // Self-heal LAN DHCP outside the nft/converge lock: only checks local
+        // files and /proc on healthy ticks, and is rate-limited when broken.
+        guard_lan_dhcpv4_health();
         // Right after boot or a service restart, sing-box can be live before
         // the in-process DNS engine binds 127.0.0.1:1055; the first sync then
         // leaves takeover off. Retry every 3 s for the first 30 s so the
@@ -3721,10 +4057,14 @@ fn converge_loop() -> i32 {
 }
 
 fn proxy_sync() -> i32 {
-    let Some(_lock) = FileLock::acquire(&lock_path(), Duration::ZERO, true) else {
-        return 0;
+    let code = {
+        let Some(_lock) = FileLock::acquire(&lock_path(), Duration::ZERO, true) else {
+            return 0;
+        };
+        sync_inner()
     };
-    sync_inner()
+    guard_lan_dhcpv4_health();
+    code
 }
 
 // ----------------------------------------------------------- runtime init
@@ -4743,6 +5083,92 @@ config flclash 'api'\n\toption listen '0.0.0.0:9098'\n"
 
         ctx.ipv6_mode = "direct".into();
         assert!(managed_filter_is_legacy(&ctx));
+    }
+
+    #[test]
+    fn lan_dhcpv4_expected_respects_uci_flags() {
+        let base = "config dnsmasq 'dnsmasq'\n\toption noresolv '0'\n";
+        let cfg = Uci::parse(&format!(
+            "{base}config dhcp 'lan'\n\toption interface 'lan'\n\toption start '100'\n\toption limit '150'\n"
+        ));
+        assert!(lan_dhcpv4_expected_in(&cfg));
+
+        // force='0' must not make FlClash skip its guard: the guard never
+        // changes `force`, it only detects a missing runtime DHCP service.
+        let no_force = Uci::parse(&format!(
+            "{base}config dhcp 'lan'\n\toption interface 'lan'\n\toption force '0'\n"
+        ));
+        assert!(lan_dhcpv4_expected_in(&no_force));
+
+        let ignored = Uci::parse(&format!(
+            "{base}config dhcp 'lan'\n\toption interface 'lan'\n\toption ignore '1'\n"
+        ));
+        assert!(!lan_dhcpv4_expected_in(&ignored));
+
+        let v4_disabled = Uci::parse(&format!(
+            "{base}config dhcp 'lan'\n\toption interface 'lan'\n\toption dhcpv4 'disabled'\n"
+        ));
+        assert!(!lan_dhcpv4_expected_in(&v4_disabled));
+
+        let wan_only = Uci::parse(&format!(
+            "{base}config dhcp 'wan'\n\toption interface 'wan'\n"
+        ));
+        assert!(!lan_dhcpv4_expected_in(&wan_only));
+
+        // Unnamed section bound to lan via interface option.
+        let anon = Uci::parse(&format!(
+            "{base}config dhcp\n\toption interface 'lan'\n\toption dhcpv4 'server'\n"
+        ));
+        assert!(lan_dhcpv4_expected_in(&anon));
+    }
+
+    #[test]
+    fn generated_config_dhcp_range_parser_ipv4_only() {
+        let ok_real = "port=53\ndhcp-range=set:lan,192.168.88.100,192.168.88.249,255.255.255.0,12h\n";
+        assert!(generated_config_has_dhcp_range(ok_real));
+        assert!(generated_config_has_dhcp_range(
+            "--dhcp-range=br-lan,192.168.88.100,192.168.88.249\n"
+        ));
+        assert!(!generated_config_has_dhcp_range(
+            "#dhcp-range=set:lan,192.168.88.100,192.168.88.249\n"
+        ));
+        assert!(!generated_config_has_dhcp_range("port=53\nserver=223.5.5.5\n"));
+        // IPv6-only DHCP range must not count as IPv4 DHCP.
+        assert!(!generated_config_has_dhcp_range(
+            "--dhcp-range=set:lan::,constructor:br-lan,ra-stateless,ra-names\n"
+        ));
+    }
+
+    #[test]
+    fn probe_marker_parsing_and_liveness() {
+        // Format: "<start_uptime> <pid> <token>" (real format from upstream).
+        assert_eq!(
+            parse_probe_marker("442 16025 15883-442-30"),
+            Some((442, Some(16025)))
+        );
+        let alive = |pid: u32| pid == 16025;
+        assert!(probe_marker_running("442 16025 15883-442-30", 445, &alive));
+        // Dead pid means not running.
+        let dead = |_: u32| false;
+        assert!(!probe_marker_running("442 16025 15883-442-30", 445, &dead));
+        // Pre-fork marker "<start> - <token>" counts as running within window.
+        let never = |_: u32| false;
+        assert!(probe_marker_running("100 - tok-1", 103, &never));
+        // Beyond DHCPPROBEMAX (6 s) an old marker is stale even with pid alive.
+        // Exactly at DHCPPROBEMAX (6 s) still running; strictly beyond (7 s) stale.
+        assert!(probe_marker_running("100 16025 tok", 106, &alive));
+        assert!(!probe_marker_running("100 16025 tok", 107, &alive));
+        assert_eq!(parse_probe_marker("garbage"), None);
+        assert!(!probe_marker_running("garbage", 100, &alive));
+    }
+
+    #[test]
+    fn restart_cooldown_logic() {
+        assert!(!cooldown_active(None, 1000, 10));
+        assert!(cooldown_active(Some(1000), 1005, 10));
+        assert!(!cooldown_active(Some(1000), 1010, 10));
+        // Backwards clock jump must not allow a burst of restarts.
+        assert!(cooldown_active(Some(1000), 500, 10));
     }
 }
 

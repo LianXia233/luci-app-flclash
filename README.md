@@ -47,6 +47,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 ### 2.2.19
 
+- **兼容上游 dnsmasq 后台 DHCP 冲突探测，消除 LAN IPv4 静默丢失（r4）**：上游新版 `dnsmasq.init`（`64bac47f4b` 等）改为后台 `udhcpc` 探测网段内是否有其它 DHCP 服务器，探测完成并 reload 后才写入 `dhcp-range`，而 `stop_service` 会清空探测目录、非开机首次启动也不再保留 `DHCPBOOTMAX` 自愈定时器。此前插件在 `converge` 收敛、UCI 提交后补拉、profile 切换清缓存三条路径上会叠加多次 `/etc/init.d/dnsmasq restart`，打断/作废刚拉起的探测，导致 dnsmasq 只在 TCP `:53` 监听却永久不写 `dhcp-range`（设备连上 WiFi 只有 IPv6、拿不到 IPv4）。现在：① 所有 FlClash 触发的 dnsmasq 重启统一走专用跨进程文件锁（`/var/run/flclash/dnsmasq-restart.lock`）与 10 秒冷却，冷却期内推迟的配置变更写入 `pending` 标记由后续 converge 补做；② 重启前先等待在途探测（最长 4 秒）自然完成并清理死进程孤儿 `.probing`；③ 健康判定不再只看 TCP 53，在 UCI LAN 段启用 DHCPv4（未设 `ignore=1` 且 `dhcpv4` 非 `disabled`）时同时核验 UDP 67 监听与运行配置 IPv4 `dhcp-range`，converge 每轮轻量巡检、缺失时串行做一次带 45 秒冷却的有界自愈重启（不修改用户 `force` 等 UCI 配置；可通过 `flclash.proxy.dhcp_guard='0'` 关闭自愈）；④ profile 切换清 DNS 缓存改走同一锁与冷却入口（刚重启过则直接跳过），去掉 15 秒 `kill_on_drop` 强杀 init 脚本的路径。
+
 - **核心日志管道去重与系统日志防洪（r3）**：此前 sing-box 日志同时走两条路——控制器 `/logs` 流（`flclash-api` 折叠）与 procd `stdout/stderr` 原始转发进 syslog（`logring` 再 tail 一遍），同一条拨号错误被记录两次，且瞬断时每秒数十条未折叠的 `sing-box[...]: ERROR` 会直接冲爆 `logread` 缓冲区，把网络/DHCP/UPnP 等系统日志挤出。现在 256 KiB 日志环（LuCI 原始日志页 `/logs/raw`）直接接收 `record_core_log` 已按 15 秒窗口折叠并脱敏的控制器核心日志（标签 `flclash-core`），syslog 监听只收 `flclash-api` 自身日志；init.d 核心实例默认 `stdout 0` / `stderr 0` 不再向系统 syslog 直写原始输出（新增 UCI `main.core_log_syslog`，设为 `'1'` 可切回旧行为，日志环同样自动去重）。控制器流上的断流熔断、失败 IP 逃生判定与折叠逻辑不受影响。
 
 - **消除 dnsmasq 双重重启竞争（r2）**：收敛时 `uci commit dhcp` 本就会触发 procd `config.change` 完整重启 dnsmasq，此前紧接着又执行一次 `/etc/init.d/dnsmasq restart`，两路重启叠加会把 procd 实例打成 `inactive`（DNS/DHCP 静默停摆）；现在 UCI 提交后只等待 procd 收敛并用幂等 `start` 兜底，非 UCI 路径的 `dnsmasq_restart` 也去掉连续 `stop`/`start` 循环，优先幂等 `start`。

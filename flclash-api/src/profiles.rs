@@ -1130,12 +1130,12 @@ async fn reload_core_inner(st: &AppState, force: bool) {
         std::time::Duration::from_secs(5),
     )
     .await;
-    let _ = crate::ctrl::run_command_timeout(
-        "/etc/init.d/dnsmasq",
-        &["restart"],
-        std::time::Duration::from_secs(15),
-    )
-    .await;
+    // Flush dnsmasq's cache through the shared restart lock + cooldown in
+    // rules.rs instead of a raw `/etc/init.d/dnsmasq restart` under a 15 s
+    // kill_on_drop timeout: a restart triggered by rules convergence within
+    // the last few seconds already emptied the cache, and killing a restart
+    // mid-run can strand upstream's background DHCP probe and break LAN IPv4.
+    crate::rules::flush_dnsmasq_cache_coordinated().await;
 
     // A config apply / core switch rebuilds the listeners and swaps the
     // selector, but mihomo keeps every connection opened before the reload
