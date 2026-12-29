@@ -82,7 +82,7 @@
       return '<button class="rail-item" data-view="' + item.id + '" type="button" title="' + item.label + '">' +
         '<span class="rail-glyph" data-icon="' + item.glyph + '"></span><span class="rail-label">' + item.label + '</span></button>';
     }).join('');
-    const mobile = NAV.filter(function (item) { return item.id !== 'requests'; });
+    const mobile = NAV.slice();
     bottom.innerHTML = '<span class="nav-slider" aria-hidden="true"></span>' + mobile.map(function (item) {
       return '<button class="bottom-item" data-view="' + item.id + '" type="button">' +
         '<span class="nav-glyph" data-icon="' + item.glyph + '"></span>' +
@@ -112,9 +112,11 @@
     const bottom = document.getElementById('bottom-nav');
     const slider = bottom && ui.$('.nav-slider', bottom);
     const active = bottom && ui.$('.bottom-item.is-active', bottom);
-    if (!slider || !active || !isMobile()) return;
-    const offset = active.offsetLeft + (active.offsetWidth - slider.offsetWidth) / 2;
-    slider.style.transform = 'translateX(' + offset + 'px)';
+    if (!slider || !isMobile()) return;
+    if (!active) { slider.style.opacity = '0'; return; }
+    slider.style.opacity = '1';
+    slider.style.width = active.offsetWidth + 'px';
+    slider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
   }
 
   /* Theme is a 3-state preference: light / dark / auto (follow the OS).
@@ -392,13 +394,22 @@
     '</section>';
   }
 
+  function systemProxySub(status) {
+    if (status.mixedPort) return '端口 ' + status.mixedPort;
+    const mode = String(status.proxyMode || '');
+    if (mode === 'tproxy') return 'TPROXY 透明代理';
+    if (mode === 'redirect') return 'REDIRECT 透明代理';
+    if (status.tun) return 'TUN 透明代理';
+    return status.systemProxy ? '透明代理接管' : '未启用';
+  }
+
   function takeoverTile(kind, status) {
     const system = kind === 'systemProxy';
     const on = system ? !!status.systemProxy : !!status.tun;
     return '<section class="card takeover-tile" data-role="takeover-' + kind + '">' +
       '<span class="tile-icon' + (on ? ' is-on' : '') + '" data-role="icon" data-icon="' + (system ? 'shuffle' : 'shield') + '"></span>' +
         '<span class="tile-copy"><span class="tile-title">' + (system ? '系统代理' : '虚拟网卡') + '</span>' +
-        '<span class="tile-sub" data-role="sub">' + (system ? '端口 ' + ui.esc(status.mixedPort || '—') : (on ? '已接管全局流量' : '未启用')) + '</span></span>' +
+        '<span class="tile-sub" data-role="sub">' + (system ? ui.esc(systemProxySub(status)) : (on ? '已接管全局流量' : '未启用')) + '</span></span>' +
       ui.switchHtml(kind, on, system ? '系统代理' : '虚拟网卡') +
     '</section>';
   }
@@ -477,7 +488,7 @@
         '<span class="stat-pill is-primary"><span class="stat-count" data-role="conn-count">' + ui.count(stats.connections || 0) + '</span>' +
           '<span class="stat-label">实时连接</span></span>' +
       '</div>' +
-      '<div class="table-wrap" data-role="connections-table">' + ui.empty('暂无连接', 'requests') + '</div>' +
+      '<div class="table-wrap is-scrollable" data-role="connections-table">' + ui.empty('暂无连接', 'requests') + '</div>' +
     '</section>';
   }
 
@@ -490,7 +501,7 @@
         end: '<span class="chip">' + ui.esc(info.count || 0) + '</span>' +
           (info.timeout ? '<span class="chip is-warn">' + ui.esc(info.timeout) + ' 超时</span>' : '')
       }) +
-      '<div class="group-list" data-role="group-list">' + (info.groups || []).slice(0, 6).map(function (group) {
+      '<div class="group-list dash-group-list" data-role="group-list">' + (info.groups || []).slice(0, 6).map(function (group) {
         return '<div class="group-row">' + ui.letterTile(group.name) +
           '<span class="group-copy"><span class="group-name">' + ui.esc(group.name) + '</span>' +
             '<span class="group-now">' + ui.esc(group.now || '—') + '</span></span>' +
@@ -573,6 +584,7 @@
         intranetCard(status),
         profileCard(status),
         memoryCard(status),
+        connectionsCard(status),
         groupsCard(status)
       ].join('');
     } else {
@@ -870,7 +882,7 @@
       if (iconNode) iconNode.classList.toggle('is-on', on);
       const sub = ui.$('[data-role="sub"]', tile);
       if (sub && kind === 'tun') sub.textContent = on ? '已接管全局流量' : '未启用';
-      if (sub && kind === 'systemProxy') sub.textContent = '端口 ' + (status.mixedPort || '—');
+      if (sub && kind === 'systemProxy') sub.textContent = systemProxySub(status);
     });
 
     const lan = ui.$('[data-role="lan-ip"]', node);
@@ -955,16 +967,16 @@
   }
 
   function connectionsTable(list) {
-    return '<table class="data"><thead><tr>' +
-      '<th>目标</th><th>协议</th><th>出口</th><th class="num">下载</th><th class="num">上传</th><th>时长</th>' +
+    return '<table class="data conn-table dash-conn-table"><thead><tr>' +
+      '<th class="c-target">目标</th><th class="c-proto c-opt">协议</th><th class="c-chain c-opt">出口</th><th class="num c-down">下载</th><th class="num c-up">上传</th><th class="c-age c-opt">时长</th>' +
       '</tr></thead><tbody>' + list.map(function (item) {
         return '<tr>' +
-          '<td title="' + ui.esc(item.host) + '">' + ui.esc(item.host) + ':' + ui.esc(item.port) + '</td>' +
-          '<td class="is-muted">' + ui.esc((item.network || 'tcp').toUpperCase()) + '</td>' +
-          '<td>' + ui.esc(item.chain || '-') + '</td>' +
-          '<td class="num">' + ui.bytes(item.down) + '</td>' +
-          '<td class="num">' + ui.bytes(item.up) + '</td>' +
-          '<td class="is-muted">' + ui.duration(item.duration) + '</td>' +
+          '<td class="c-target" title="' + ui.esc(item.host) + '">' + ui.esc(item.host || '—') + (item.port ? ':' + ui.esc(item.port) : '') + '</td>' +
+          '<td class="c-proto c-opt is-muted">' + ui.esc((item.network || 'tcp').toUpperCase()) + '</td>' +
+          '<td class="c-chain c-opt">' + ui.esc(item.chain || '-') + '</td>' +
+          '<td class="num c-down">' + ui.bytes(item.down) + '</td>' +
+          '<td class="num c-up">' + ui.bytes(item.up) + '</td>' +
+          '<td class="c-age c-opt is-muted">' + ui.duration(item.duration) + '</td>' +
           '</tr>';
       }).join('') + '</tbody></table>';
   }

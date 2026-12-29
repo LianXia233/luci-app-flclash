@@ -57,11 +57,11 @@
         tableWrap.innerHTML = ui.empty(all.length ? '没有匹配的规则' : '暂无规则(内核停止或未加载配置)', 'split');
         return;
       }
-      tableWrap.innerHTML = '<table class="data"><thead><tr><th class="c-type">类型</th><th class="c-rule-main">规则</th><th class="c-out">出口</th></tr></thead><tbody>' +
+      tableWrap.innerHTML = '<table class="data rule-table"><thead><tr><th class="c-type">类型</th><th class="c-rule-main">规则</th><th class="c-out">出口</th></tr></thead><tbody>' +
         data.slice(0, 300).map(function (rule) {
           return '<tr><td class="c-type is-muted">' + ui.esc(rule.type || '-') + '</td>' +
-            '<td class="c-rule-main" title="' + ui.esc(rule.payload || '') + '">' + ui.esc(rule.payload || '-') + '</td>' +
-            '<td class="c-out"><span class="chip chip-plain">' + ui.esc(rule.proxy || '-') + '</span></td></tr>';
+            '<td class="c-rule-main" title="' + ui.esc(rule.payload || '') + '"><span class="rule-payload">' + ui.esc(rule.payload || '-') + '</span></td>' +
+            '<td class="c-out" title="' + ui.esc(rule.proxy || '') + '"><span class="chip chip-plain">' + ui.esc(rule.proxy || '-') + '</span></td></tr>';
         }).join('') + '</tbody></table>' +
         (data.length > 300 ? '<div class="table-more">仅显示前 300 条,使用搜索缩小范围</div>' : '');
     }

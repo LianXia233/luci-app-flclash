@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.20-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.21-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/SagerNet/sing-box"><img alt="sing-box" height="20" src="https://img.shields.io/badge/core-sing--box%20%3E%3D%201.15.0--alpha13-0891b2?style=flat-square"></a>
@@ -42,7 +42,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 | **高级设置** | 五个页签：**运行时**（GOMEMLIMIT / GOGC、代理与 Geo 自动更新）、**DNS 引擎**（分流/缓存/规则预设与规则源、查询过滤胶囊开关、DNS 状态与手动解析；机场下发 DoH 独立区块逐条展示、动态列表占位提示）、**混入配置**（`mixin.yaml` 校验/编辑与深合并）、**规则与 Geo**（Geo 规则集与规则检索；sing-box 使用本地 `.srs`）、**快照备份**（创建/下载/恢复/删除/上传）。表单统一分组标题与左文右开关布局，窄屏数据表保持真表格并在卡片内横向滚动；混入配置与快照备份页自动隐藏底部 UCI 保存栏。 |
 | **服务状态** | 紧凑状态头卡（内核/接管徽标与服务操作按钮）、「网络连通性」单行测试表与「出口 IP（Cloudflare trace 折叠详情）+ 版本与更新」组合列、三列定宽徽标对齐的环境体检与内存条形卡、结构化实时日志（手机端工具栏紧凑网格排布）。覆盖站点连通性测试、双栈出口 IP 与归属、内核版本与门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 `daemon.warn`）、结构化实时日志（常规直连重试按 WARN 呈现），以及 Dashboard/WebUI 免密跳转。 |
 
-**HTML5 WebUI 工具页**包含 DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制。DNS 引擎页分组展示机场 DoH、规则预设说明与运行错误，长 URL 自动折行并缓存轮询渲染结果；代理页保留策略组标签（仅作筛选，不阻断点击）并标注节点所属订阅，支持按订阅过滤与跨订阅直接点选节点。
+**HTML5 WebUI 工具页**包含 DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制。全站 13 个页面统一适配 PC、平板与手机：手机底部导航包含仪表盘 / 代理 / 配置 / 连接 / 工具五个直达入口与自适应滑块；节点卡片固定底部来源行与测速按钮，配置卡片为等高网格与底部操作行；连接与 DNS 审计表在手机端采用双行信息布局、桌面端限高吸顶滚动，规则表手机端双行展示完整规则；网络诊断表单与设置开关行窄屏不挤压折行，混入/YAML 编辑器保留充足高度，弹窗抽屉自适应底部与右侧两种形态。DNS 引擎页分组展示机场 DoH、规则预设说明与运行错误，长 URL 自动折行并缓存轮询渲染结果；代理页保留策略组标签（仅作筛选，不阻断点击）并标注节点所属订阅，支持按订阅过滤与跨订阅直接点选节点。
 
 ### 数据面与透明接管
 

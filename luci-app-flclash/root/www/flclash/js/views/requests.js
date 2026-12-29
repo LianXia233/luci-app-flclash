@@ -21,7 +21,7 @@
       '<section class="card is-flush">' +
         '<div class="card-head"><span class="glyph" data-icon="requests"></span><span class="card-title">实时连接</span>' +
         '<span class="card-end"><span class="chip is-primary" data-role="count">0</span></span></div>' +
-        '<div class="table-wrap" data-role="table"></div>' +
+        '<div class="table-wrap req-table-wrap" data-role="table"></div>' +
       '</section>';
 
     const tableWrap = ui.$('[data-role="table"]', root);
@@ -43,21 +43,22 @@
         tableWrap.innerHTML = ui.empty(paused ? '已暂停' : '暂无连接', 'requests');
         return;
       }
-      tableWrap.innerHTML = '<table class="data"><thead><tr>' +
+      tableWrap.innerHTML = '<table class="data conn-table req-table"><thead><tr>' +
         '<th class="c-target">目标</th><th class="c-rule c-opt">规则</th><th class="c-chain c-opt">链路</th>' +
-        '<th class="c-up num">上传</th><th class="c-down num">下载</th><th class="c-age">时长</th><th class="c-act"></th>' +
+        '<th class="c-up num">上传</th><th class="c-down num">下载</th><th class="c-age">时长</th><th class="c-act" aria-label="操作"></th>' +
         '</tr></thead><tbody>' + data.slice(0, 100).map(function (item) {
           /* 目标列：有域名/IP 时显示 host[:port]；两者都没有时显示「—」，
            * 不再退化成裸 ":端口"（UDP、未嗅探连接常见）。 */
           const host = (item.host || '').trim();
           const target = host ? host + (item.port ? ':' + item.port : '') : '—';
           const sub = item.process || item.source || '';
+          const chainText = item.chain || '';
           const net = item.network ? '<span class="chip chip-plain">' + ui.esc(String(item.network).toUpperCase()) + '</span> ' : '';
           return '<tr>' +
-            '<td class="c-target" title="' + ui.esc(host || sub) + '">' + net + ui.esc(target) +
-              '<div class="muted" style="font-size:11px">' + ui.esc(sub) + '</div></td>' +
-            '<td class="c-rule c-opt is-muted">' + ui.esc(item.rule || '-') + '</td>' +
-            '<td class="c-chain c-opt">' + ui.esc(item.chain || '-') + '</td>' +
+            '<td class="c-target" title="' + ui.esc(target) + '"><div class="c-main">' + net + '<span class="c-host">' + ui.esc(target) + '</span></div>' +
+              '<div class="c-sub muted">' + ui.esc(sub) + '<span class="conn-chain-sub">' + (chainText ? ' · ' + ui.esc(chainText) : '') + '</span></div></td>' +
+            '<td class="c-rule c-opt is-muted" title="' + ui.esc(item.rule || '') + '">' + ui.esc(item.rule || '-') + '</td>' +
+            '<td class="c-chain c-opt" title="' + ui.esc(chainText) + '">' + ui.esc(chainText || '-') + '</td>' +
             '<td class="c-up num">' + ui.bytes(item.up) + '</td>' +
             '<td class="c-down num">' + ui.bytes(item.down) + '</td>' +
             '<td class="c-age is-muted">' + ui.duration(item.duration) + '</td>' +

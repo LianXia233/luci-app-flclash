@@ -46,7 +46,7 @@
         const isLocal = item.type === 'local' || item.type === 'file';
         return '<div class="profile-item' + (item.active ? ' is-active' : '') + '">' +
           '<div class="profile-main">' +
-            '<div class="row"><span class="profile-name">' + ui.esc(item.name) + '</span>' +
+            '<div class="row profile-tags"><span class="profile-name">' + ui.esc(item.name) + '</span>' +
               (item.active ? '<span class="chip is-ok"><i class="chip-dot"></i>使用中</span>' : '') +
               '<span class="chip">' + (isLocal ? '本地' : '订阅') + '</span>' +
               (item.singboxReady ? '<span class="chip chip-plain">sing-box 就绪</span>' : '') +
@@ -64,11 +64,11 @@
               '<svg class="wave" viewBox="0 0 300 12" preserveAspectRatio="none">' + ui.wave(share, 300, 12) + '</svg></div>' +
           '</div>' +
           '<div class="profile-actions">' +
-            (isLocal ? '' : '<button class="icon-button" data-update="' + ui.esc(item.id) + '" type="button" title="更新订阅">' + icon('sync', 16) + '</button>') +
-            '<button class="icon-button" data-edit="' + ui.esc(item.id) + '" type="button" title="编辑">' + icon('edit', 16) + '</button>' +
-            '<button class="icon-button" data-yaml="' + ui.esc(item.id) + '" type="button" title="编辑 YAML">' + icon('file', 16) + '</button>' +
+            (isLocal ? '' : '<button class="icon-button" data-update="' + ui.esc(item.id) + '" type="button" aria-label="更新订阅" title="更新订阅">' + icon('sync', 16) + '</button>') +
+            '<button class="icon-button" data-edit="' + ui.esc(item.id) + '" type="button" aria-label="编辑配置" title="编辑">' + icon('edit', 16) + '</button>' +
+            '<button class="icon-button" data-yaml="' + ui.esc(item.id) + '" type="button" aria-label="编辑 YAML" title="编辑 YAML">' + icon('file', 16) + '</button>' +
             (item.active ? '' : '<button class="btn" data-apply="' + ui.esc(item.id) + '" type="button">启用</button>') +
-            '<button class="icon-button is-danger" data-delete="' + ui.esc(item.id) + '" type="button" title="删除">' + icon('trash', 16) + '</button>' +
+            '<button class="icon-button is-danger" data-delete="' + ui.esc(item.id) + '" type="button" aria-label="删除配置" title="删除">' + icon('trash', 16) + '</button>' +
           '</div>' +
         '</div>';
       }).join('');

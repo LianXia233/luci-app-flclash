@@ -144,7 +144,7 @@
 
     // Airport subscriptions inject fake "剩余流量/过期时间" entries that are
     // real proxies to dead servers. They must never look clickable.
-    const INFO_PREFIXES = ['剩余流量', '过期时间', '套餐', '到期时间', '距离下次', '流量重置', '官网', '订阅', '客服'];
+    const INFO_PREFIXES = ['剩余流量', '过期时间', '套餐', '到期时间', '距离下次', '流量重置', '官网', '订阅', '客服', '建议'];
     function isPlaceholder(name) {
       const text = String(name || '');
       return INFO_PREFIXES.some(function (prefix) { return text.indexOf(prefix) === 0; });
@@ -263,16 +263,21 @@
       });
       const group = targetGroup(node) || '';
       const activeCard = active && (!node.sourceId || node.sourceId === catalog.activeProfile);
+      const groupHint = (!activeGroup && group && group !== (node.sourceName || '')) ? group : '';
+      const footText = (node.sourceName || '订阅节点') + (groupHint ? ' · ' + groupHint : '');
       return '<div class="node-card' + (activeCard ? ' is-active' : '') +
         '" data-node="' + ui.esc(node.name) + '" data-group="' + ui.esc(group) + '" data-source="' + ui.esc(node.sourceId || '') + '" role="button" tabindex="0"' +
         ' aria-pressed="' + (activeCard ? 'true' : 'false') + '">' +
-        '<div class="node-top"><span class="node-name" title="' + ui.esc(node.name) + '">' + ui.esc(node.name) + '</span></div>' +
-        '<div class="node-meta"><span class="chip chip-plain">' + ui.esc(node.sourceName || node.type || 'node') + '</span>' +
-          (node.sourceName ? '<span class="chip chip-plain" title="类型">' + ui.esc(node.type || 'node') + '</span>' : '') +
+        '<div class="node-top"><span class="node-name" title="' + ui.esc(node.name) + '">' + ui.esc(node.name) + '</span>' +
+          (activeCard ? '<span class="chip is-ok">当前</span>' : '') + '</div>' +
+        '<div class="node-meta">' +
+          (node.type ? '<span class="chip chip-plain">' + ui.esc(node.type) + '</span>' : '') +
           familyChip(node) +
           delayChip(node) +
-          (!activeGroup && group ? '<span class="node-group">' + ui.esc(group) + '</span>' : '') +
-          (node.fromCatalogOnly ? '' : '<button class="icon-button" data-test="' + ui.esc(node.name) + '" type="button" aria-label="测试此节点延迟">' + icon('bolt', 14) + '</button>') +
+        '</div>' +
+        '<div class="node-foot">' +
+          '<span class="node-src" title="' + ui.esc(footText) + '">' + ui.esc(footText) + '</span>' +
+          (node.fromCatalogOnly ? '' : '<button class="icon-button node-test-btn" data-test="' + ui.esc(node.name) + '" type="button" aria-label="测试 ' + ui.esc(node.name) + ' 延迟" title="测试延迟">' + icon('bolt', 14) + '</button>') +
         '</div></div>';
     }
 

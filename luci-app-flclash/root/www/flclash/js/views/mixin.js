@@ -76,10 +76,10 @@
       (merged.warnings || []).concat(base.warnings || []).forEach(function (message) {
         rows.push('<div class="settings-row"><div class="row-copy"><div class="row-desc">' + ui.esc(message) + '</div></div></div>');
       });
-      rows.push('<div class="settings-row"><div class="row-copy"><div class="row-title">预览</div>' +
+      rows.push('<div class="settings-row report-preview-head"><div class="row-copy"><div class="row-title">预览</div>' +
         '<div class="row-desc">合并后的完整 YAML（只读）</div></div>' +
         '<button class="btn" data-act="copy-preview" type="button">' + icon('copy', 15) + '复制</button></div>' +
-        '<textarea class="input dns-area editor-area" readonly data-role="preview">' + ui.esc(data.preview || '') + '</textarea>');
+        '<div class="report-editor-wrap"><textarea class="input dns-area editor-area" readonly data-role="preview">' + ui.esc(data.preview || '') + '</textarea></div>');
       reportBody.innerHTML = rows.join('');
       const copyBtn = ui.$('[data-act="copy-preview"]', reportBody);
       if (copyBtn) copyBtn.addEventListener('click', function () { ctx.copy(data.preview || ''); });

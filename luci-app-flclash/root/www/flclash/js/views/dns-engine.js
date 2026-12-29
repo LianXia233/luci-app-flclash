@@ -168,7 +168,7 @@
 
       '<section class="card is-flush"><div class="card-head"><span class="glyph" data-icon="dns"></span>' +
         '<span class="card-title">最近查询</span></div>' +
-        '<div class="table-wrap" data-role="queries"></div></section>';
+        '<div class="table-wrap is-scrollable dns-engine-q-wrap" data-role="queries"></div></section>';
 
     window.FlClashIcons.mount(root);
 
@@ -206,7 +206,8 @@
       function classes(index) {
         return (index === 0 ? 'muted ' : '') + ((colClasses && colClasses[index]) || '');
       }
-      return '<table class="data"><thead><tr>' +
+      return '<div class="table-wrap sources-inner"><table class="data">' +
+        '<thead><tr>' +
         headers.map(function (head, index) {
           const cls = ((colClasses && colClasses[index]) || '').trim();
           return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + ui.esc(head) + '</th>';
@@ -216,6 +217,33 @@
             const cls = classes(index).trim();
             return '<td' + (cls ? ' class="' + cls + '"' : '') + '>' + cell + '</td>';
           }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    function renderQueryTable() {
+      if (!queries.length) {
+        return ui.empty('暂无 DNS 查询记录', 'dns');
+      }
+      return '<table class="data dq-table">' +
+        '<thead><tr><th>时间</th><th>客户端</th><th>域名</th><th>类型</th><th>路径</th><th>规则</th><th>上游</th><th class="num">耗时</th><th>答案</th></tr></thead><tbody>' +
+        queries.map(function (row) {
+          const answer = (row.answers && row.answers.length)
+            ? row.answers.join(', ')
+            : (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'));
+          const cached = row.cached ? '<span class="cached-tag">' + (row.stale ? '旧缓存' : '缓存') + '</span> ' : '';
+          const groupText = row.group === 'direct' ? '直连' : (row.group === 'proxy' ? '代理' : (row.group === 'block' ? '屏蔽' : '错误'));
+          const groupTone = row.group === 'proxy' ? ' is-primary' : (row.group === 'direct' ? ' is-ok' : (row.group === 'block' ? ' is-warn' : ''));
+          return '<tr>' +
+            '<td class="dq-time muted">' + ui.esc(ui.clock(row.ts || 0)) + '</td>' +
+            '<td class="dq-client" title="' + ui.esc(row.client || '') + '">' + ui.esc(row.client || '—') + '</td>' +
+            '<td class="dq-domain dns-domain" title="' + ui.esc(row.domain || '') + '"><span class="dns-domain">' + ui.esc(row.domain || '—') + '</span></td>' +
+            '<td class="dq-type"><span class="chip chip-plain">' + ui.esc(row.qtype || '—') + '</span></td>' +
+            '<td class="dq-group"><span class="chip chip-plain' + groupTone + '">' + groupText + '</span></td>' +
+            '<td class="dq-rule muted" title="' + ui.esc(row.rule || '') + '">' + ui.esc(row.rule || '—') + '</td>' +
+            '<td class="dq-upstream muted" title="' + ui.esc(row.upstream || '') + '"><code>' + ui.esc(row.upstream || '—') + '</code></td>' +
+            '<td class="dq-latency num">' + (row.latency_ms || 0) + ' ms</td>' +
+            '<td class="dq-answer" title="' + ui.esc(answer) + '"><span class="dq-answer-text">' + cached + ui.esc(answer) + '</span></td>' +
+          '</tr>';
         }).join('') + '</tbody></table>';
     }
 
@@ -375,32 +403,7 @@
     }
 
     function renderQueries() {
-      if (!queries.length) {
-        queryBox.innerHTML = ui.empty('暂无 DNS 查询记录', 'dns');
-        return;
-      }
-      queryBox.innerHTML = table(
-        ['时间', '客户端', '域名', '类型', '路径', '规则', '上游', '耗时', '答案'],
-        queries.map(function (row) {
-          const answer = (row.answers && row.answers.length)
-            ? row.answers.join(', ')
-            : (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'));
-          return [
-            ui.clock(row.ts || 0),
-            ui.esc(row.client || '—'),
-            '<span class="dns-domain" title="' + ui.esc(row.domain || '') + '">' + ui.esc(row.domain || '—') + '</span>',
-            '<span class="chip chip-plain">' + ui.esc(row.qtype || '—') + '</span>' +
-              (row.cached ? ' <span class="chip">' + (row.stale ? '旧缓存' : '缓存') + '</span>' : ''),
-            chip(row.group === 'direct' ? '直连' : (row.group === 'proxy' ? '代理' : (row.group === 'block' ? '屏蔽' : '错误'))),
-            ui.esc(row.rule || '—'),
-            row.upstream ? '<code>' + ui.esc(row.upstream) + '</code>' : '—',
-            String(row.latency_ms || 0) + ' ms',
-            ui.esc(answer)
-          ];
-        }),
-        '暂无 DNS 查询记录',
-        ['', 'c-opt', '', '', '', 'c-opt', '', '', '']
-      );
+      queryBox.innerHTML = renderQueryTable();
     }
 
     function refresh() {

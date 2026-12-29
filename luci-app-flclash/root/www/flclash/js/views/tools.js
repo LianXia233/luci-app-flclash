@@ -38,19 +38,22 @@
         '<div class="settings-row"><div class="row-copy"><div class="row-title">导出诊断</div><div class="row-desc">系统、内核、路由与 DNS 状态快照（自动脱敏）</div></div>' +
           '<button class="btn" data-act="diagnostics" type="button">导出</button></div>' +
       '</section>' +
-      '<section class="card" data-role="probe-card"><div class="card-head"><span class="glyph" data-icon="dns"></span><span class="card-title">网络诊断</span></div>' +
-        '<div class="settings-row"><div class="row-copy"><div class="row-title">直连探测</div><div class="row-desc">从路由器直接测试 DNS / TCP / TLS / HTTP / ICMP；不经过当前代理节点</div></div></div>' +
-        '<div class="settings-row"><label class="row-copy" for="probe-mode"><span class="row-title">测试模式</span></label>' +
-          '<select class="input" id="probe-mode" data-role="probe-mode" style="max-width:160px">' +
-            '<option value="https">HTTPS</option><option value="http">HTTP</option>' +
-            '<option value="tcp">TCP</option><option value="tls">TLS</option><option value="dns">DNS</option><option value="icmp">ICMP</option>' +
-          '</select></div>' +
-        '<div class="settings-row"><label class="row-copy" for="probe-target"><span class="row-title">目标</span><span class="row-desc" data-role="probe-hint">URL / host:port / 域名</span></label>' +
-          '<input class="input" id="probe-target" data-role="probe-target" placeholder="https://www.gstatic.com/generate_204" style="max-width:280px"></div>' +
-        '<div class="settings-row" data-role="dns-row" hidden><label class="row-copy" for="probe-dns"><span class="row-title">DNS 服务器 / 类型</span></label>' +
-          '<span class="col" style="gap:6px;align-items:flex-end"><input class="input" id="probe-dns" data-role="probe-dns" value="127.0.0.1:1055" style="max-width:190px">' +
-          '<select class="input" data-role="probe-qtype" style="max-width:190px"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>SRV</option><option>PTR</option></select></span></div>' +
-        '<div class="settings-row"><div class="row-copy"><div class="row-title">结果</div><div class="row-desc" data-role="probe-result">尚未运行</div></div>' +
+      '<section class="card probe-card" data-role="probe-card"><div class="card-head"><span class="glyph" data-icon="dns"></span><span class="card-title">网络诊断</span></div>' +
+        '<p class="probe-intro">从路由器直接测试 DNS / TCP / TLS / HTTP / ICMP；不经过当前代理节点。</p>' +
+        '<div class="probe-fields">' +
+          '<div class="field probe-mode-field"><label for="probe-mode">测试模式</label>' +
+            '<select class="input" id="probe-mode" data-role="probe-mode">' +
+              '<option value="https">HTTPS</option><option value="http">HTTP</option>' +
+              '<option value="tcp">TCP</option><option value="tls">TLS</option><option value="dns">DNS</option><option value="icmp">ICMP</option>' +
+            '</select></div>' +
+          '<div class="field probe-target-field"><label for="probe-target">目标 · <span data-role="probe-hint">http(s):// URL</span></label>' +
+            '<input class="input" id="probe-target" data-role="probe-target" placeholder="https://www.gstatic.com/generate_204" autocomplete="off" spellcheck="false"></div>' +
+        '</div>' +
+        '<div class="probe-dns-row" data-role="dns-row" hidden>' +
+          '<div class="field"><label for="probe-dns">DNS 服务器</label><input class="input" id="probe-dns" data-role="probe-dns" value="127.0.0.1:1055"></div>' +
+          '<div class="field probe-qtype-field"><label for="probe-qtype">记录类型</label><select class="input" id="probe-qtype" data-role="probe-qtype"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>SRV</option><option>PTR</option></select></div>' +
+        '</div>' +
+        '<div class="probe-actions-row"><div class="probe-result-box"><span class="row-title">结果</span><div class="row-desc" data-role="probe-result">尚未运行</div></div>' +
           '<button class="btn is-primary" data-act="probe" type="button">开始探测</button></div>' +
       '</section>' +
       '<section class="card"><div class="card-head"><span class="glyph" data-icon="info"></span><span class="card-title">关于</span></div>' +
@@ -160,7 +163,7 @@
       const mode = modeSelect.value;
       const dns = mode === 'dns';
       dnsRow.hidden = !dns;
-      dnsRow.style.display = dns ? '' : 'none';
+      dnsRow.style.display = dns ? 'grid' : 'none';
       hint.textContent = dns ? '域名，例如 example.com' : (mode === 'tcp' ? 'host:port，例如 1.1.1.1:443' : (mode === 'icmp' ? 'IPv4 / IPv6 / 域名' : 'http(s):// URL'));
       targetInput.placeholder = dns ? 'example.com' : (mode === 'tcp' ? '1.1.1.1:443' : (mode === 'icmp' ? '1.1.1.1' : 'https://www.gstatic.com/generate_204'));
     }

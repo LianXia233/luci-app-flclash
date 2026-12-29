@@ -22,19 +22,21 @@
     let rows = [];
 
     root.innerHTML =
-      '<div class="page-toolbar">' +
+      '<div class="page-toolbar dns-query-toolbar">' +
         '<div class="search">' + icon('search', 16) +
           '<input class="input" type="search" placeholder="过滤域名 / IP / 上游" aria-label="过滤 DNS 查询">' +
         '</div>' +
-        '<input class="input dns-resolve-input" data-role="resolve-name" type="text" placeholder="手动查询域名">' +
-        '<select class="select" data-role="resolve-type" aria-label="记录类型">' +
-          '<option value="A">A</option><option value="AAAA">AAAA</option>' +
-          '<option value="CNAME">CNAME</option><option value="TXT">TXT</option></select>' +
-        '<button class="btn is-primary" data-act="resolve" type="button">' + icon('bolt', 16) + '查询</button>' +
+        '<div class="resolve-bar">' +
+          '<input class="input dns-resolve-input" data-role="resolve-name" type="text" placeholder="手动查询域名">' +
+          '<select class="select dns-resolve-type" data-role="resolve-type" aria-label="记录类型">' +
+            '<option value="A">A</option><option value="AAAA">AAAA</option>' +
+            '<option value="CNAME">CNAME</option><option value="TXT">TXT</option></select>' +
+          '<button class="btn is-primary" data-act="resolve" type="button">' + icon('bolt', 16) + '查询</button>' +
+        '</div>' +
       '</div>' +
       '<div class="dns-note">数据来自原生 DNS 引擎的查询审计（内存环形缓冲，约 4000 条）；「发起」= 本次解析实际使用的路径（直连 / 代理 / 屏蔽）。</div>' +
-      '<div class="seg-chips" data-role="tabs" role="tablist" aria-label="过滤"></div>' +
-      '<section class="card is-flush"><div class="table-wrap" data-role="table"></div></section>';
+      '<div class="seg-chips dns-tabs" data-role="tabs" role="tablist" aria-label="过滤"></div>' +
+      '<section class="card is-flush dns-query-card"><div class="table-wrap is-scrollable dns-query-wrap" data-role="table"></div></section>';
 
     const search = ui.$('[type="search"]', root);
     const tabsBar = ui.$('[data-role="tabs"]', root);
@@ -82,18 +84,19 @@
         );
         return;
       }
-      table.innerHTML = '<table class="data"><thead><tr>' +
+      table.innerHTML = '<table class="data dns-table"><thead><tr>' +
           '<th class="c-dns-time c-opt">时间</th><th class="c-dns-domain">域名</th><th class="c-dns-type">类型</th><th class="c-dns-origin c-opt">发起</th><th class="c-dns-result">结果</th><th class="c-dns-source c-opt">来源</th><th class="c-dns-elapsed num">耗时</th>' +
         '</tr></thead><tbody>' +
         list.map(function (row) {
-          const cached = row.cached ? '<span class="chip">缓存</span> ' : '';
+          const cached = row.cached ? '<span class="cached-tag">缓存</span> ' : '';
+          const fullResult = row.result || '—';
           const result = row.result ? ui.esc(row.result) : '—';
           return '<tr>' +
             '<td class="c-dns-time c-opt muted">' + ui.esc(ui.clock(row.time)) + '</td>' +
             '<td class="c-dns-domain dns-domain" title="' + ui.esc(row.domain) + '">' + ui.esc(row.domain) + '</td>' +
             '<td class="c-dns-type"><span class="chip chip-plain">' + ui.esc(row.qtype || '—') + '</span></td>' +
             '<td class="c-dns-origin c-opt"><span class="chip chip-plain">' + ui.esc(row.origin || '其他') + '</span></td>' +
-            '<td class="c-dns-result dns-result">' + cached + result + '</td>' +
+            '<td class="c-dns-result" title="' + ui.esc(fullResult) + '"><div class="dns-result">' + cached + result + '</div></td>' +
             '<td class="c-dns-source c-opt muted dns-source" title="' + ui.esc(row.source || '') + '">' + ui.esc(row.source || '—') + '</td>' +
             '<td class="c-dns-elapsed num">' + (row.elapsed || 0) + ' ms</td>' +
           '</tr>';

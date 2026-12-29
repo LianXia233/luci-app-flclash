@@ -76,7 +76,7 @@
         '<div class="settings-card">' +
           '<div class="settings-row"><div class="row-copy"><div class="row-title">允许从 WAN 访问 WebUI</div><div class="row-desc">默认关闭（仅 LAN 访问）；开启后 WAN 客户端也可访问</div></div>' +
             '<button class="switch" role="switch" aria-checked="false" aria-label="webuiWanAccess" data-cfg="webuiWanAccess" type="button"><span class="thumb"></span></button></div>' +
-          '<div class="settings-row"><div class="row-copy"><div class="row-title">主题</div><div class="row-desc">亮色 / 暗色 / 跟随系统</div></div>' +
+          '<div class="settings-row settings-theme-row"><div class="row-copy"><div class="row-title">主题</div><div class="row-desc">亮色 / 暗色 / 跟随系统</div></div>' +
             '<div class="segmented" data-theme-seg role="group" aria-label="主题">' +
               [['light', '亮色'], ['dark', '暗色'], ['auto', '自动']].map(function (item) {
                 return '<button class="segment" type="button" data-theme-mode="' + item[0] + '">' + item[1] + '</button>';
@@ -92,7 +92,7 @@
           '<div class="settings-row"><div class="row-copy"><div class="row-title">重启内核</div><div class="row-desc">保留配置,重建连接</div></div>' +
             '<button class="btn" data-act="restart" type="button">重启</button></div>' +
         '</div></div>' +
-      '<div class="page-toolbar" style="justify-content:flex-end"><button class="btn is-primary" data-act="save" type="button">' + icon('check', 16) + '保存设置</button></div>';
+      '<div class="page-toolbar settings-savebar" style="justify-content:flex-end"><button class="btn is-primary" data-act="save" type="button">' + icon('check', 16) + '保存设置</button></div>';
 
     const controls = {
       mode: ui.$('[data-cfg="mode"]', root),

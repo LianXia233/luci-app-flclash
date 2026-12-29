@@ -53,16 +53,16 @@
       ui.$('[data-role="summary"]', root).textContent =
         items.length + ' 个快照 · 保留最近 12 个';
       if (!items.length) {
-        list.innerHTML = ui.empty('还没有备份，点右上角创建第一份快照', 'backup');
+        list.innerHTML = ui.empty('还没有备份，点「创建备份」生成第一份快照', 'backup');
         return;
       }
       list.innerHTML = items.map(function (item) {
         const auto = item.name.indexOf('pre-restore-') === 0;
-        return '<div class="settings-row">' +
+        return '<div class="settings-row backup-row">' +
           '<div class="row-copy"><div class="row-title is-file">' + ui.esc(item.name) +
             (auto ? ' <span class="chip chip-plain">恢复前自动</span>' : '') + '</div>' +
             '<div class="row-desc">' + ui.esc(ui.clock(item.createdAt)) + ' · ' + ui.bytes(item.size) + '</div></div>' +
-          '<div class="row">' +
+          '<div class="row backup-actions">' +
             '<button class="btn" data-down="' + ui.esc(item.name) + '" type="button">' + icon('down', 15) + '下载</button>' +
             '<button class="btn" data-restore="' + ui.esc(item.name) + '" type="button">' + icon('restore', 15) + '恢复</button>' +
             '<button class="icon-button is-danger" data-del="' + ui.esc(item.name) + '" type="button" aria-label="删除">' + icon('trash', 15) + '</button>' +
