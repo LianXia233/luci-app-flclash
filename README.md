@@ -25,7 +25,7 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 - **HTML5 WebUI**（`:9098/flclash/`，与 LuCI 共享同一后端）：主导航包含 **仪表盘 / 代理 / 配置 / 连接 / 工具**，工具页内含 **DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制** 子视图。DNS 引擎页分组展示机场 DoH、规则预设说明与运行错误，长 URL 自动折行并缓存轮询渲染结果。代理页保留策略组标签（仅作筛选，不阻断点击）并标注节点所属订阅，支持按订阅过滤与跨订阅直接点选节点。
 - **原生 LuCI 应用**（Client-side MVC，四视图）：
-  - **客户端设置**：总开关、手动指定节点（单一下拉跨订阅列出全部节点，按 `<optgroup>` 标注订阅归属；选中其他订阅的节点时先自动切换所属订阅再按名称选节点）、运行模式（rule / global / direct）、透明代理模式（启用代理时默认 TPROXY；off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
+  - **客户端设置**：顶部运行状态概览卡（内核/接管状态、版本与端口、API/自启徽标、WebUI 入口），下方按「内核设置 / 透明代理 / 局域网访问规则 / WebUI 面板设置」视觉分组；布尔项采用左文右开关布局，普通输入/下拉统一控件宽度，适配桌面、平板与手机（无横向溢出，底部保存栏不遮挡末行）。手动指定节点为单一下拉跨订阅列出全部节点（按 `<optgroup>` 标注订阅归属，提示行显示当前来源订阅；选中其他订阅的节点时先自动切换所属订阅再按名称选节点），另有运行模式（rule / global / direct）、透明代理模式（启用代理时默认 TPROXY；off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
   - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。删除当前使用的订阅会清除残留预选并自动切换到剩余订阅，删除后对应订阅的节点即从可选列表移除。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成；机场下发 DoH 独立区块逐条展示、动态列表占位提示、运行错误短句逐行排版）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider；表格窄屏无多余横向滚动条）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 兜底校时（依次查询 ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR；常规时钟漂移交给系统 `sysntpd` 维护，避免重复校时与误报。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
@@ -45,6 +45,8 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 ## 最近更新
 
 ### 2.2.19
+
+- **客户端设置页响应式排版与双语统一**：新增运行状态概览卡（轮询仅更新文本不重建 DOM）、分组标题与胶囊开关；统一控件宽度、WebUI 密钥编辑区与手动节点来源提示；针对手机/平板收紧底部悬浮保存栏并预留底部空间；补齐英文 msgid 与中文翻译并同步预编译 `.lmo`。
 
 - **节点选择与订阅切换解耦**：LuCI 移除独立代理组页并改为按订阅分组的单下拉直选；WebUI 支持跨订阅直选与订阅筛选；切换时自动跳过指向缺失出口的全局混入规则；删除当前订阅自动切换后备订阅。
 

@@ -118,14 +118,19 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
 - **WebUI 无框架**：使用字符串模板 + 原生 DOM，事件通过 `ui.$` 绑定 `addEventListener`，不要引入第三方前端库。
 - **DNS 分区展示**：机场下发的 `proxy-server-nameserver` 用独立区块逐条展示（状态徽标 + 完整 URL），不要再重复输出 `Proxy-server-nameserver` 小标题；动态 DNS 列表新增行用占位输入框，不要预填看起来像已生效配置的值。
 - **错误与长 URL**：DNS 规则更新失败等错误在 LuCI/WebUI 中按中文短句逐行展示并留出行距，不直接铺原始多层错误链；长 URL 使用 `overflow-wrap: anywhere` 自然折行，避免在 `dns-` 等片段中间生硬截断或撑破 label。
-- **手动节点选择器**：LuCI 客户端设置里的手动指定节点保持单行（节点下拉 + 应用按钮）结构，下拉与按钮等宽对齐、底部单独一行状态提示；不恢复策略组或订阅源前置选择。数据源来自 `/node-catalog`，按订阅 `<optgroup>` 区分归属，轮询刷新须按 `(profileId, name)` 保留用户未提交的选中项，不抢下拉框。
+- **手动节点选择器**：LuCI 客户端设置里的手动指定节点保持单行（节点下拉 + 应用按钮）结构，下拉与按钮等宽对齐、底部单独一行状态提示（含当前所属订阅标签）；不恢复策略组或订阅源前置选择。数据源来自 `/node-catalog`，按订阅 `<optgroup>` 区分归属，轮询刷新须按 `(profileId, name)` 保留用户未提交的选中项，不抢下拉框。
+- **客户端设置页排版契约**（`client.js` + `.flclash-client` 作用域）：
+  - 新增样式一律限定在 `.flclash-client` 或 `body.flclash-client-active`（离开视图时移除），避免污染共用 `flclash.css` 的其他视图。
+  - **禁止包裹或移动 `.cbi-value` 的原生直接子节点**（`label.cbi-value-title` 与 `.cbi-value-field` 必须保持相邻兄弟），否则 Vantage `menu-vantage.js` 的 `.cbi-value > .cbi-value-title + .cbi-value-field > .cbi-value-description` 选择器失效、`ⓘ`（`.vt-help`）按钮不再生成。`markFormRows` 只添加 `flc-row` / `flc-switch-row` class，由 CSS grid 排布。
+  - 开关行用 `.flc-switch-row > .cbi-value-field { display: contents !important }`；`.vt-help` 固定在标题列，开关 `label:empty` 热区横向仅外扩 2px，避免遮挡 `ⓘ` 点击。
+  - 状态概览卡 `createServiceStrip` 只创建一次骨架，5 秒轮询调用 `update(s)` 改文本/class，不整体重建 DOM（防按钮闪烁）；`SectionValue` 外层容器去嵌套边框；底部 `.flc-bottom-spacer` + `body.flclash-client-active .cbi-page-actions` 紧凑单行保证末行不被 sticky 保存栏遮挡。
 - **跨订阅选节点契约**：后端 `/proxies/select` 的 `group` 允许为空或过期（仅作提示），`resolve_selector` 在指定组不匹配时自动回退到包含目标节点的 selector；前端跨订阅选节点必须先 `applyProfile` 完成（等待 `taskId`）再 `selectProxy`。全局 `mixin.yaml` 的缺失出口规则只在 `apply_mixin_for_switch` 应用时剔除（不写回 mixin 文件），订阅自身规则仍严格校验。
 - **轮询渲染**：WebUI 的 DNS 引擎页轮询只更新变化字段，长列表（机场 DoH / 规则源）缓存渲染结果，避免整页闪烁与重复请求。
 
 ## 7. i18n
 
 - LuCI 新增/修改英文文案需用 `_()` 包裹，并同步更新 `luci-app-flclash/po/zh_Hans/flclash.po`（模板在 `po/templates/flclash.pot`）。
-- 同一视图内保持语言风格一致；若本机装有 `po2lmo`，可同步生成 `luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo`（CI 在无 `po2lmo` 时会直接打包仓库内预编译的 `.lmo`）。
+- 同一视图内保持语言风格一致：LuCI 视图统一用英文作 `msgid`、中文放 `msgstr`（避免中文 `msgid` 在英文界面原样显示中文）；`flclash.po` 变更后须同步重编并提交 `luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo`（CI 在无 `po2lmo` 时会直接打包仓库内预编译的 `.lmo`）。改 `.lmo` 后需重启 `rpcd` 并清理 `/tmp/luci-indexcache.*`。
 
 ## 8. 真机验证
 

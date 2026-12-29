@@ -2038,3 +2038,96 @@ msgstr "默认开启：切换节点/分组后立即断开旧连接。关闭后�
 
 msgid "默认设置: %s"
 msgstr "默认设置: %s"
+
+msgid "Core settings"
+msgstr "内核设置"
+
+msgid "Transparent proxy"
+msgstr "透明代理"
+
+msgid "LAN client access"
+msgstr "局域网访问规则"
+
+msgid "WebUI panel access"
+msgstr "WebUI 面板设置"
+
+msgid "Switching to profile %s…"
+msgstr "正在切换到配置 %s…"
+
+msgid "Bootstrap DNS (IP only)"
+msgstr "Bootstrap DNS（纯 IP）"
+
+msgid "DNS engine is not running"
+msgstr "DNS 引擎未运行"
+
+msgid "Redirect port"
+msgstr "Redirect 端口"
+
+msgid "TProxy port"
+msgstr "TProxy 端口"
+
+msgid "Used only in Redirect mode. Defaults to 7893; applies after Save & Apply."
+msgstr "仅 Redirect 模式使用，默认 7893；修改后保存并应用即可生效。"
+
+msgid "Used only in TPROXY mode. Defaults to 7894; applies after Save & Apply."
+msgstr "仅 TPROXY 模式使用，默认 7894；修改后保存并应用即可生效。"
+
+msgid "Allow insecure connections"
+msgstr "允许不安全连接"
+
+msgid "Allow WebUI access from WAN"
+msgstr "允许从 WAN 访问 WebUI"
+
+msgid "When disabled, port 9098 stops serving the WebUI (it remains a local control endpoint and LuCI is unaffected). Takes effect after Save & Apply."
+msgstr "关闭后 9098 端口不再提供 Web 面板（仍是本机控制接口，LuCI 不受影响）；保存并应用后生效。"
+
+msgid "Interrupt connections on switch"
+msgstr "切换节点时中断已有连接"
+
+msgid "Airport-provided resolvers are isolated and queried directly (never proxied) only for current node domains. Uses the defaults below when not provided (or domestic DNS if empty)."
+msgstr "各机场下发的专用解析器互相隔离、直连不进代理，仅用于解析当前机场节点域名；未下发时使用下方默认设置（留空则走国内 DNS）。"
+
+msgid "Enable WebUI panel"
+msgstr "启用 WebUI 面板"
+
+msgid "Enable transparent proxying"
+msgstr "启用代理"
+
+msgid "Domestic and private domains use domestic DNS; others use foreign DNS. Fake-IP is disabled and the core runs in Redir-Host mode."
+msgstr "国内与私有域名使用国内 DNS，其余使用国外 DNS。Fake-IP 已禁用，内核固定 Redir-Host。"
+
+msgid "Airport-provided: %d detected, isolated direct queries"
+msgstr "已识别机场下发 · %d 个 · 直连隔离"
+
+msgid "When enabled, LAN traffic is intercepted via TPROXY by default (changeable to redirect/tun below)."
+msgstr "开启后接管局域网流量，接管模式默认使用 TPROXY（可在下方“透明代理模式”改成 redirect/tun）。"
+
+msgid "Not provided (resolved directly via domestic DNS)"
+msgstr "未下发（跟随国内 DNS 直连解析）"
+
+msgid "Airport-provided proxy-server-nameserver"
+msgstr "机场下发 proxy-server-nameserver"
+
+msgid "Not provided by airport, defaults in use: %d"
+msgstr "机场未下发 · 默认设置 · %d 个"
+
+msgid "Resolves node domains directly (not proxied) when the airport provides no resolver; uses domestic DNS when empty."
+msgstr "机场未下发专用解析器时用于直连解析节点域名（不进代理）；留空则使用国内 DNS。"
+
+msgid "Enable for nodes with self-signed or camouflaged certificates (skips TLS verification). Enabled automatically when imported nodes use skip-cert-verify."
+msgstr "机场节点使用自签/伪装证书时开启（跳过 TLS 证书校验）。导入订阅时若检测到节点带 skip-cert-verify，会自动开启。"
+
+msgid "Default DNS for node domains (proxy-server-nameserver)"
+msgstr "节点域名默认 DNS（proxy-server-nameserver）"
+
+msgid "Enter an address and click + to add"
+msgstr "输入地址后点击 + 添加"
+
+msgid "Enter an IP address and click + to add"
+msgstr "输入纯 IP 后点击 + 添加"
+
+msgid "Disabled by default: the panel and API allow LAN clients only. Enable to allow WAN clients as well."
+msgstr "默认关闭：面板与 API 仅允许 LAN 访问。开启后 WAN 客户端也可访问。"
+
+msgid "Enabled by default: closes open connections immediately after switching nodes or groups. When off, existing connections stay on their original node until closed naturally."
+msgstr "默认开启：切换节点/分组后立即断开旧连接。关闭后旧连接会沿用原节点直到自然结束。"
