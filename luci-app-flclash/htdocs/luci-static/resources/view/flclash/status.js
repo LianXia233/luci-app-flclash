@@ -250,10 +250,13 @@ function takeoverLabel(state, mode) {
 	}
 }
 
-function kv(label, value, extra) {
+function kv(label, value, extra, valueTitle) {
+	const vProps = { 'class': 'flclash-v' };
+	if (valueTitle)
+		vProps.title = valueTitle;
 	return E('div', {}, [
 		E('span', { 'class': 'flclash-k' }, label),
-		E('span', { 'class': 'flclash-v' }, value),
+		E('span', vProps, value),
 		extra || ''
 	]);
 }
@@ -263,8 +266,12 @@ return view.extend({
 		const controller = this;
 
 		/* ------------------------------------------------------- service card */
+		document.body.classList.add('flclash-status-active');
 		const svcBadges = E('div', { 'class': 'flclash-badges' }, _('Collecting data...'));
 		const svcButtons = E('div', { 'class': 'flclash-actions-inner' });
+		const svcDot = E('span', { 'class': 'fls-status-dot' });
+		const svcTitle = E('h3', { 'class': 'fls-hero-title' }, _('Collecting data...'));
+		const svcUptime = E('span', { 'class': 'fls-hero-uptime' });
 		let currentStatus = null, serviceBusy = false, serviceSig = null;
 
 		function runServiceAction(action) {
@@ -317,19 +324,27 @@ return view.extend({
 			]);
 		}
 
+		let svcChipSig = null;
 		function paintService(status) {
 			currentStatus = status;
 			const running = !!(status && status.running);
 			const enabled = !!(status && status.enabled);
 			const api = !!(status && status.api_running);
-			dom.content(svcBadges, [
-				chip(running, _('Core running'), _('Core stopped')),
-				chip(enabled, _('Boot enabled'), _('Boot disabled')),
-				chip(api, _('API running'), _('API stopped')),
-				E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core) || 'sing-box')),
-				E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover, status && status.proxy_mode))),
-				E('span', { 'class': 'flclash-v' }, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)))
-			]);
+			svcDot.className = 'fls-status-dot ' + (running ? 'is-on' : 'is-off');
+			dom.content(svcTitle, running ? _('Core running') : _('Core stopped'));
+			dom.content(svcUptime, _('Uptime: %s').format(fc.fmtDuration(status && status.uptime)));
+			/* Uptime lives outside svcBadges, so badge DOM is only rebuilt
+			 * when an actual state changes, never on a plain uptime tick. */
+			const chipSig = [ running, enabled, api, status && status.core, status && status.takeover, status && status.proxy_mode ].join('|');
+			if (chipSig !== svcChipSig) {
+				svcChipSig = chipSig;
+				dom.content(svcBadges, [
+					chip(enabled, _('Boot enabled'), _('Boot disabled')),
+					chip(api, _('API running'), _('API stopped')),
+					E('span', { 'class': 'label' }, _('Core: %s').format((status && status.core) || 'sing-box')),
+					E('span', { 'class': 'label' }, _('Takeover: %s').format(takeoverLabel(status && status.takeover, status && status.proxy_mode)))
+				]);
+			}
 			paintServiceButtons();
 		}
 
@@ -361,7 +376,7 @@ return view.extend({
 			E('div', { 'class': 'flclash-conn-head' }, [
 				E('span', {}, _('Website')),
 				E('span', {}, _('RTT')),
-				E('span', {}, _('Real connection'))
+				E('span', {}, _('Connection result'))
 			])
 		].concat(connRows));
 
@@ -374,13 +389,10 @@ return view.extend({
 			const ok = !!(result && result.result);
 			const rtt = result && (result.rtt_ms != null ? result.rtt_ms : result.latency_ms);
 			dom.content(elements.latency, ok && rtt > 0 ? _('%d ms').format(rtt) : '-');
-			if (ok) {
-				elements.state.style.setProperty('color', 'green');
-				dom.content(elements.state, _('Success'));
-			} else {
-				elements.state.style.setProperty('color', '#d9534f');
-				dom.content(elements.state, result && result.timed_out ? _('Timed out') : _('Failed'));
-			}
+			elements.state.className = 'flclash-conn-state ' + (ok ? 'is-ok' : 'is-fail');
+			dom.content(elements.state, ok
+				? _('Success')
+				: (result && result.timed_out ? _('Timed out') : _('Failed')));
 		}
 
 		const testBtn = E('button', {
@@ -410,8 +422,7 @@ return view.extend({
 			dom.content(testBtn, _('Testing...'));
 			for (const site of fc.SITES) {
 				const elements = connStatus[site.type];
-				elements.state.style.setProperty('color', 'currentcolor');
-				elements.state.style.opacity = '.6';
+				elements.state.className = 'flclash-conn-state is-testing';
 				dom.content(elements.state, _('Testing...'));
 				dom.content(elements.latency, '-');
 			}
@@ -438,13 +449,37 @@ return view.extend({
 					testsInFlight = false;
 					testBtn.removeAttribute('aria-busy');
 					dom.content(testBtn, _('Test all'));
-					for (const site of fc.SITES)
-						connStatus[site.type].state.style.opacity = '';
+					for (const site of fc.SITES) {
+						const st = connStatus[site.type].state;
+						st.classList.remove('is-testing');
+					}
 				});
 		}
 
 		/* ------------------------------------------------------- outbound IP */
 		const outboundNode = E('div', {}, _('Collecting data...'));
+		const outboundRefreshBtn = E('button', {
+			'class': 'btn cbi-button btn-sm fls-head-btn',
+			'type': 'button',
+			'click': ui.createHandlerFn(controller, () => {
+				outboundRefreshBtn.disabled = true;
+				dom.content(outboundRefreshBtn, _('Refreshing…'));
+				return fc.run(fc.refreshIpinfo, {}, 30000)
+					.then(() => refreshStatus())
+					.catch((error) => {
+						fc.notifyError(error);
+						return refreshStatus();
+					})
+					.finally(() => {
+						if (outboundRefreshBtn.isConnected) {
+							outboundRefreshBtn.disabled = false;
+							dom.content(outboundRefreshBtn, _('Refresh IP info'));
+						}
+					});
+			})
+		}, _('Refresh IP info'));
+		const outboundSampled = E('small', { 'class': 'fls-sampled' });
+		const outboundHeadTools = E('div', { 'class': 'fls-head-tools' }, [ outboundSampled, outboundRefreshBtn ]);
 		/* Status polling repaints this card every tick. Keep the trace panel's
 		 * open state outside the DOM so a refresh never folds it back up. */
 		let traceExpanded = false;
@@ -462,94 +497,99 @@ return view.extend({
 				return;
 			}
 			const quality = outbound.quality || {};
-			const caption = outbound.country ? ((outbound.country || '') + (outbound.org ? ' · ' + outbound.org : '')) : '';
 			const info = outbound.ipinfo || {};
+			const ispText = String(info.isp || outbound.org || '—');
+			dom.content(outboundSampled, outbound.sampledAt
+				? _('Updated %s').format(new Date(outbound.sampledAt * 1000).toLocaleTimeString([], { hour12: false }))
+				: '');
 			const trace = info.cfTrace || [];
 
 			/* Show every raw trace field together with a concrete reading of
 			 * its value, not merely a generic description of the field. */
 			const traceLabels = {
-				ip: _('出口 IP'), loc: _('地区代码'), colo: _('边缘节点'),
-				http: _('HTTP 版本'), fl: _('请求标志'), h: _('目标主机'),
-				ts: _('探测时间'), visit_scheme: _('访问协议'),
-				uag: _('客户端标识'), useragent: _('客户端标识'),
-				sliver: _('节点细分'), sloc: _('边缘位置'),
-				tls: _('TLS 版本'), sni: _('SNI 状态'), warp: _('WARP 状态'),
-				gateway: _('网关模式'), rbi: _('区域限制'), kex: _('密钥交换')
+				ip: _('Exit IP'), loc: _('Region code'), colo: _('Edge node'),
+				http: _('HTTP version'), fl: _('Request flags'), h: _('Target host'),
+				ts: _('Probe time'), visit_scheme: _('Access protocol'),
+				uag: _('Client identifier'), useragent: _('Client identifier'),
+				sliver: _('Server group'), sloc: _('Edge location'),
+				tls: _('TLS version'), sni: _('SNI status'), warp: _('WARP status'),
+				gateway: _('Gateway mode'), rbi: _('Region restriction'), kex: _('Key exchange')
 			};
 			const regionNames = {
-				CN: _('中国'), HK: _('中国香港'), TW: _('中国台湾'), MO: _('中国澳门'),
-				US: _('美国'), JP: _('日本'), SG: _('新加坡'), KR: _('韩国'),
-				GB: _('英国'), DE: _('德国'), FR: _('法国'), CA: _('加拿大'), AU: _('澳大利亚')
+				CN: _('China'), HK: _('Hong Kong, China'), TW: _('Taiwan, China'), MO: _('Macao, China'),
+				US: _('United States'), JP: _('Japan'), SG: _('Singapore'), KR: _('South Korea'),
+				GB: _('United Kingdom'), DE: _('Germany'), FR: _('France'), CA: _('Canada'), AU: _('Australia')
 			};
 			const airportNames = {
-				LAX: _('洛杉矶'), SFO: _('旧金山'), HKG: _('中国香港'),
-				NRT: _('东京'), SIN: _('新加坡'), ICN: _('首尔'),
-				FRA: _('法兰克福'), LHR: _('伦敦'), CDG: _('巴黎')
+				LAX: _('Los Angeles'), SFO: _('San Francisco'), HKG: _('Hong Kong, China'),
+				NRT: _('Tokyo'), SIN: _('Singapore'), ICN: _('Seoul'),
+				FRA: _('Frankfurt'), LHR: _('London'), CDG: _('Paris')
 			};
+			const cc = String(outbound.country || info.country_code || '').toUpperCase();
+			const regionText = cc ? (regionNames[cc] || cc) : '';
 			function interpretTrace(key, value) {
 				const v = String(value == null ? '' : value);
 				switch (key) {
 				case 'ip':
 					return v.indexOf(':') >= 0
-						? _('IPv6 出口地址：Cloudflare 看到的源 IPv6')
-						: _('IPv4 出口地址：Cloudflare 看到的源 IPv4');
+						? _('IPv6 exit address seen by Cloudflare')
+						: _('IPv4 exit address seen by Cloudflare');
 				case 'loc':
-					return _('出口 IP 归属地区：%s').format(regionNames[v] || v || '—');
+					return _('Exit IP region: %s').format(regionNames[v] || v || '—');
 				case 'colo':
-					return v ? _('Cloudflare 边缘节点 %s（%s）').format(v, airportNames[v] || _('机场代码')) : '';
+					return v ? _('Cloudflare edge node %s (%s)').format(v, airportNames[v] || _('Airport code')) : '';
 				case 'http':
-					return v === 'http/2' ? _('HTTP/2：多路复用，默认优先')
-						: (v === 'http/1.1' ? _('HTTP/1.1：逐请求连接') : _('HTTP 协议：%s').format(v));
+					return v === 'http/2' ? _('HTTP/2: multiplexed, preferred by default')
+						: (v === 'http/1.1' ? _('HTTP/1.1: one connection per request') : _('HTTP protocol: %s').format(v));
 				case 'h':
-					return _('探测请求的目标域名');
+					return _('Target hostname of the probe request');
 				case 'fl':
-					return _('Cloudflare 内部请求标记（十六进制），用于排障追踪');
+					return _('Cloudflare internal request flag (hex) for troubleshooting');
 				case 'ts': {
 					const n = Number(v);
 					return isFinite(n) && n > 0
-						? _('Unix 时间戳（秒），对应本地时间 %s').format(new Date(n * 1000).toLocaleString())
+						? _('Unix timestamp (seconds), local time %s').format(new Date(n * 1000).toLocaleString())
 						: '';
 				}
 				case 'visit_scheme':
-					return v === 'https' ? _('客户端通过 HTTPS 访问 Cloudflare')
-						: _('访问协议：%s').format(v);
+					return v === 'https' ? _('Client connects to Cloudflare over HTTPS')
+						: _('Access protocol: %s').format(v);
 				case 'uag':
 				case 'useragent':
 					if (v.indexOf('curl/') === 0)
-						return _('命令行 curl 探测，出口 IP 由代理接管路径决定');
+						return _('Command-line curl probe; exit IP follows the proxy takeover path');
 					if (/Chrome\//.test(v))
-						return _('Chrome 浏览器客户端发起的探测');
+						return _('Probe initiated by a Chrome browser client');
 					if (/Firefox\//.test(v))
-						return _('Firefox 浏览器客户端发起的探测');
-					return _('客户端 User-Agent 标识');
+						return _('Probe initiated by a Firefox browser client');
+					return _('Client User-Agent identifier');
 				case 'sliver':
-					return _('边缘节点的服务器分组标识：%s').format(v);
+					return _('Edge node server group identifier: %s').format(v);
 				case 'sloc':
-					return _('边缘节点所在城市');
+					return _('City of the edge node');
 				case 'tls':
 					return v.indexOf('1.3') >= 0
-						? _('TLS 1.3：当前主流安全版本，1-RTT 握手')
-						: _('TLS 协议版本：%s').format(v);
+						? _('TLS 1.3: current mainstream secure version, 1-RTT handshake')
+						: _('TLS protocol version: %s').format(v);
 				case 'sni':
 					return v === 'plaintext'
-						? _('SNI 明文传输（未启用 ESNI/ECH）')
-						: _('SNI 状态：%s').format(v);
+						? _('SNI sent in plaintext (ESNI/ECH not enabled)')
+						: _('SNI status: %s').format(v);
 				case 'warp':
-					return v === 'off' ? _('未启用 Cloudflare WARP：出口为普通直连或代理地址')
-						: _('WARP 状态：%s').format(v);
+					return v === 'off' ? _('Cloudflare WARP not enabled: exit is a regular direct or proxy address')
+						: _('WARP status: %s').format(v);
 				case 'gateway':
-					return v === 'off' ? _('未使用 Cloudflare Gateway 网关')
-						: _('网关状态：%s').format(v);
+					return v === 'off' ? _('Cloudflare Gateway not used')
+						: _('Gateway status: %s').format(v);
 				case 'rbi':
-					return v === 'off' ? _('未启用区域封锁检查（RBI）')
-						: _('区域封锁检查：%s').format(v);
+					return v === 'off' ? _('Regional blocking inspection (RBI) not enabled')
+						: _('Regional blocking inspection: %s').format(v);
 				case 'kex':
 					return v.indexOf('MLKEM') >= 0
-						? _('后量子混合密钥交换：X25519 + MLKEM')
-						: _('TLS 密钥交换算法：%s').format(v);
+						? _('Post-quantum hybrid key exchange: X25519 + MLKEM')
+						: _('TLS key exchange algorithm: %s').format(v);
 				default:
-					return _('Cloudflare trace 原始字段');
+					return _('Raw Cloudflare trace field');
 				}
 			}
 			const traceRows = trace.map((item) => {
@@ -567,14 +607,14 @@ return view.extend({
 			const traceDetails = E('details', {
 				'data-flclash-trace': '1', 'style': 'margin-top:8px'
 			}, [
-				E('summary', {}, _('Cloudflare trace 详情与解析')),
+				E('summary', {}, _('Cloudflare trace details')),
 				E('div', { 'style': 'opacity:.7;font-size:.9em;margin-top:6px' },
-					_('每行依次为：字段 / Cloudflare 原始值 / 具体解析。')),
+					_('Each row shows: field / raw Cloudflare value / meaning.')),
 				E('div', { 'class': 'flclash-kv', 'style': 'margin-top:6px' }, traceRows.length
 					? traceRows
-					: [ E('div', {}, _('暂无 trace 数据')) ]),
+					: [ E('div', {}, _('No trace data yet.')) ]),
 				E('div', { 'style': 'margin-top:6px;opacity:.7;font-size:.9em' }, [
-					_('原始数据源：'),
+					_('Data source: '),
 					E('a', {
 						'href': 'https://www.cloudflare.com/cdn-cgi/trace',
 						'target': '_blank', 'rel': 'noreferrer noopener'
@@ -586,41 +626,15 @@ return view.extend({
 			else
 				traceDetails.removeAttribute('open');
 
-			const refreshBtn = E('button', {
-				'class': 'btn cbi-button cbi-button-action',
-				'type': 'button',
-				'disabled': outbound.refreshing ? 'disabled' : null
-			}, outbound.refreshing ? _('刷新中…') : _('刷新 IP 信息'));
-			refreshBtn.addEventListener('click', ui.createHandlerFn(controller, () => {
-				refreshBtn.disabled = true;
-				dom.content(refreshBtn, _('刷新中…'));
-				return fc.run(fc.refreshIpinfo, {}, 30000)
-					.then(() => refreshStatus())
-					.catch((error) => {
-						fc.notifyError(error);
-						return refreshStatus();
-					})
-					.finally(() => {
-						if (refreshBtn.isConnected) {
-							refreshBtn.disabled = false;
-							dom.content(refreshBtn, _('刷新 IP 信息'));
-						}
-					});
-			}));
-			const sampled = outbound.sampledAt
-				? E('small', { 'style': 'opacity:.7;margin-left:8px' },
-					_('更新于 %s').format(new Date(outbound.sampledAt * 1000).toLocaleTimeString()))
-				: '';
 			dom.content(outboundNode, E('div', {}, [
-				E('div', { 'class': 'flclash-toolbar', 'style': 'margin:0 0 8px' }, [ refreshBtn, sampled ]),
-				E('div', { 'class': 'flclash-kv' }, [
+				E('div', { 'class': 'flclash-kv fls-kv-compact' }, [
 					kv(_('IPv4'), outbound.ip || '—',
-						caption ? E('small', { 'class': 'flclash-v', 'style': 'opacity:.7' }, caption) : ''),
+						regionText ? E('small', { 'class': 'fls-subval' }, regionText) : ''),
 					kv(_('IPv6'), outbound.ip6 || '—'),
 					kv(_('Quality'), (quality.type || quality.level)
 						? '%s · %s'.format(quality.type || '—', quality.level || '—') : '—'),
-					kv(_('ISP'), info.isp || '—'),
-					kv(_('CF 节点'), info.colo || '—')
+					kv(_('ISP'), ispText, '', ispText === '—' ? '' : ispText),
+					kv(_('CF colo'), info.colo || '—')
 				]),
 				traceDetails
 			]));
@@ -644,9 +658,11 @@ return view.extend({
 					return _('Not installed');
 				return '%s · %s'.format(fc.fmtBytes(f.size), f.mtime ? fc.fmtDate(f.mtime) : '—');
 			};
+			const coreName = versions.core || 'sing-box';
+			const rawVer = String((status && status.core_version) || versions.singbox || '—');
+			const verText = (rawVer === '—' || rawVer.indexOf(coreName) === 0) ? rawVer : (coreName + ' ' + rawVer);
 			dom.content(versionNode, E('div', { 'class': 'flclash-kv' }, [
-				kv(_('Core'), '%s %s'.format(versions.core || 'sing-box',
-					(status && status.core_version) || versions.singbox || '—'),
+				kv(_('Core'), verText,
 					versions.version_ok === false
 						? E('span', { 'class': 'label warning', 'style': 'margin-left:6px' },
 							_('Need >= %s').format(versions.min_singbox || '1.15.0-alpha13'))
@@ -671,14 +687,14 @@ return view.extend({
 			 * absent by design — not a fault. */
 			const idle = takeoverExpected ? null : _('Off');
 			const rows = [
-				[ _('kmod-nft-nat (REDIRECT)'), health.modules && health.modules.nft_nat ],
-				[ _('kmod-nft-tproxy (TPROXY)'), health.modules && health.modules.nft_tproxy ],
-				[ _('kmod-tun / /dev/net/tun'), health.tun_dev && health.modules && health.modules.tun ],
-				[ _('fw4 / nftables'), health.fw4 && health.nft ],
+				[ _('nft-nat module (REDIRECT)'), health.modules && health.modules.nft_nat ],
+				[ _('nft-tproxy module (TPROXY)'), health.modules && health.modules.nft_tproxy ],
+				[ _('TUN device'), health.tun_dev && health.modules && health.modules.tun ],
+				[ _('fw4 firewall'), health.fw4 && health.nft ],
 				[ _('IPv6 stack'), !health.ipv6_disabled ],
 				[ _('CA certificates'), health.ca ],
 				[ _('System clock synced'), health.clock_ok ],
-				[ _('dnsmasq present'), health.dnsmasq ],
+				[ _('dnsmasq service'), health.dnsmasq ],
 				[ _('Runtime on tmpfs'), health.tmpfs ],
 				[ _('FlClash nft table'), health.nft_table, _('Unavailable'), idle ],
 				[ _('DNS listener :1053'), health.dns_listener, _('Unavailable'), idle ]
@@ -686,7 +702,7 @@ return view.extend({
 			dom.content(healthNode, E('div', { 'class': 'flclash-health' }, rows.map((row) =>
 				E('div', { 'class': 'flclash-health-row' }, [
 					E('span', { 'class': 'flclash-health-label' }, row[0]),
-					chip(row[1], _('OK'), row[2] || _('Unavailable'), row[3])
+					chip(row[1], _('Pass'), row[2] || _('Unavailable'), row[3])
 				]))));
 		}
 
@@ -1157,7 +1173,10 @@ return view.extend({
 		let lastStatus = null, lastVersions = null;
 
 		function refreshStatus() {
-			if (testsInFlight || statusInFlight)
+			/* Do not block status/versions/health on connectivity tests: the
+			 * 11-site probe occupies one rpcd slot for several seconds and used
+			 * to leave cards stuck on "Collecting data..." on first open. */
+			if (statusInFlight)
 				return Promise.resolve();
 			statusInFlight = true;
 			return L.resolveDefault(fc.status(), {}).then((status) => {
@@ -1171,7 +1190,7 @@ return view.extend({
 		}
 
 		function refreshSlow() {
-			if (testsInFlight || slowInFlight)
+			if (slowInFlight)
 				return Promise.resolve();
 			slowInFlight = true;
 			return Promise.all([
@@ -1224,9 +1243,12 @@ return view.extend({
 		else
 			setTimeout(() => { if (!document.hidden) runTests(); }, 2500);
 
-		function block(title, body) {
-			return E('div', { 'class': 'cbi-section' }, [
-				E('h3', { 'style': 'margin-top:0' }, title),
+		function block(title, body, extraClass, headerExtra) {
+			return E('div', { 'class': 'cbi-section fls-card ' + (extraClass || '') }, [
+				E('div', { 'class': 'fls-card-head' }, [
+					E('h3', { 'class': 'fls-card-title' }, title),
+					headerExtra || ''
+				]),
 				body
 			]);
 		}
@@ -1238,6 +1260,7 @@ return view.extend({
 		const onLeave = () => controller.cleanup();
 		controller.cleanup = function () {
 			window.removeEventListener('hashchange', onLeave);
+			document.body.classList.remove('flclash-status-active');
 			if (logTimer)
 				clearInterval(logTimer);
 			logTimer = null;
@@ -1257,52 +1280,47 @@ return view.extend({
 		};
 		window.addEventListener('hashchange', onLeave);
 
-		return E('div', { 'class': 'cbi-map' }, [
+		const geoUpdateBtn = E('button', {
+			'class': 'btn cbi-button btn-sm',
+			'click': ui.createHandlerFn(controller, () =>
+				fc.run(fc.updateGeo, {}, 300000)
+					.then(() => fc.notifyOk(_('Geo rule sets updated.')))
+					.catch(fc.notifyError))
+		}, [ _('Update Geo/.srs') ]);
+
+		return E('div', { 'class': 'flclash-status' }, [
 			stylesheet(),
 			E('h2', {}, _('FlClash — Service Status')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Runtime state of the proxy core, the control API and the transparent takeover.')),
 
-			block(_('Service'), E('div', {}, [
-				E('div', { 'class': 'flclash-toolbar' }, [
-					svcBadges, E('span', { 'class': 'flclash-fill' }), svcButtons
+			E('div', { 'class': 'cbi-section fls-card fls-hero' }, [
+				E('div', { 'class': 'fls-hero-head' }, [
+					E('div', { 'class': 'fls-hero-title-wrap' }, [ svcDot, svcTitle ]),
+					svcUptime
 				]),
-			])),
-
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'class': 'flclash-toolbar' }, [
-					E('h3', { 'style': 'margin:0;flex:1 1 auto' }, _('Connectivity')),
-					testBtn
-				]),
-				connTable
+				svcBadges,
+				E('div', { 'class': 'fls-hero-actions' }, [ svcButtons ])
 			]),
 
-			block(_('Outbound'), E('div', {}, [ outboundNode ])),
-			block(_('Versions & updates'), E('div', {}, [
-				E('div', { 'class': 'flclash-toolbar' }, [
-					E('span', { 'class': 'flclash-fill' }),
-					E('div', { 'class': 'flclash-actions-inner' }, [
-						E('button', {
-							'class': 'btn cbi-button',
-							'click': ui.createHandlerFn(controller, () =>
-								fc.run(fc.updateGeo, {}, 300000)
-									.then(() => fc.notifyOk(_('Geo rule sets updated.')))
-									.catch(fc.notifyError))
-						}, [ _('Update Geo/.srs') ])
-					])
-				]),
-				versionNode
-			])),
-			block(_('Environment'), E('div', {}, [
+			E('div', { 'class': 'fls-grid-top' }, [
+				block(_('Network connectivity'), connTable, 'fls-conn-card', testBtn),
+				E('div', { 'class': 'fls-side-col' }, [
+					block(_('Outbound'), E('div', { 'class': 'fls-outbound' }, [ outboundNode ]), 'fls-outbound-card', outboundHeadTools),
+					block(_('Versions & updates'), E('div', {}, [ versionNode ]), 'fls-version-card', geoUpdateBtn)
+				])
+			]),
+
+			block(_('Environment health'), E('div', { 'class': 'fls-env-grid' }, [
 				healthNode,
-				E('div', { 'style': 'margin-top:12px' }, [ runtimeNode ])
-			])),
+				E('div', { 'class': 'fls-mem-box' }, [ runtimeNode ])
+			]), 'fls-env-card'),
 			block(_('Logs'), E('div', { 'class': 'flclash-log-panel' }, [
 				logMeta,
 				logTools,
 				logColumns,
 				logView
-			]))
+			]), 'fls-log-card')
 		]);
 	},
 

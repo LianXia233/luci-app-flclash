@@ -25,6 +25,7 @@ luci-app-flclash/
     flclash/compat.js            FLCLASH_UI_VERSION 与资源缓存戳注入
     view/flclash/*.js            四视图：client / profiles / advanced / status
   po/zh_Hans/flclash.po          中文翻译源（po/templates/flclash.pot 为模板）
+  tools/po2lmo.py                纯 Python 跨平台 .po → .lmo 编译器（与官方 po2lmo 格式和 lmo_canon_hash 一致）
   root/
     etc/config/flclash           7 个 UCI section：main / probe / proxy / dns / api / webui / update
     etc/init.d/flclash           procd 统一服务脚本（core / api / converge 三实例）
@@ -124,6 +125,10 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
   - **禁止包裹或移动 `.cbi-value` 的原生直接子节点**（`label.cbi-value-title` 与 `.cbi-value-field` 必须保持相邻兄弟），否则 Vantage `menu-vantage.js` 的 `.cbi-value > .cbi-value-title + .cbi-value-field > .cbi-value-description` 选择器失效、`ⓘ`（`.vt-help`）按钮不再生成。`markFormRows` 只添加 `flc-row` / `flc-switch-row` class，由 CSS grid 排布。
   - 开关行用 `.flc-switch-row > .cbi-value-field { display: contents !important }`；`.vt-help` 固定在标题列，开关 `label:empty` 热区横向仅外扩 2px，避免遮挡 `ⓘ` 点击。
   - 状态概览卡 `createServiceStrip` 只创建一次骨架，5 秒轮询调用 `update(s)` 改文本/class，不整体重建 DOM（防按钮闪烁）；`SectionValue` 外层容器去嵌套边框；底部 `.flc-bottom-spacer` + `body.flclash-client-active .cbi-page-actions` 紧凑单行保证末行不被 sticky 保存栏遮挡。
+- **订阅 / 高级 / 状态三视图响应式契约**：
+  - `profiles.js`（根 `.flclash-profiles`）：订阅以 `article.flp-card` 卡片列表呈现（头部行内 `.flp-card-actions` 按钮组 + `.flp-card-info` 三块信息），不再用宽表格。移动端卡片按钮行固定单行等高（`display: flex` + `flex: 1 1 0` + `height: 34px`），**不要用 `repeat(auto-fit, minmax(...))` 网格**——该网格在 flex 列容器内容易触发初始多行布局高度缓存残留，导致按钮下方出现大片空白。顶部当前订阅 `.flp-active-card` 只改本地选中项（`activeDirty`），点击应用才真正切订阅，轮询 `paintActive` 不得覆盖未提交选择；后端返回的 `N 小时前` 等中文相对时间需在 `updatedText` 转换为 `_()` 相对时间词条，避免英文界面混中文。
+  - `advanced.js`（根 `.flclash-client.flclash-advanced`，复用 `client.js` 的 `.flc-row` / `.flc-switch-row` / `.flc-group-head` 原语）：LuCI `form.TabbedSection` 的非激活页签与部分 `SectionValue` 在 `m.render()` resolve 之后才懒挂载或整体重建 `.cbi-value` 节点，因此 `markFormRows` 与 `insertGroupHeading` 必须是**幂等函数**（分组标题用 `data-flc-head-for` 判重并始终紧跟目标选项前），由 `MutationObserver`（防抖 60ms）+ 初始多次延时共同驱动，不能只跑一次。页签切换同步 `.fla-no-uci-bar`（混入配置 index 2、快照备份 index 4 隐藏 `.cbi-page-actions`）须在 `ul.cbi-tabmenu` 上用**捕获阶段** `click` 监听（LuCI 在 `<a>` 上阻断冒泡）并配合 `li` 的 `class` `MutationObserver`，离开视图时在 `cleanup` 中移除监听、断开 observer、清理定时器并关闭 `.fla-dns-panel` 自带轮询。多列数据表放进 `.fla-scroll-table`（`overflow-x: auto`）并在内部强制 `table` / `table-row` / `table-cell`（带 `!important`），否则 Vantage `≤900px` 的「tables become cards」规则会把表格拆成超长纵向卡片。
+  - `status.js`（根 `.flclash-status` + `body.flclash-status-active`）：采用紧凑 `.fls-card` 卡片骨架，卡头右侧工具按钮通过 `block(title, body, cls, headerExtra)` 放入头部。连通性行固定三列单行网格（站点名 + URL 省略号同行、右对齐 RTT、定宽状态胶囊），使左列高度与右侧「出口 + 版本与更新」列天然接近；体检 `.flclash-health` 必须显式 `display: grid`（基础样式未给 display），徽标固定宽度保证列内垂直对齐。长 ISP 等单行省略并挂 `title`，不要在 IPv4 下再重复显示一遍 `org`。**注意 `<details>` 陷阱**：作者样式 `.flclash-kv { display: grid }` 优先级高于浏览器默认 UA 的 `details:not([open])` 隐藏规则，必须显式补 `.flclash-status details:not([open]) > *:not(summary) { display: none !important; }`，否则折叠面板始终展开。SPA 离开页面的 body class 清理由视图 `cleanup` 负责，测试跳转须点真实菜单链接（LuCI 为 pathname 路由而非 hash 路由）。
 - **跨订阅选节点契约**：后端 `/proxies/select` 的 `group` 允许为空或过期（仅作提示），`resolve_selector` 在指定组不匹配时自动回退到包含目标节点的 selector；前端跨订阅选节点必须先 `applyProfile` 完成（等待 `taskId`）再 `selectProxy`。全局 `mixin.yaml` 的缺失出口规则只在 `apply_mixin_for_switch` 应用时剔除（不写回 mixin 文件），订阅自身规则仍严格校验。
 - **轮询渲染**：WebUI 的 DNS 引擎页轮询只更新变化字段，长列表（机场 DoH / 规则源）缓存渲染结果，避免整页闪烁与重复请求。
 
@@ -131,6 +136,11 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
 
 - LuCI 新增/修改英文文案需用 `_()` 包裹，并同步更新 `luci-app-flclash/po/zh_Hans/flclash.po`（模板在 `po/templates/flclash.pot`）。
 - 同一视图内保持语言风格一致：LuCI 视图统一用英文作 `msgid`、中文放 `msgstr`（避免中文 `msgid` 在英文界面原样显示中文）；`flclash.po` 变更后须同步重编并提交 `luci-app-flclash/root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo`（CI 在无 `po2lmo` 时会直接打包仓库内预编译的 `.lmo`）。改 `.lmo` 后需重启 `rpcd` 并清理 `/tmp/luci-indexcache.*`。
+- **`.lmo` 二进制与哈希硬约束**（Windows 主机无 SDK `po2lmo` 时直接用仓库内 `python3 tools/po2lmo.py po/zh_Hans/flclash.po root/usr/lib/lua/luci/i18n/flclash.zh-cn.lmo`，纯标准库跨平台脚本）：
+  - **文件格式没有文件头/魔数**：先是所有译文 UTF-8 字节流（从偏移 0 开始，每条按 4 字节 NUL 补齐），随后是按 `key_id` 升序排列的索引数组（每项 4 个**大端** `uint32`：`key_id, val_id, offset, length`），文件末尾再跟一个**大端** `uint32` 的索引起始偏移 `idx_offset`。普通非复数项 `val_id = 1`；`Plural-Forms` 项固定 `key_id = 0, val_id = 0`，内容是 `"Plural-Forms: "` 之后的那串文本（如 `nplurals=1; plural=0;`）。`key_id == val_hash`（译文与原文相同）的条目按官方 `po2lmo.c` 跳过。
+  - **哈希必须是精确版 `sfh_hash`**（`modules/luci-base/src/lib/lmo.c`）：`init = 字节长度`（不是 0）；`rem==3` 分支为 `hash += get16; hash ^= hash<<16; hash ^= (signed char)b[2] << 18; hash += hash>>11;`，`rem==1` 也是 `(signed char)` 有符号扩展；随后 6 步 avalanche。自写哈希漏掉 `<< 18` 或漏 `+ hash>>11` 会让所有 `len % 4 == 3` 的词条全部哈希错位、界面成片显示英文。
+  - 运行时 `lmo_translate` 用 `lmo_canon_hash`（先把连续 ASCII 空白折叠成单个空格并去首尾空白，再对结果字节流做 `sfh_hash(res, len)`）查表，因此 `tools/po2lmo.py` 直接用 `lmo_canon_hash` 写入 `key_id`，确保与设备运行时查找一致。
+- **跨插件 `.lmo` 共目录合并冲突**：LuCI 把 `/usr/lib/lua/luci/i18n/` 下所有已装插件的 `.lmo` 合并进同一个 catalog，通用短词可能被其他插件抢译（例如 `Connectivity` 会被 easytier/homeproxy 译成 `通断`）。卡片标题、表头等 UI 文案尽量用带上下文的特定英文 msgid（如 `Network connectivity`、`Environment health`、`Connection result`），不要复用 `Connectivity` / `Environment` 这类极易冲突的单词。改完可在设备上用 `ucode` 的 `luci.core.translate` 批量校验目标 msgid 的中文返回，再到浏览器里看真实页面。
 
 ## 8. 真机验证
 

@@ -15,20 +15,57 @@
 'require flclash.compat';
 'require flclash as fc';
 
+/* Tag option rows with classes only — never wrap or move `label + field`,
+ * because Vantage attaches its `.vt-help` buttons via the adjacent sibling
+ * selector `.cbi-value > .cbi-value-title + .cbi-value-field`. */
+function markFormRows(root) {
+	if (!root)
+		return;
+	for (const cv of root.querySelectorAll('.cbi-value')) {
+		if (!cv.querySelector(':scope > .cbi-value-title'))
+			continue;
+		cv.classList.add('flc-row');
+		const isFlag = cv.getAttribute('data-widget') === 'CBI.FlagValue' ||
+			!!cv.querySelector(':scope > .cbi-value-field > .cbi-checkbox');
+		if (isFlag)
+			cv.classList.add('flc-switch-row');
+	}
+}
+
+function insertGroupHeading(targetEl, text, key) {
+	if (!targetEl || !targetEl.parentNode)
+		return;
+	const tag = key || targetEl.id || text;
+	let head = targetEl.parentNode.querySelector(
+		':scope > .flc-group-head[data-flc-head-for="' + tag + '"]');
+	if (!head) {
+		head = E('div', { 'class': 'flc-group-head', 'data-flc-head-for': tag }, [
+			E('span', { 'class': 'flc-group-bar' }),
+			E('span', { 'class': 'flc-group-title' }, text)
+		]);
+	} else {
+		const titleEl = head.querySelector('.flc-group-title');
+		if (titleEl && titleEl.textContent !== text)
+			dom.content(titleEl, text);
+	}
+	if (targetEl.previousElementSibling !== head)
+		targetEl.parentNode.insertBefore(head, targetEl);
+}
+
 /* ------------------------------------------------------- DNS engine panel */
 
 function renderDnsEnginePanel() {
 	const self = this;
-	const container = E('div', { 'class': 'cbi-section' });
-	const status = E('div', { 'class': 'cbi-section-descr' });
+	const container = E('div', { 'class': 'fla-dns-panel' });
+	const status = E('div', { 'class': 'fla-dns-status' });
 	const sourceBox = E('div', {});
 	const queryBox = E('div', {});
 	const search = E('input', {
-		'class': 'cbi-input-text', 'type': 'search',
-		'placeholder': _('Filter domain / client / upstream'), 'style': 'min-width:18em'
+		'class': 'cbi-input-text fla-dns-search', 'type': 'search',
+		'placeholder': _('Filter domain / client / upstream')
 	});
-	const name = E('input', { 'class': 'cbi-input-text', 'placeholder': 'example.com', 'style': 'width:14em' });
-	const type = E('select', { 'class': 'cbi-input-select' });
+	const name = E('input', { 'class': 'cbi-input-text fla-resolve-name', 'placeholder': 'example.com' });
+	const type = E('select', { 'class': 'cbi-input-select fla-resolve-type', 'aria-label': _('Type') });
 	for (const item of [ 'A', 'AAAA', 'CNAME', 'TXT', 'MX', 'NS', 'SRV', 'HTTPS' ])
 		type.appendChild(E('option', { 'value': item }, item));
 
@@ -37,11 +74,11 @@ function renderDnsEnginePanel() {
 		'style': 'padding:1px 6px;font-size:90%'
 	}, value);
 
-	const table = (headers, rows) => {
+	const table = (headers, rows, extraClass) => {
 		if (!rows.length)
-			return E('div', { 'class': 'cbi-section-descr flclash-empty' }, _('No data yet.'));
-		return E('div', { 'class': 'flclash-table-wrap' }, [
-			E('table', { 'class': 'table flclash-table' }, [
+			return E('div', { 'class': 'flclash-empty fla-empty-box' }, _('No data yet.'));
+		return E('div', { 'class': 'flclash-table-wrap fla-scroll-table ' + (extraClass || '') }, [
+			E('table', { 'class': 'table flclash-table fla-data-table' }, [
 				E('tr', { 'class': 'tr table-titles' }, headers.map((h) => E('th', { 'class': 'th' }, h))),
 				...rows.map((cells) => E('tr', { 'class': 'tr' },
 					cells.map((cell) => E('td', { 'class': 'td' }, cell))))
@@ -74,7 +111,7 @@ function renderDnsEnginePanel() {
 			urls.map((url) => E('code', { 'class': 'flclash-psn-url' }, url)))
 	]);
 
-	const resolveOut = E('span', { 'class': 'cbi-section-descr', 'style': 'margin-left:4px' });
+	const resolveOut = E('div', { 'class': 'fla-resolve-out', 'aria-live': 'polite' });
 
 	const fmtTime = (unix) => {
 		try { return new Date((unix || 0) * 1000).toLocaleTimeString(); }
@@ -86,6 +123,7 @@ function renderDnsEnginePanel() {
 		return refresh();
 	}).catch(fc.notifyError);
 
+	let statusSig = null, sourceSig = null, querySig = null;
 	const refresh = () => {
 		const filter = String(search.value || '').trim();
 		return Promise.all([
@@ -101,98 +139,144 @@ function renderDnsEnginePanel() {
 
 			const ap = cfg.airport_proxy_dns || [];
 			const def = cfg.proxy_dns || [];
-			const psnBlock = ap.length
-				? endpointBlock(ap, _('机场下发 proxy-server-nameserver'),
-					_('直连隔离 · 仅解析当前机场节点域名 · %d 个').format(ap.length), 'success')
-				: (def.length
-					? endpointBlock(def, _('默认 proxy-server-nameserver'),
-						_('机场未下发 · 默认设置 · %d 个').format(def.length), '')
-					: E('div', { 'class': 'flclash-psn is-empty' }, [
-						E('span', { 'class': 'flclash-k' }, 'proxy-server-nameserver'),
-						E('span', { 'class': 'flclash-psn-empty' }, _('未指定（跟随国内 DNS 直连解析）'))
-					]));
+			const sig = JSON.stringify([ data.running, data.listen, data.core, cfg.mode, cfg.foreign_via,
+				cache.entries, cache.capacity, hitRate, data.learned, audit.total, audit.domestic,
+				audit.foreign, audit.blocked, audit.failed, ruleCounts, ap, def,
+				data.last_error, data.rule_update && data.rule_update.error ]);
+			if (sig !== statusSig) {
+				statusSig = sig;
+				const psnBlock = ap.length
+					? endpointBlock(ap, _('Airport proxy-server-nameserver'),
+						_('Direct-isolated, resolves current profile nodes only (%d)').format(ap.length), 'success')
+					: (def.length
+						? endpointBlock(def, _('Default proxy-server-nameserver'),
+							_('Airport DNS not set, using defaults (%d)').format(def.length), '')
+						: E('div', { 'class': 'flclash-psn is-empty' }, [
+							E('span', { 'class': 'flclash-k' }, 'proxy-server-nameserver'),
+							E('span', { 'class': 'flclash-psn-empty' }, _('Not set (using domestic DNS directly)'))
+						]));
 
-			dom.content(status, [
-				E('div', { 'class': 'flclash-kv flclash-dns-stats' }, [
-					kvItem(_('Status'), data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative')),
-					kvItem(_('Listen'), E('code', {}, data.listen || '—')),
-					kvItem(_('Core'), E('code', {}, data.core || '—')),
-					kvItem(_('Split mode'), '%s · %s'.format(cfg.mode || '—', cfg.foreign_via || '—')),
-					kvItem(_('Cache'), '%d / %d (%s%%)'.format(cache.entries || 0, cache.capacity || 0, hitRate)),
-					kvItem(_('Learned'), String(data.learned || 0)),
-					kvItem(_('Queries'), '%d (%s %d · %s %d · %s %d · %s %d)'.format(
-						audit.total || 0, _('Direct'), audit.domestic || 0,
-						_('Proxy'), audit.foreign || 0, _('Blocked'), audit.blocked || 0,
-						_('Failed'), audit.failed || 0), 'flclash-kv-wide'),
-					kvItem(_('Rules'), '%s %d · %s %d · %s %d · %s %d · CN %d'.format(
-						_('domestic'), ruleCounts.domestic || 0,
-						_('foreign'), ruleCounts.foreign || 0,
-						_('block'), ruleCounts.block || 0,
-						_('adblock'), ruleCounts.adblock || 0,
-						ruleCounts.cn_ips || 0), 'flclash-kv-full')
-				]),
-				psnBlock,
-				notice(data.last_error, 'warning'),
-				notice(data.rule_update && data.rule_update.error, 'warning')
-			]);
+				dom.content(status, [
+					E('div', { 'class': 'flclash-kv flclash-dns-stats' }, [
+						kvItem(_('Status'), data.running ? chip(_('Running'), 'positive') : chip(_('Stopped'), 'negative')),
+						kvItem(_('Listen'), E('code', {}, data.listen || '—')),
+						kvItem(_('Core'), E('code', {}, data.core || '—')),
+						kvItem(_('Split mode'), '%s · %s'.format(cfg.mode || '—', cfg.foreign_via || '—')),
+						kvItem(_('Cache'), '%d / %d (%s%%)'.format(cache.entries || 0, cache.capacity || 0, hitRate)),
+						kvItem(_('Learned'), String(data.learned || 0)),
+						kvItem(_('Queries'), '%d (%s %d · %s %d · %s %d · %s %d)'.format(
+							audit.total || 0, _('Direct'), audit.domestic || 0,
+							_('Proxy'), audit.foreign || 0, _('Blocked'), audit.blocked || 0,
+							_('Failed'), audit.failed || 0), 'flclash-kv-wide'),
+						kvItem(_('Rules'), '%s %d · %s %d · %s %d · %s %d · CN %d'.format(
+							_('Direct'), ruleCounts.domestic || 0,
+							_('Proxy'), ruleCounts.foreign || 0,
+							_('Blocked'), ruleCounts.block || 0,
+							_('Adblock'), ruleCounts.adblock || 0,
+							ruleCounts.cn_ips || 0), 'flclash-kv-full')
+					]),
+					psnBlock,
+					notice(data.last_error, 'warning'),
+					notice(data.rule_update && data.rule_update.error, 'warning')
+				]);
+			}
 
 			const upstreams = [].concat(data.domestic || [], data.foreign || []);
-			dom.content(sourceBox, [
-				E('h3', {}, _('Upstreams')),
-				table(
-					[ _('Tag'), _('Address'), _('Avg'), _('OK'), _('Fail'), _('Last error') ],
-					upstreams.map((up) => [
-						up.tag || '—',
-						E('code', {}, up.addr || '—'),
-						(up.avg_ms || 0) + ' ms',
-						String(up.success || 0),
-						String(up.failure || 0),
-						up.last_error || '—'
-					])
-				),
-				E('h3', {}, _('Rule sources')),
-				table(
-					[ _('Category'), _('URL'), _('Rules'), _('Updated'), _('Error') ],
-					(data.sources || []).map((source) => [
-						source.category || '—',
-						E('code', { 'style': 'word-break:break-all' }, source.url || '—'),
-						String(source.rules || 0),
-						source.updated ? fmtTime(source.updated) : '—',
-						source.error || '—'
-					])
-				)
-			]);
+			const srcSig = JSON.stringify([upstreams, data.sources || []]);
+			if (srcSig !== sourceSig) {
+				sourceSig = srcSig;
+				dom.content(sourceBox, [
+					E('div', { 'class': 'fla-subhead' }, E('h3', {}, _('Upstreams'))),
+					table(
+						[ _('Tag'), _('Address'), _('Avg'), _('Success'), _('Fail'), _('Last error') ],
+						upstreams.map((up) => [
+							up.tag || '—',
+							E('code', {}, up.addr || '—'),
+							(up.avg_ms || 0) + ' ms',
+							String(up.success || 0),
+							String(up.failure || 0),
+							up.last_error || '—'
+						]),
+						'fla-upstream-table'
+					),
+					E('div', { 'class': 'fla-subhead' }, E('h3', {}, _('Rule sources'))),
+					table(
+						[ _('Category'), _('URL'), _('Rules'), _('Updated'), _('Error') ],
+						(data.sources || []).map((source) => [
+							source.category || '—',
+							E('code', {}, source.url || '—'),
+							String(source.rules || 0),
+							source.updated ? fmtTime(source.updated) : '—',
+							source.error || '—'
+						]),
+						'fla-source-table'
+					)
+				]);
+			}
 
 			const list = (queries && queries.queries) || [];
-			dom.content(queryBox, [
-				E('h3', {}, _('Recent queries')),
-				table(
-					[ _('Time'), _('Client'), _('Domain'), _('Type'), _('Path'), _('Rule'), _('Upstream'), _('ms'), _('Answer') ],
-					list.map((row) => [
-						fmtTime(row.ts),
-						row.client || '—',
-						row.domain || '—',
-						row.qtype || '—',
-						row.group || '—',
-						row.rule || '—',
-						row.upstream ? E('code', {}, row.upstream) : '—',
-						String(row.latency_ms || 0),
-						(row.answers || []).join(', ') || (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'))
-					])
-				)
-			]);
+			const qSig = JSON.stringify(list);
+			if (qSig !== querySig) {
+				querySig = qSig;
+				dom.content(queryBox, [
+					E('div', { 'class': 'fla-subhead' }, E('h3', {}, _('Recent queries'))),
+					table(
+						[ _('Time'), _('Client'), _('Domain'), _('Type'), _('Path'), _('Rule'), _('Upstream'), _('ms'), _('Answer') ],
+						list.map((row) => [
+							fmtTime(row.ts),
+							row.client || '—',
+							row.domain || '—',
+							row.qtype || '—',
+							row.group || '—',
+							row.rule || '—',
+							row.upstream ? E('code', {}, row.upstream) : '—',
+							String(row.latency_ms || 0),
+							(row.answers || []).join(', ') || (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'))
+						]),
+						'fla-query-table fla-bounded-table'
+					)
+				]);
+			}
 		}).catch((error) => {
 			dom.content(status, notice(error && error.message ? error.message : String(error), 'error'));
 		});
 	};
 
+	const resolveBtn = E('button', {
+		'type': 'button', 'class': 'btn cbi-button cbi-button-action fla-resolve-btn',
+		'click': ui.createHandlerFn(self, () => {
+			const host = String(name.value || '').trim();
+			if (!host)
+				return;
+			dom.content(resolveOut, _('Resolving…'));
+			fc.run(fc.resolveDnsEngine, { name: host, type: type.value }).then((result) => {
+				const answer = (result && result.answers && result.answers.length)
+					? result.answers.join(', ')
+					: ((result && result.rcode === 3) ? 'NXDOMAIN' : _('No answer'));
+				const summary = '%s %s → %s · %s · %s · %d ms'.format(
+					host, type.value, answer,
+					(result && result.group) || '—',
+					(result && result.upstream) || '—',
+					(result && result.elapsed_ms) || 0);
+				dom.content(resolveOut, summary);
+			}).catch((err) => {
+				dom.content(resolveOut, '');
+				fc.notifyError(err);
+			});
+		})
+	}, _('Resolve'));
+
 	dom.content(container, [
-		E('div', { 'class': 'cbi-section-descr' },
+		E('div', { 'class': 'flc-group-head fla-panel-top-head' }, [
+			E('span', { 'class': 'flc-group-bar' }),
+			E('span', { 'class': 'flc-group-title' }, _('DNS engine status'))
+		]),
+		E('div', { 'class': 'fla-panel-descr' },
 			_('The native Rust/Tokio engine answers every DNS query of this plugin: split, cache, rules, ad blocking, ECS and failover. Changes apply within ~2 seconds; no service restart is needed.')),
 		status,
-		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:8px' }, [
+		E('div', { 'class': 'fla-dns-toolbar' }, [
 			search,
-			E('div', { 'class': 'flclash-actions-inner' }, [
+			E('div', { 'class': 'fla-btn-group' }, [
 				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.createHandlerFn(self, refresh) }, _('Refresh')),
 				E('button', {
 					'type': 'button', 'class': 'btn cbi-button cbi-button-negative',
@@ -208,40 +292,34 @@ function renderDnsEnginePanel() {
 				}, _('Update rules'))
 			])
 		]),
-		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:4px' }, [
-			E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0' }, _('Resolve now')),
+		E('div', { 'class': 'fla-resolve-bar' }, [
+			E('span', { 'class': 'fla-resolve-label' }, _('Resolve now')),
 			name,
 			type,
-			E('button', {
-				'type': 'button', 'class': 'btn cbi-button cbi-button-action',
-				'click': ui.createHandlerFn(self, () => {
-					const host = String(name.value || '').trim();
-					if (!host)
-						return;
-					fc.run(fc.resolveDnsEngine, { name: host, type: type.value }).then((result) => {
-						const answer = (result && result.answers && result.answers.length)
-							? result.answers.join(', ')
-							: ((result && result.rcode === 3) ? 'NXDOMAIN' : _('No answer'));
-						const summary = '%s %s → %s · %s · %s · %d ms'.format(
-							host, type.value, answer,
-							(result && result.group) || '—',
-							(result && result.upstream) || '—',
-							(result && result.elapsed_ms) || 0);
-						dom.content(resolveOut, summary);
-					}).catch(fc.notifyError);
-				})
-			}, _('Resolve')),
-			resolveOut
+			resolveBtn
 		]),
+		resolveOut,
 		sourceBox,
 		queryBox
 	]);
 
-	let timer = null;
-	const start = () => { timer = window.setTimeout(() => { refresh().finally(start); }, 5000); };
-	refresh().finally(start);
-	this.rendered = this.rendered || {};
-	this.rendered.dnsEngine = () => {
+	let timer = null, disposed = false;
+	const tick = () => {
+		if (disposed)
+			return;
+		/* Poll only while the DNS tab is actually visible on screen. */
+		const ready = container.getClientRects().length > 0 && !document.hidden
+			? refresh() : Promise.resolve();
+		ready.finally(() => {
+			if (!disposed)
+				timer = window.setTimeout(tick, 5000);
+		});
+	};
+	timer = window.setTimeout(tick, 1500);
+	refresh();
+	container._refreshDns = refresh;
+	container._dispose = () => {
+		disposed = true;
 		if (timer)
 			window.clearTimeout(timer);
 		timer = null;
@@ -254,17 +332,18 @@ function renderDnsEnginePanel() {
 
 function renderMixinPanel() {
 	const area = E('textarea', {
-		'class': 'cbi-input-textarea flclash-mono',
-		'rows': 14,
-		'placeholder': '# 例：\ndns:\n  enhanced-mode: fake-ip\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT',
-		'style': 'width:100%;max-height:45vh;resize:vertical'
+		'class': 'cbi-input-textarea flclash-mono fla-code-area',
+		'rows': 16,
+		'placeholder': '# Example:\ndns:\n  enhanced-mode: fake-ip\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT'
 	});
-	const badge = E('span', { 'class': 'label' });
-	const result = E('div', { 'class': 'cbi-section-descr' });
+	const badge = E('span', { 'class': 'label success fla-mixin-badge' });
+	const result = E('div', { 'class': 'fla-validate-result' });
 	const state = { saved: '' };
 
 	function paintBadge() {
-		dom.content(badge, area.value === state.saved ? _('Saved') : _('Unsaved changes'));
+		const dirty = area.value !== state.saved;
+		dom.content(badge, dirty ? _('Unsaved changes') : _('Saved'));
+		badge.className = 'label fla-mixin-badge ' + (dirty ? 'warning' : 'success');
 	}
 
 	area.addEventListener('input', paintBadge);
@@ -275,39 +354,43 @@ function renderMixinPanel() {
 		paintBadge();
 	});
 
-	return E('div', { 'class': 'cbi-map' }, [
-		E('div', { 'class': 'cbi-section-descr' },
+	return E('div', { 'class': 'fla-panel' }, [
+		E('div', { 'class': 'fla-panel-descr' },
 			_('mixin.yaml is deep-merged into every applied profile (maps merge, rules are prepended, null deletes a key). It takes effect on the next profile apply/update.')),
-		E('div', { 'class': 'flclash-toolbar' }, [ badge, E('span', { 'class': 'flclash-fill' }), result ]),
+		E('div', { 'class': 'fla-mixin-bar' }, [
+			badge,
+			E('div', { 'class': 'fla-btn-group' }, [
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(this, () => {
+						fc.validateConfig({ text: area.value }).then((res) => {
+							const base = (res && res.base) || {}, merged = (res && res.merged) || {};
+							result.className = 'fla-validate-result' + ((base.ok && merged.ok) ? ' is-ok' : ' is-error');
+							dom.content(result, E('div', {}, [
+								E('strong', {}, _('Base: %s, merged: %s').format(
+									base.ok ? _('OK') : _('failed'), merged.ok ? _('OK') : _('failed'))),
+								(base.errors || []).map((e) => E('div', {}, e)),
+								(merged.errors || []).map((e) => E('div', {}, e))
+							]));
+						}).catch(fc.notifyError);
+					})
+				}, [ _('Validate') ]),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': ui.createHandlerFn(this, () => {
+						fc.run(fc.saveMixin, { text: area.value }).then(() => {
+							state.saved = area.value;
+							paintBadge();
+							fc.notifyOk(_('Mixin saved.'));
+						}).catch(fc.notifyError);
+					})
+				}, [ _('Save mixin') ])
+			])
+		]),
 		area,
-		E('div', { 'class': 'flclash-toolbar', 'style': 'margin-top:10px;justify-content:flex-end' }, [
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button',
-				'click': ui.createHandlerFn(this, () => {
-					fc.validateConfig({ text: area.value }).then((res) => {
-						const base = (res && res.base) || {}, merged = (res && res.merged) || {};
-						dom.content(result, E('div', {}, [
-							E('strong', {}, _('Base: %s, merged: %s').format(
-								base.ok ? _('OK') : _('failed'), merged.ok ? _('OK') : _('failed'))),
-							(base.errors || []).map((e) => E('div', {}, e)),
-							(merged.errors || []).map((e) => E('div', {}, e))
-						]));
-					}).catch(fc.notifyError);
-				})
-			}, [ _('Validate') ]),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive',
-				'click': ui.createHandlerFn(this, () => {
-					fc.run(fc.saveMixin, { text: area.value }).then(() => {
-						state.saved = area.value;
-						paintBadge();
-						fc.notifyOk(_('Mixin saved.'));
-					}).catch(fc.notifyError);
-				})
-			}, [ _('Save mixin') ])
-		])
+		result
 	]);
 }
 
@@ -316,7 +399,7 @@ function renderMixinPanel() {
 function renderRulesPanel() {
 	const controller = this;
 	const geoBody = E('tbody');
-	const geoTable = E('table', { 'class': 'table flclash-table flclash-geo-table' }, [
+	const geoTable = E('table', { 'class': 'table flclash-table flclash-geo-table fla-data-table' }, [
 		E('tr', { 'class': 'tr table-titles' }, [
 			E('th', { 'class': 'th' }, _('Geo Rule-Set')),
 			E('th', { 'class': 'th flclash-col-status' }, _('Status')),
@@ -325,10 +408,10 @@ function renderRulesPanel() {
 		]),
 		geoBody
 	]);
-	const geoStateLabel = E('span', { 'class': 'cbi-section-descr' }, '—');
+	const geoStateLabel = E('span', { 'class': 'fla-substate' }, '—');
 
 	const rulesBody = E('tbody');
-	const search = E('input', { 'class': 'cbi-input-text', 'placeholder': _('Filter rules'), 'style': 'min-width:14rem' });
+	const search = E('input', { 'class': 'cbi-input-text fla-rule-search', 'placeholder': _('Filter rules') });
 
 	function paintGeo(geo) {
 		const files = (geo && geo.files) || [];
@@ -401,43 +484,45 @@ function renderRulesPanel() {
 
 	refresh();
 
-	return E('div', { 'class': 'cbi-map' }, [
-		E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'class': 'flclash-toolbar' }, [
-				E('h3', { 'style': 'margin:0' }, _('GeoIP / GeoSite (.srs)')),
-				geoStateLabel,
-				E('span', { 'class': 'flclash-fill' }),
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.updateDnsEngineRules, {}, 120000)
-							.then(() => fc.notifyOk(_('DNS rule update started.')))
-							.catch(fc.notifyError))
-				}, [ _('Update DNS rules') ]),
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(controller, () =>
-						fc.run(fc.updateGeo, {}, 300000)
-							.then(() => { fc.notifyOk(_('Geo rule sets updated.')); return refresh(); })
-							.catch(fc.notifyError))
-				}, [ _('Update Geo/.srs') ])
+	return E('div', { 'class': 'fla-panel fla-rules-panel' }, [
+		E('div', { 'class': 'fla-subcard' }, [
+			E('div', { 'class': 'fla-subcard-head' }, [
+				E('div', { 'class': 'fla-subcard-title' }, [
+					E('h3', {}, _('GeoIP / GeoSite (.srs)')),
+					geoStateLabel
+				]),
+				E('div', { 'class': 'fla-btn-group' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button',
+						'click': ui.createHandlerFn(controller, () =>
+							fc.run(fc.updateDnsEngineRules, {}, 120000)
+								.then(() => fc.notifyOk(_('DNS rule update started.')))
+								.catch(fc.notifyError))
+					}, [ _('Update DNS rules') ]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-action',
+						'click': ui.createHandlerFn(controller, () =>
+							fc.run(fc.updateGeo, {}, 300000)
+								.then(() => { fc.notifyOk(_('Geo rule sets updated.')); return refresh(); })
+								.catch(fc.notifyError))
+					}, [ _('Update Geo/.srs') ])
+				])
 			]),
-			E('div', { 'class': 'flclash-table-wrap' }, [ geoTable ])
+			E('div', { 'class': 'flclash-table-wrap fla-scroll-table fla-table-compact' }, [ geoTable ])
 		]),
-		E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'class': 'flclash-toolbar' }, [
-				E('h3', { 'style': 'margin:0' }, _('Rules')),
-				E('span', { 'class': 'flclash-fill' }),
+		E('div', { 'class': 'fla-subcard' }, [
+			E('div', { 'class': 'fla-subcard-head fla-rules-head' }, [
+				E('div', { 'class': 'fla-subcard-title' }, E('h3', {}, _('Rules'))),
 				search
 			]),
-			E('div', { 'class': 'flclash-table-wrap' }, [
-				E('table', { 'class': 'table flclash-table' }, [
+			E('div', { 'class': 'flclash-table-wrap fla-scroll-table fla-bounded-table fla-rule-table' }, [
+				E('table', { 'class': 'table flclash-table fla-data-table' }, [
 					E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th flclash-col-narrow' }, _('Type')),
+						E('th', { 'class': 'th' }, _('Type')),
 						E('th', { 'class': 'th' }, _('Rule')),
-						E('th', { 'class': 'th flclash-col-mid' }, _('Outbound'))
+						E('th', { 'class': 'th' }, _('Outbound'))
 					]),
 					rulesBody
 				])
@@ -547,34 +632,37 @@ function renderBackupPanel() {
 
 	refresh();
 
-	return E('div', { 'class': 'cbi-map' }, [
+	return E('div', { 'class': 'fla-panel' }, [
 		fileInput,
-		E('div', { 'class': 'flclash-toolbar' }, [
-			E('h3', { 'style': 'margin:0' }, _('Snapshots')),
-			E('span', { 'class': 'flclash-fill' }),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-action',
-				'click': ui.createHandlerFn(controller, () =>
-					fc.run(fc.createSnapshot, { label: 'manual' }, 120000).then(refresh).catch(fc.notifyError))
-			}, [ _('Create snapshot') ]),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button',
-				'click': ui.createHandlerFn(controller, () => fileInput.click())
-			}, [ _('Upload & restore') ]),
-			E('button', { 'type': 'button',
-				'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
-		]),
-		E('div', { 'class': 'flclash-table-wrap', 'style': 'margin-top:10px' }, [
-			E('table', { 'class': 'table flclash-table' }, [
-				E('tr', { 'class': 'tr table-titles' }, [
-					E('th', { 'class': 'th' }, _('Name')),
-					E('th', { 'class': 'th flclash-col-narrow' }, _('Size')),
-					E('th', { 'class': 'th flclash-col-mid' }, _('Created')),
-					E('th', { 'class': 'th flclash-actions' }, '')
-				]),
-				body
+		E('div', { 'class': 'fla-subcard' }, [
+			E('div', { 'class': 'fla-subcard-head' }, [
+				E('div', { 'class': 'fla-subcard-title' }, E('h3', {}, _('Snapshots'))),
+				E('div', { 'class': 'fla-btn-group' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-action',
+						'click': ui.createHandlerFn(controller, () =>
+							fc.run(fc.createSnapshot, { label: 'manual' }, 120000).then(refresh).catch(fc.notifyError))
+					}, [ _('Create snapshot') ]),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button',
+						'click': ui.createHandlerFn(controller, () => fileInput.click())
+					}, [ _('Upload & restore') ]),
+					E('button', { 'type': 'button',
+						'class': 'btn cbi-button', 'click': ui.createHandlerFn(controller, refresh) }, [ _('Refresh') ])
+				])
+			]),
+			E('div', { 'class': 'flclash-table-wrap fla-scroll-table fla-table-compact fla-snap-table' }, [
+				E('table', { 'class': 'table flclash-table fla-data-table' }, [
+					E('tr', { 'class': 'tr table-titles' }, [
+						E('th', { 'class': 'th' }, _('Name')),
+						E('th', { 'class': 'th' }, _('Size')),
+						E('th', { 'class': 'th' }, _('Created')),
+						E('th', { 'class': 'th flclash-actions' }, _('Actions'))
+					]),
+					body
+				])
 			])
 		])
 	]);
@@ -714,29 +802,29 @@ return view.extend({
 		const paintPresetPreview = (preset) => {
 			const lines = [];
 			if (preset === 'loyalsoldier' || preset === 'full' || preset === 'plus') {
-				lines.push(_('当前预设生效 — 国内：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'));
-				lines.push(_('当前预设生效 — 国外：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'));
+				lines.push(_('Preset active — domestic: %s').format('https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/direct.txt'));
+				lines.push(_('Preset active — foreign: %s').format('https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/proxy.txt'));
 			}
 			if (preset === 'plus') {
-				lines.push(_('当前预设生效 — 国内扩展：https://raw.githubusercontent.com/NSZA156/surge-geox-rules/release/geo/geosite/cn.conf'));
+				lines.push(_('Preset active — domestic extra: %s').format('https://raw.githubusercontent.com/NSZA156/surge-geox-rules/release/geo/geosite/cn.conf'));
 			}
 			if (preset === 'full' || preset === 'plus') {
-				lines.push(_('预设拦截源（需开启上方“启用广告屏蔽”才生效）：https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
+				lines.push(_('Preset block source (requires ad blocking above): %s').format('https://raw.githubusercontent.com/Loyalsoldier/surge-rules/release/reject.txt'));
 			}
 			if (!lines.length) {
-				lines.push(_('当前未启用预设，仅使用下方手动填写的规则源。'));
+				lines.push(_('No preset enabled; only manual rule sources below are used.'));
 			}
-			dom.content(presetPreview, lines.map((l) => E('div', {}, l)));
+			dom.content(presetPreview, lines.map((l) => E('div', { 'class': 'fla-preset-line' }, l)));
 		};
 		paintPresetPreview(uci.get('flclash', 'dns', 'rule_preset') || 'loyalsoldier');
 		so.onchange = function (ev, section_id, value) {
 			paintPresetPreview(value);
 		};
 
-		so = ss.option(form.DummyValue, '_preset_preview', _('当前预设规则回显'));
+		so = ss.option(form.DummyValue, '_preset_preview', _('Active preset sources'));
 		so.render = function () {
 			return E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title' }, _('当前预设规则回显')),
+				E('label', { 'class': 'cbi-value-title' }, _('Active preset sources')),
 				E('div', { 'class': 'cbi-value-field' }, [ presetPreview ])
 			]);
 		};
@@ -800,9 +888,97 @@ return view.extend({
 		o = s.taboption('backup', form.DummyValue, '_backup');
 		o.render = L.bind(renderBackupPanel, this);
 
-		return m.render().then((node) => E('div', {}, [
-			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
-			node
-		]));
+		return m.render().then((node) => {
+			document.body.classList.add('flclash-advanced-active');
+
+			/* Idempotent: LuCI mounts hidden tab sections asynchronously and
+			 * can re-create .cbi-value nodes on data load. */
+			const enhanceForm = () => {
+				markFormRows(node);
+				insertGroupHeading(node.querySelector('#cbi-flclash-main-mem_limit'), _('Runtime memory'), 'main-mem');
+				insertGroupHeading(node.querySelector('#cbi-flclash-main-_runtime_proxy'), _('Core ports & routing'), 'main-proxy');
+				insertGroupHeading(node.querySelector('#cbi-flclash-dns-engine_mode'), _('Split & upstream'), 'dns-mode');
+				insertGroupHeading(node.querySelector('#cbi-flclash-dns-cache_size'), _('Cache & performance'), 'dns-cache');
+				insertGroupHeading(node.querySelector('#cbi-flclash-dns-block_qtypes'), _('Query filtering & ad blocking'), 'dns-filter');
+				insertGroupHeading(node.querySelector('#cbi-flclash-dns-rule_preset'), _('Rule presets & sources'), 'dns-preset');
+				insertGroupHeading(node.querySelector('#cbi-flclash-main-_geo_update_cfg'), _('Geo auto-update'), 'main-geo');
+			};
+			enhanceForm();
+			const timers = [ 120, 400, 1200 ].map((ms) => window.setTimeout(enhanceForm, ms));
+
+			let formTimer = null;
+			const formObserver = new MutationObserver(() => {
+				if (formTimer)
+					window.clearTimeout(formTimer);
+				formTimer = window.setTimeout(enhanceForm, 60);
+			});
+			formObserver.observe(node, { childList: true, subtree: true });
+
+			/* Mixin and Snapshots are immediate-action API panels with no UCI
+			 * options: hide LuCI's sticky UCI Save bar there so it neither
+			 * confuses users nor covers table content. */
+			const menu = node.querySelector('.cbi-tabmenu');
+			let lastActiveIdx = -1;
+			const syncTabChrome = () => {
+				enhanceForm();
+				if (!menu)
+					return;
+				const items = Array.from(menu.children);
+				const activeIdx = items.findIndex((li) =>
+					li.classList.contains('cbi-tab') && !li.classList.contains('cbi-tab-disabled'));
+				const noUci = activeIdx === 2 || activeIdx === 4;
+				document.body.classList.toggle('fla-no-uci-bar', noUci);
+				if (activeIdx !== lastActiveIdx) {
+					const prevIdx = lastActiveIdx;
+					lastActiveIdx = activeIdx;
+					const panel = node.querySelector('.fla-dns-panel');
+					if (activeIdx === 1 && prevIdx !== 1 && panel && typeof panel._refreshDns === 'function')
+						panel._refreshDns();
+				}
+			};
+			const onTabClick = () => {
+				window.setTimeout(syncTabChrome, 0);
+				window.setTimeout(syncTabChrome, 80);
+				window.setTimeout(syncTabChrome, 350);
+			};
+			if (menu) {
+				/* Capture phase: LuCI stops click propagation on tab <a>. */
+				menu.addEventListener('click', onTabClick, true);
+			}
+			const tabObserver = new MutationObserver(() => syncTabChrome());
+			if (menu)
+				tabObserver.observe(menu, { attributes: true, attributeFilter: [ 'class' ], childList: true, subtree: true });
+			syncTabChrome();
+
+			const controller = this;
+			const onLeave = () => controller.cleanup();
+			controller.cleanup = function () {
+				window.removeEventListener('hashchange', onLeave);
+				if (menu)
+					menu.removeEventListener('click', onTabClick, true);
+				for (const t of timers)
+					window.clearTimeout(t);
+				if (formTimer)
+					window.clearTimeout(formTimer);
+				formObserver.disconnect();
+				tabObserver.disconnect();
+				document.body.classList.remove('flclash-advanced-active', 'fla-no-uci-bar');
+				for (const p of node.querySelectorAll('.fla-dns-panel')) {
+					if (typeof p._dispose === 'function')
+						p._dispose();
+				}
+				fc.cancelAllTasks();
+			};
+			window.addEventListener('hashchange', onLeave);
+
+			/* The `.flclash-client` marker reuses the tested form-row, switch,
+			 * group-heading and SectionValue flattening primitives; all custom
+			 * panel rules live under `.flclash-advanced` / body scope. */
+			return E('div', { 'class': 'flclash-client flclash-advanced' }, [
+				E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
+				node,
+				E('div', { 'class': 'flc-bottom-spacer', 'aria-hidden': 'true' })
+			]);
+		});
 	}
 });

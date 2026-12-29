@@ -21,7 +21,27 @@ function updatedText(value) {
 	const numeric = Number(value);
 	if (isFinite(numeric) && numeric > 0)
 		return fc.fmtDate(numeric);
-	return String(value).trim();
+	const s = String(value).trim();
+	/* Localize backend Chinese human-age strings for non-Chinese UIs. */
+	const m = s.match(/^(\d+)\s*(秒|分钟|分|小时|个小时|天|周|个月|月)前$/);
+	if (m) {
+		const n = Number(m[1]);
+		const unit = m[2];
+		if (unit === '秒')
+			return _('%d sec ago').format(n);
+		if (unit === '分钟' || unit === '分')
+			return _('%d min ago').format(n);
+		if (unit === '小时' || unit === '个小时')
+			return _('%d hr ago').format(n);
+		if (unit === '天')
+			return _('%d days ago').format(n);
+		if (unit === '周')
+			return _('%d weeks ago').format(n);
+		return _('%d months ago').format(n);
+	}
+	if (s === '刚刚')
+		return _('Just now');
+	return s;
 }
 
 /* A subscription URL embeds the access token in its path/query. The list
@@ -37,34 +57,32 @@ function maskedProfileUrl(value) {
 	return parts[1] + (parts[2] ? '/••••' : '');
 }
 
-function metaLine(profile) {
+function metaItems(profile) {
 	const parts = [];
-	if (profile.updatedAt)
-		parts.push(_('Updated: %s').format(updatedText(profile.updatedAt)));
-	if (profile.expireDays > 0)
-		parts.push(_('%d days left').format(profile.expireDays));
 	if (profile.proxies != null)
 		parts.push(_('%d nodes').format(profile.proxies));
-	if (profile.groups != null)
-		parts.push(_('%d groups').format(profile.groups));
 	if (profile.rules != null)
 		parts.push(_('%d rules').format(profile.rules));
+	if (profile.expireDays > 0)
+		parts.push(_('%d days left').format(profile.expireDays));
 	if (profile.interval >= 60)
 		parts.push(_('Auto update every %d min').format(Math.round(profile.interval / 60)));
+	if (profile.updatedAt)
+		parts.push(_('Updated: %s').format(updatedText(profile.updatedAt)));
 	if (profile.singboxReady)
 		parts.push(_('sing-box ready'));
-	return parts.join(' · ');
+	return parts;
 }
 
 function trafficBar(profile) {
 	if (!(profile.total > 0))
-		return E('span', { 'class': 'cbi-section-descr' }, '—');
+		return E('div', { 'class': 'flp-traffic-empty' }, _('No traffic data'));
 	const share = Math.max(0, Math.min(1, Number(profile.usedShare) || 0));
-	return E('div', { 'style': 'min-width:160px' }, [
-		E('div', { 'style': 'height:6px;border-radius:3px;background:rgba(0,0,0,.12);overflow:hidden' }, [
-			E('div', { 'style': 'width:' + (share * 100).toFixed(1) + '%;height:100%;background:#2f7cf6' })
+	return E('div', { 'class': 'flp-traffic' }, [
+		E('div', { 'class': 'flp-traffic-track' }, [
+			E('div', { 'class': 'flp-traffic-fill', 'style': 'width:' + (share * 100).toFixed(1) + '%' })
 		]),
-		E('small', {}, _('%s / %s').format(fc.fmtBytes(profile.used), fc.fmtBytes(profile.total)))
+		E('small', { 'class': 'flp-traffic-text' }, _('%s / %s').format(fc.fmtBytes(profile.used), fc.fmtBytes(profile.total)))
 	]);
 }
 
@@ -80,20 +98,11 @@ return view.extend({
 			error: (data && data.error) ? data : null
 		};
 
-		const tbody = E('tbody', {});
+		const listBox = E('div', { 'class': 'flp-list' });
 		/* Kept as a node so paint() can refresh the count too: it was rendered
 		 * once with the initial length and stayed stale after every refresh. */
-		const countLabel = E('small', {}, '');
-		const table = E('table', { 'class': 'table flclash-table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th flclash-col-mid' }, _('Name')),
-				E('th', { 'class': 'th flclash-col-wide' }, _('Source')),
-				E('th', { 'class': 'th flclash-col-narrow' }, _('Traffic')),
-				E('th', { 'class': 'th flclash-col-wide' }, _('Details')),
-				E('th', { 'class': 'th flclash-actions' }, _('Actions'))
-			]),
-			tbody
-		]);
+		const countLabel = E('span', { 'class': 'flp-count' }, '');
+		document.body.classList.add('flclash-profiles-active');
 
 		const controller = this;
 		const busyButtons = [];
@@ -129,26 +138,38 @@ return view.extend({
 
 		/* 顶部切换配置：下拉只负责选择，点“应用”才真正切换，符合 LuCI
 		 * “改动靠保存/应用提交”的约定（这里是一个显式的动作按钮）。 */
-		const activeSelect = E('select', { 'class': 'cbi-input-select' });
-		const activeApplyBtn = actionButton(_('应用'), 'cbi-button-action', () => {
+		let activeDirty = false;
+		const activeSelect = E('select', {
+			'class': 'cbi-input-select flp-active-select',
+			'aria-label': _('Active profile'),
+			'change': () => { activeDirty = true; }
+		});
+		const activeApplyBtn = actionButton(_('Apply'), 'cbi-button-action flp-active-apply', () => {
 			const id = activeSelect.value;
 			if (!id)
-				return Promise.resolve(fc.notifyError(_('请先选择一个配置。')));
+				return Promise.resolve(fc.notifyError(_('Select a profile first.')));
 			const profile = state.profiles.find((p) => p.id === id);
 			if (profile && profile.active)
-				return Promise.resolve(fc.notifyOk(_('该配置已在运行。')));
-			return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'));
+				return Promise.resolve(fc.notifyOk(_('This profile is already running.')));
+			return runAction(() => fc.run(fc.applyProfile, { id: id }, 180000), _('Profile applied.'))
+				.then(() => { activeDirty = false; });
 		});
 
 		function paintActive() {
-			const options = [ E('option', { 'value': '', 'selected': state.profiles.some((p) => p.active) ? null : 'selected' }, _('— none —')) ];
+			const previous = activeSelect.value;
+			const options = [ E('option', { 'value': '' }, _('— none —')) ];
 			for (const profile of state.profiles) {
-				options.push(E('option', {
-					'value': profile.id,
-					'selected': profile.active ? 'selected' : null
-				}, (profile.name || profile.id) + (profile.active ? '  ✓' : '')));
+				options.push(E('option', { 'value': profile.id },
+					(profile.name || profile.id) + (profile.active ? '  ✓' : '')));
 			}
 			dom.content(activeSelect, options);
+			const stillExists = (v) => v !== '' && state.profiles.some((p) => String(p.id) === String(v));
+			if (activeDirty && stillExists(previous))
+				activeSelect.value = previous;
+			else {
+				const current = state.profiles.find((p) => p.active);
+				activeSelect.value = current ? current.id : '';
+			}
 		}
 
 		function setBusyButtons(busy) {
@@ -226,47 +247,63 @@ return view.extend({
 			if (sig === lastPaintSig)
 				return;
 			lastPaintSig = sig;
-			const rows = [];
+			const cards = [];
 			for (const profile of state.profiles) {
 				const active = !!profile.active;
-				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td' }, [
-						E('strong', {}, profile.name || profile.id),
-						' ',
-						active ? E('span', { 'class': 'label success' }, _('In use')) : '',
-						profile.lastError
-							? E('div', {
-								'class': 'alert-message warning flclash-profile-error',
-								'title': profile.lastError,
-								'role': 'alert'
-							}, '最近更新失败：' + profile.lastError)
-							: ''
+				const meta = metaItems(profile);
+				const actions = [
+					profile.type !== 'local' ? actionButton(_('Update'), '', () =>
+						runAction(() => fc.run(fc.updateProfile, { id: profile.id }, 180000))) : null,
+					!active ? actionButton(_('Apply'), 'cbi-button-positive', () =>
+						runAction(() => fc.run(fc.applyProfile, { id: profile.id }, 180000), _('Profile applied.'))) : null,
+					actionButton(_('Edit'), '', () => openEdit(profile)),
+					actionButton(_('YAML'), '', () => openRaw(profile)),
+					actionButton(_('Delete'), 'cbi-button-negative flp-del-btn', () => confirmDelete(profile))
+				].filter(Boolean);
+
+				cards.push(E('article', {
+					'class': 'flp-card' + (active ? ' is-active' : ''),
+					'data-profile-id': profile.id
+				}, [
+					E('div', { 'class': 'flp-card-head' }, [
+						E('div', { 'class': 'flp-title-wrap' }, [
+							E('strong', { 'class': 'flp-name' }, profile.name || profile.id),
+							active ? E('span', { 'class': 'label success flp-inuse' }, _('In use')) : ''
+						]),
+						E('div', { 'class': 'flp-card-actions' }, actions)
 					]),
-					E('td', { 'class': 'td flclash-url' }, [
-						E('span', { 'class': 'label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
-						profile.url ? E('div', {}, E('small', {}, maskedProfileUrl(profile.url))) : ''
-					]),
-					E('td', { 'class': 'td' }, [ trafficBar(profile) ]),
-					E('td', { 'class': 'td' }, E('small', {}, metaLine(profile) || '—')),
-					E('td', { 'class': 'td flclash-actions' }, [
-						E('div', { 'class': 'flclash-actions-inner' }, [
-							profile.type !== 'local' ? actionButton(_('Update'), '', () =>
-								runAction(() => fc.run(fc.updateProfile, { id: profile.id }, 180000))) : '',
-							!active ? actionButton(_('Apply'), 'cbi-button-positive', () =>
-								runAction(() => fc.run(fc.applyProfile, { id: profile.id }, 180000), _('Profile applied.'))) : '',
-							actionButton(_('Edit'), '', () => openEdit(profile)),
-							actionButton(_('YAML'), '', () => openRaw(profile)),
-							actionButton(_('Delete'), 'cbi-button-negative', () => confirmDelete(profile))
+					E('div', { 'class': 'flp-card-info' }, [
+						E('div', { 'class': 'flp-info-block flp-source-block' }, [
+							E('span', { 'class': 'flp-info-k' }, _('Source')),
+							E('div', { 'class': 'flp-source-line' }, [
+								E('span', { 'class': 'label flp-type-label' }, profile.type === 'local' ? _('Local') : _('Subscription')),
+								profile.url ? E('small', { 'class': 'flp-url' }, maskedProfileUrl(profile.url)) : ''
+							])
+						]),
+						E('div', { 'class': 'flp-info-block flp-traffic-block' }, [
+							E('span', { 'class': 'flp-info-k' }, _('Traffic')),
+							trafficBar(profile)
+						]),
+						E('div', { 'class': 'flp-info-block flp-meta-block' }, [
+							E('span', { 'class': 'flp-info-k' }, _('Details')),
+							E('div', { 'class': 'flp-meta-list' },
+								meta.length ? meta.map((item) => E('span', { 'class': 'flp-meta-item' }, item))
+									: [ E('span', { 'class': 'flp-meta-item' }, '—') ])
 						])
-					])
+					]),
+					profile.lastError
+						? E('div', {
+							'class': 'alert-message warning flclash-profile-error flp-error',
+							'title': profile.lastError,
+							'role': 'alert'
+						}, _('Last update failed: %s').format(profile.lastError))
+						: null
 				]));
 			}
-			if (!rows.length) {
-				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': 5 }, _('No profiles yet. Import a subscription URL or paste share links.'))
-				]));
-			}
-			dom.content(tbody, rows);
+			dom.content(listBox, cards.length ? cards : [
+				E('div', { 'class': 'flp-card flp-empty-card' },
+					_('No profiles yet. Import a subscription URL or paste share links.'))
+			]);
 			dom.content(countLabel, _('%d profiles').format(state.profiles.length));
 			paintActive();
 		}
@@ -440,9 +477,9 @@ return view.extend({
 			const nameInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.name || '' });
 			const urlInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.url || '' });
 			const uaInput = E('input', { 'class': 'cbi-input-text', 'style': 'width:100%', 'value': profile.userAgent || '' });
-			const timeoutInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 5, 'max': 300, 'value': profile.timeout || 45 });
-			const retryInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'max': 5, 'value': profile.retry || 0 });
-			const intervalInput = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'value': Math.round((profile.interval || 0) / 60) });
+			const timeoutInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'type': 'number', 'min': 5, 'max': 300, 'value': profile.timeout || 45 });
+			const retryInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'type': 'number', 'min': 0, 'max': 5, 'value': profile.retry || 0 });
+			const intervalInput = E('input', { 'class': 'cbi-input-text flclash-field-input', 'type': 'number', 'min': 0, 'value': Math.round((profile.interval || 0) / 60) });
 			bubbleForm(_('Edit profile'), [
 				E('div', { 'class': 'flclash-import-form' }, [
 					formField(_('Name'), nameInput),
@@ -509,21 +546,20 @@ return view.extend({
 			});
 		}
 
-		const toolbar = E('div', { 'class': 'flclash-toolbar' }, [
-			E('div', { 'class': 'flclash-actions-inner' }, [
-			E('button', { 'type': 'button',
-				'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
-			E('button', { 'type': 'button',
-				'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button',
-				'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
-			}, _('Update all')),
-			E('button', { 'type': 'button',
-				'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh()) }, _('Refresh'))
+		const toolbar = E('div', { 'class': 'flp-toolbar' }, [
+			E('div', { 'class': 'flp-toolbar-btns' }, [
+				E('button', { 'type': 'button',
+					'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, openImport) }, _('Import subscription')),
+				E('button', { 'type': 'button',
+					'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, openImportLocal) }, _('Import local')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': ui.createHandlerFn(this, () => runAction(() => fc.run(fc.updateAllProfiles, {}, 300000), _('All subscriptions updated.')))
+				}, _('Update all')),
+				E('button', { 'type': 'button',
+					'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => refresh()) }, _('Refresh'))
 			]),
-			E('span', { 'class': 'flclash-fill' }),
 			countLabel
 		]);
 
@@ -537,24 +573,27 @@ return view.extend({
 		const onLeave = () => controller.cleanup();
 		controller.cleanup = function () {
 			window.removeEventListener('hashchange', onLeave);
+			document.body.classList.remove('flclash-profiles-active');
+			fc.closeBubble();
 			if (typeof poll.remove === 'function')
 				poll.remove(refresh);
 			fc.cancelAllTasks();
 		};
 		window.addEventListener('hashchange', onLeave);
 
-		return E('div', { 'class': 'cbi-map' }, [
+		return E('div', { 'class': 'flclash-profiles' }, [
 			E('link', { 'rel': 'stylesheet', 'href': L.env.flclashCssUrl || L.resource('flclash.css') }),
 			E('h2', {}, _('FlClash — Profiles')),
-			E('div', { 'class': 'cbi-section-descr' },
+			E('div', { 'class': 'cbi-map-descr' },
 				_('Imports are normalised to Clash YAML once; the native sing-box JSON is regenerated from the active profile on every apply.')),
-			E('div', { 'class': 'flclash-toolbar' }, [
-				E('strong', { 'style': 'margin-right:8px' }, _('当前配置')),
+			E('div', { 'class': 'flp-active-card' }, [
+				E('span', { 'class': 'flp-active-label' }, _('Active profile')),
 				activeSelect,
 				activeApplyBtn
 			]),
 			toolbar,
-			E('div', { 'class': 'cbi-section' }, [ table ])
+			listBox,
+			E('div', { 'class': 'flc-bottom-spacer', 'aria-hidden': 'true' })
 		]);
 	},
 

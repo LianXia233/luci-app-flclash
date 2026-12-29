@@ -2373,3 +2373,1795 @@ table.flclash-geo-table td:nth-child(3) {
 		transition: none !important;
 	}
 }
+
+
+/* ==========================================================================
+ * Profiles / Advanced / Status responsive refresh
+ * Scoped to each view root and matching body.*-active flags; other pages
+ * sharing flclash.css are unaffected.
+ * ========================================================================== */
+
+/* ------------------------------- Profiles ------------------------------- */
+
+.flclash-profiles {
+	box-sizing: border-box;
+	max-width: 100%;
+}
+
+.flclash-profiles h2 {
+	margin-bottom: 6px;
+}
+
+.flclash-profiles > .cbi-map-descr {
+	margin-bottom: 14px;
+	font-size: .9em;
+	opacity: .78;
+	line-height: 1.55;
+}
+
+.flclash-profiles .flp-active-card {
+	display: grid;
+	grid-template-columns: auto minmax(12rem, 26rem) auto;
+	align-items: center;
+	gap: 10px 14px;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0 0 14px;
+	padding: 14px 18px;
+	border: 1px solid rgba(127, 127, 127, .16);
+	border-left: 3px solid #2f7cf6;
+	border-radius: 12px;
+	background: var(--s1, rgba(127, 127, 127, .04));
+	box-shadow: 0 1px 4px rgba(0, 0, 0, .04);
+}
+
+.flclash-profiles .flp-active-label {
+	font-size: 14px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-active-select {
+	box-sizing: border-box;
+	width: 100% !important;
+	max-width: 100% !important;
+	min-width: 0 !important;
+	margin: 0 !important;
+	height: 36px !important;
+}
+
+.flclash-profiles .flp-active-apply {
+	margin: 0 !important;
+	height: 36px;
+	min-height: 36px;
+	padding: 0 18px;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 14px;
+	margin: 0 0 12px;
+}
+
+.flclash-profiles .flp-toolbar-btns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.flclash-profiles .flp-toolbar-btns .btn {
+	margin: 0;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-count {
+	font-size: 12.5px;
+	opacity: .65;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+
+.flclash-profiles .flp-card {
+	box-sizing: border-box;
+	min-width: 0;
+	padding: 14px 16px 12px;
+	border: 1px solid rgba(127, 127, 127, .15);
+	border-radius: 12px;
+	background: var(--s1, rgba(127, 127, 127, .035));
+	transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.flclash-profiles .flp-card.is-active {
+	border-color: rgba(47, 124, 246, .42);
+	box-shadow: 0 0 0 1px rgba(47, 124, 246, .08);
+}
+
+.flclash-profiles .flp-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px 14px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid rgba(127, 127, 127, .1);
+}
+
+.flclash-profiles .flp-title-wrap {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.flclash-profiles .flp-name {
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
+}
+
+.flclash-profiles .flp-inuse {
+	display: inline-block;
+	padding: 1px 8px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.flclash-profiles .flp-card-actions .btn {
+	margin: 0;
+	min-height: 30px;
+	height: auto;
+	padding: 4px 10px;
+	font-size: 12.5px;
+	line-height: 1.3;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-card-info {
+	display: grid;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr) minmax(0, 1.2fr);
+	gap: 12px 22px;
+	padding-top: 10px;
+}
+
+.flclash-profiles .flp-info-block {
+	min-width: 0;
+}
+
+.flclash-profiles .flp-info-k {
+	display: block;
+	margin-bottom: 4px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	opacity: .58;
+}
+
+.flclash-profiles .flp-source-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	min-width: 0;
+}
+
+.flclash-profiles .flp-type-label {
+	display: inline-block;
+	padding: 1px 7px;
+	border-radius: 6px;
+	font-size: 11.5px;
+	white-space: nowrap;
+}
+
+.flclash-profiles .flp-url {
+	flex: 1 1 100%;
+	display: block;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	opacity: .68;
+}
+
+.flclash-profiles .flp-traffic-track {
+	height: 6px;
+	margin: 6px 0 5px;
+	border-radius: 999px;
+	background: rgba(127, 127, 127, .18);
+	overflow: hidden;
+}
+
+.flclash-profiles .flp-traffic-fill {
+	height: 100%;
+	border-radius: inherit;
+	background: #2f7cf6;
+}
+
+.flclash-profiles .flp-traffic-text {
+	display: block;
+	font-variant-numeric: tabular-nums;
+	opacity: .75;
+}
+
+.flclash-profiles .flp-traffic-empty {
+	font-size: 12.5px;
+	opacity: .6;
+}
+
+.flclash-profiles .flp-meta-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.flclash-profiles .flp-meta-item {
+	opacity: .82;
+}
+
+.flclash-profiles .flp-error {
+	margin: 10px 0 0;
+	padding: 6px 10px;
+	border-radius: 8px;
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.flclash-profiles .flp-empty-card {
+	text-align: center;
+	padding: 28px 16px;
+	opacity: .7;
+}
+
+.flclash-profiles .flc-bottom-spacer {
+	height: 24px;
+}
+
+/* Bubble form numeric inputs (download timeout / retries / auto-update):
+ * keep them compact so three numeric fields can sit side-by-side on PC. */
+.flclash-bubble .flclash-import-form {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 4px 14px;
+}
+
+.flclash-bubble .flclash-import-form > .flclash-field:has(textarea),
+.flclash-bubble .flclash-import-form > .flclash-field:has(input[type="file"]) {
+	grid-column: 1 / -1;
+}
+
+.flclash-bubble .flclash-field-input[type="number"] {
+	box-sizing: border-box;
+	width: 100% !important;
+	max-width: 100% !important;
+	min-width: 0 !important;
+}
+
+@media (max-width: 980px) {
+	.flclash-profiles .flp-card-info {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.flclash-profiles .flp-meta-block {
+		grid-column: 1 / -1;
+	}
+}
+
+@media (max-width: 860px) {
+	.flclash-profiles h2 {
+		font-size: 20px;
+		margin-top: 4px;
+	}
+	.flclash-profiles .flp-active-card {
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 10px;
+		padding: 12px;
+	}
+	.flclash-profiles .flp-active-label {
+		grid-column: 1 / -1;
+	}
+	.flclash-profiles .flp-active-select {
+		grid-column: 1;
+		grid-row: 2;
+		height: 38px !important;
+	}
+	.flclash-profiles .flp-active-apply {
+		grid-column: 2;
+		grid-row: 2;
+		height: 38px;
+		min-height: 38px;
+		padding: 0 14px;
+	}
+	.flclash-profiles .flp-toolbar-btns {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		width: 100%;
+		gap: 6px;
+	}
+	.flclash-profiles .flp-toolbar-btns .btn {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 7px 6px;
+		font-size: 12.5px;
+		line-height: 1.25;
+		min-height: 36px;
+		height: auto;
+	}
+	.flclash-profiles .flp-count {
+		width: 100%;
+	}
+	.flclash-profiles .flp-card {
+		padding: 12px 12px 11px;
+	}
+	.flclash-profiles .flp-card-head {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.flclash-profiles .flp-card-actions {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+		gap: 6px;
+		justify-content: stretch;
+	}
+	.flclash-profiles .flp-card-actions .btn {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 6px 4px;
+		min-height: 34px;
+		font-size: 12px;
+		text-align: center;
+	}
+	.flclash-profiles .flp-card-info {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 10px;
+	}
+	.flclash-profiles .flp-meta-block {
+		grid-column: auto;
+	}
+	.flclash-profiles .flp-url {
+		flex: 1 1 auto;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		word-break: break-all;
+	}
+	.flclash-profiles .flc-bottom-spacer {
+		height: 40px;
+	}
+}
+
+@media (max-width: 380px) {
+	.flclash-profiles .flp-card-actions {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+/* ------------------------------ Advanced -------------------------------- */
+
+/* Reuse client form primitives (.flclash-client is on the wrapper), and
+ * refine things specific to tabbed advanced panels. */
+
+.flclash-advanced .cbi-map > h2 {
+	margin-bottom: 10px;
+}
+
+/* Segmented tab menu: Vantage sizes li.cbi-tab vs li.cbi-tab-disabled unevenly
+ * when li receives extra padding or inner a wraps. Normalize the inner <a>. */
+.flclash-advanced #cbi-flclash .cbi-tabmenu {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	width: 100%;
+	max-width: 100%;
+	box-sizing: border-box;
+	margin: 0 0 14px;
+	padding: 4px;
+	border-radius: 10px;
+}
+
+.flclash-advanced #cbi-flclash .cbi-tabmenu > li {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+
+.flclash-advanced #cbi-flclash .cbi-tabmenu > li > a {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 36px;
+	margin: 0 !important;
+	padding: 4px 10px !important;
+	font-size: 13px;
+	line-height: 1.25;
+	text-align: center;
+	white-space: nowrap;
+	border-radius: 8px;
+}
+
+/* Non-UCI immediate-action tabs (Mixin = index 2, Snapshots = index 4) */
+body.flclash-advanced-active.fla-no-uci-bar .cbi-page-actions {
+	display: none !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-panel,
+.flclash-advanced #cbi-flclash .fla-dns-panel {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.flclash-advanced #cbi-flclash .fla-panel-descr {
+	margin: 0 0 12px;
+	font-size: 12.5px;
+	line-height: 1.6;
+	opacity: .78;
+}
+
+/* Sub-group headings inside panels use the same bar style as form groups */
+.flclash-advanced #cbi-flclash .flc-group-head.flc-group-head {
+	margin-top: 14px;
+}
+
+.flclash-advanced #cbi-flclash .fla-panel-top-head {
+	margin-top: 0 !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-subhead {
+	margin: 16px 0 8px;
+}
+
+.flclash-advanced #cbi-flclash .fla-subhead h3 {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* Sub-cards for Geo / Rules / Snapshots */
+.flclash-advanced #cbi-flclash .fla-subcard {
+	box-sizing: border-box;
+	min-width: 0;
+	margin: 0 0 14px;
+	padding: 14px 16px;
+	border: 1px solid rgba(127, 127, 127, .14);
+	border-radius: 12px;
+	background: var(--s1, rgba(127, 127, 127, .03));
+}
+
+.flclash-advanced #cbi-flclash .fla-subcard-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 14px;
+	margin-bottom: 10px;
+}
+
+.flclash-advanced #cbi-flclash .fla-subcard-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 10px;
+	min-width: 0;
+}
+
+.flclash-advanced #cbi-flclash .fla-subcard-title h3 {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.flclash-advanced #cbi-flclash .fla-substate {
+	font-size: 12px;
+	opacity: .65;
+}
+
+.flclash-advanced #cbi-flclash .fla-btn-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.flclash-advanced #cbi-flclash .fla-btn-group .btn {
+	margin: 0;
+	min-height: 32px;
+	height: auto;
+	padding: 5px 11px;
+	font-size: 12.5px;
+	line-height: 1.3;
+	white-space: nowrap;
+}
+
+.flclash-advanced #cbi-flclash .fla-rule-search {
+	box-sizing: border-box;
+	width: min(100%, 22rem) !important;
+	max-width: 100% !important;
+	margin: 0;
+}
+
+/* DNS engine status panel */
+.flclash-advanced #cbi-flclash .fla-dns-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin: 12px 0 10px;
+}
+
+.flclash-advanced #cbi-flclash .fla-dns-search {
+	box-sizing: border-box;
+	flex: 1 1 18rem;
+	width: auto !important;
+	max-width: 100% !important;
+	min-width: 0 !important;
+	margin: 0;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 4px 0 6px;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-label {
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-name {
+	box-sizing: border-box;
+	flex: 1 1 14rem;
+	width: auto !important;
+	max-width: 24rem !important;
+	min-width: 0 !important;
+	margin: 0;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-type {
+	box-sizing: border-box;
+	flex: 0 0 auto;
+	width: auto !important;
+	max-width: 8rem !important;
+	margin: 0;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-btn {
+	margin: 0;
+	white-space: nowrap;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-out {
+	margin: 4px 0 0;
+	font-size: 12.5px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	opacity: .85;
+}
+
+.flclash-advanced #cbi-flclash .fla-resolve-out:not(:empty) {
+	margin-top: 8px;
+	padding: 7px 10px;
+	border-radius: 8px;
+	background: rgba(47, 124, 246, .07);
+}
+
+.flclash-advanced #cbi-flclash .flclash-dns-stats {
+	margin: 6px 0 10px;
+	gap: 10px 16px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgba(127, 127, 127, .05);
+}
+
+.flclash-advanced #cbi-flclash .flclash-dns-stats .flclash-kv-wide {
+	grid-column: span 2;
+}
+
+.flclash-advanced #cbi-flclash .flclash-dns-stats .flclash-kv-full {
+	grid-column: 1 / -1;
+}
+
+.flclash-advanced #cbi-flclash .flclash-dns-stats .flclash-v {
+	font-size: 12.5px;
+	overflow-wrap: anywhere;
+}
+
+.flclash-advanced #cbi-flclash .flclash-psn {
+	max-width: 100% !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-preset-line {
+	overflow-wrap: anywhere;
+	word-break: break-all;
+	font-size: 12px;
+}
+
+.flclash-advanced #cbi-flclash .fla-empty-box {
+	padding: 16px 10px;
+	text-align: center;
+	opacity: .68;
+	border-radius: 8px;
+	background: rgba(127, 127, 127, .04);
+}
+
+/* Mixin editor */
+.flclash-advanced #cbi-flclash .fla-mixin-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin-bottom: 10px;
+}
+
+.flclash-advanced #cbi-flclash .fla-mixin-badge {
+	padding: 2px 10px;
+	border-radius: 999px;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.flclash-advanced #cbi-flclash .fla-code-area {
+	box-sizing: border-box;
+	width: 100% !important;
+	max-width: 100% !important;
+	min-height: 320px;
+	margin: 0;
+	padding: 12px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12.5px;
+	line-height: 1.55;
+	tab-size: 2;
+	resize: vertical;
+	border-radius: 10px;
+}
+
+.flclash-advanced #cbi-flclash .fla-validate-result {
+	margin-top: 10px;
+	font-size: 12.5px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.flclash-advanced #cbi-flclash .fla-validate-result.is-ok strong {
+	color: #278a4b;
+}
+
+.flclash-advanced #cbi-flclash .fla-validate-result.is-error strong {
+	color: #c0392b;
+}
+
+/* Tables: restore true table layout inside scroll wrappers on ALL widths so
+ * Vantage's <=900px card-table rule cannot explode 6-9 column tables into
+ * thousands of vertical pixels. Wide tables scroll inside their card only. */
+.flclash-advanced #cbi-flclash .fla-scroll-table {
+	box-sizing: border-box;
+	display: block !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	overflow-x: auto !important;
+	-webkit-overflow-scrolling: touch;
+	border: 1px solid rgba(127, 127, 127, .12);
+	border-radius: 10px;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table {
+	display: table !important;
+	width: 100% !important;
+	min-width: 560px;
+	margin: 0 !important;
+	border: 0 !important;
+	border-collapse: collapse !important;
+	box-shadow: none !important;
+	background: transparent !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table > tbody {
+	display: table-row-group !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table > tr,
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table > tbody > tr {
+	display: table-row !important;
+	width: auto !important;
+	padding: 0 !important;
+	border: 0 !important;
+	background: transparent !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table tr.table-titles {
+	display: table-row !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table th.th,
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table td.td {
+	display: table-cell !important;
+	box-sizing: border-box;
+	width: auto !important;
+	height: auto !important;
+	min-width: 0;
+	max-width: none;
+	padding: 7px 10px !important;
+	font-size: 12px !important;
+	line-height: 1.4 !important;
+	text-align: left !important;
+	vertical-align: middle;
+	overflow-wrap: anywhere;
+	word-break: normal;
+	white-space: normal !important;
+	border: 0 !important;
+	border-bottom: 1px solid rgba(127, 127, 127, .09) !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table th.th {
+	position: sticky !important;
+	top: 0 !important;
+	z-index: 2;
+	font-weight: 600;
+	text-transform: none;
+	letter-spacing: 0;
+	white-space: nowrap !important;
+	background: var(--s1, #f7f8fa) !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table tr > .td:last-child,
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table tr > .th:last-child {
+	padding-right: 12px !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table tr:last-child > td.td {
+	border-bottom: 0 !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table td.td::before {
+	display: none !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-scroll-table .td code {
+	font-size: 11.5px;
+	white-space: nowrap;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+/* Per-table minimum widths: only genuinely wide tables scroll sideways */
+.flclash-advanced #cbi-flclash .fla-table-compact table.flclash-table {
+	min-width: 460px !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-upstream-table table.flclash-table {
+	min-width: 560px !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-source-table table.flclash-table {
+	min-width: 620px !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-query-table table.flclash-table {
+	min-width: 860px !important;
+}
+
+/* Snapshots table fits a 390px phone without horizontal scrolling:
+ * name flexes, size/date compact, action buttons stacked cleanly. */
+.flclash-advanced #cbi-flclash .fla-snap-table table.flclash-table {
+	min-width: 0 !important;
+	table-layout: auto;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table th:nth-child(2),
+.flclash-advanced #cbi-flclash .fla-snap-table td:nth-child(2) {
+	width: 1%;
+	white-space: nowrap !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table th:nth-child(3),
+.flclash-advanced #cbi-flclash .fla-snap-table td:nth-child(3) {
+	width: 1%;
+	white-space: nowrap !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table .td.flclash-actions {
+	text-align: right !important;
+	white-space: nowrap !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table .flclash-actions-inner {
+	flex-wrap: nowrap !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table .td.flclash-actions .btn {
+	margin: 0 0 0 4px;
+	padding: 3px 7px;
+	font-size: 11.5px;
+}
+
+.flclash-advanced #cbi-flclash .fla-snap-table td:first-child {
+	font-size: 11.5px !important;
+	overflow-wrap: anywhere !important;
+}
+
+/* Bounded lists (recent queries, rules): cap height, sticky header inside */
+.flclash-advanced #cbi-flclash .fla-bounded-table {
+	max-height: 28rem !important;
+	overflow-y: auto !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-rule-table table.flclash-table {
+	min-width: 0 !important;
+}
+
+.flclash-advanced #cbi-flclash .fla-rule-table th:first-child,
+.flclash-advanced #cbi-flclash .fla-rule-table td:first-child {
+	width: 22%;
+}
+
+.flclash-advanced #cbi-flclash .fla-rule-table th:last-child,
+.flclash-advanced #cbi-flclash .fla-rule-table td:last-child {
+	width: 22%;
+}
+
+@media (max-width: 860px) {
+	body.flclash-advanced-active .cbi-page-actions {
+		box-sizing: border-box;
+		width: 100% !important;
+		margin: 0 !important;
+		padding: 5px 6px !important;
+		gap: 6px;
+		border-radius: 12px;
+		background: var(--s1, #fff);
+		box-shadow: 0 3px 14px rgba(0, 0, 0, .12);
+		backdrop-filter: blur(8px);
+	}
+	body.flclash-advanced-active .cbi-page-actions > *,
+	body.flclash-advanced-active .cbi-page-actions > form > * {
+		flex: 1 1 0;
+	}
+	body.flclash-advanced-active .cbi-page-actions :is(.btn, .cbi-button, button):not(ul) {
+		box-sizing: border-box;
+		min-height: 32px;
+		height: auto !important;
+		padding: 5px 6px !important;
+		font-size: 12.5px !important;
+		line-height: 1.2 !important;
+		white-space: nowrap !important;
+	}
+	.flclash-advanced .flc-bottom-spacer {
+		height: 72px !important;
+	}
+	body.flclash-advanced-active.fla-no-uci-bar .flclash-advanced .flc-bottom-spacer {
+		height: 28px !important;
+	}
+
+	.flclash-advanced #cbi-flclash .cbi-tabmenu > li {
+		flex: 1 1 auto;
+	}
+	.flclash-advanced #cbi-flclash .cbi-tabmenu > li > a {
+		min-height: 34px;
+		padding: 3px 7px !important;
+		font-size: 12px;
+		white-space: nowrap;
+	}
+
+	.flclash-advanced #cbi-flclash .fla-subcard {
+		padding: 11px 11px;
+		margin-bottom: 12px;
+	}
+	.flclash-advanced #cbi-flclash .fla-subcard-head,
+	.flclash-advanced #cbi-flclash .fla-dns-toolbar,
+	.flclash-advanced #cbi-flclash .fla-mixin-bar {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.flclash-advanced #cbi-flclash .fla-btn-group {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+		width: 100%;
+		gap: 6px;
+	}
+	.flclash-advanced #cbi-flclash .fla-btn-group .btn {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 6px 4px;
+		font-size: 12px;
+		min-height: 34px;
+	}
+	.flclash-advanced #cbi-flclash .fla-dns-search,
+	.flclash-advanced #cbi-flclash .fla-rule-search {
+		flex: 1 1 100%;
+		width: 100% !important;
+		max-width: 100% !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-resolve-bar {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.flclash-advanced #cbi-flclash .fla-resolve-label {
+		grid-column: 1 / -1;
+	}
+	.flclash-advanced #cbi-flclash .fla-resolve-name {
+		grid-column: 1 / -1;
+		width: 100% !important;
+		max-width: 100% !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-resolve-type {
+		grid-column: 1;
+		width: 100% !important;
+		max-width: 100% !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-resolve-btn {
+		grid-column: 2;
+		min-width: 84px;
+	}
+	.flclash-advanced #cbi-flclash .flclash-dns-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.flclash-advanced #cbi-flclash .flclash-dns-stats .flclash-kv-wide,
+	.flclash-advanced #cbi-flclash .flclash-dns-stats .flclash-kv-full {
+		grid-column: 1 / -1;
+	}
+	.flclash-advanced #cbi-flclash .fla-code-area {
+		min-height: 260px;
+		font-size: 11.5px;
+		padding: 10px;
+	}
+
+	/* Keep true tables inside bounded horizontal scrollers on phones */
+	.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table th.th,
+	.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table td.td {
+		padding: 6px 8px !important;
+		font-size: 11.5px !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-table-compact table.flclash-table {
+		min-width: 380px !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-rule-table table.flclash-table {
+		min-width: 0 !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-rule-table td:first-child {
+		font-size: 11px !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-snap-table .flclash-actions-inner {
+		flex-direction: column;
+		gap: 4px;
+	}
+	.flclash-advanced #cbi-flclash .fla-snap-table .td.flclash-actions .btn {
+		margin: 0;
+		min-width: 50px;
+	}
+	.flclash-advanced #cbi-flclash .fla-snap-table th:nth-child(3),
+	.flclash-advanced #cbi-flclash .fla-snap-table td:nth-child(3) {
+		white-space: normal !important;
+	}
+	.flclash-advanced #cbi-flclash .fla-bounded-table {
+		max-height: 24rem !important;
+	}
+}
+
+@media (max-width: 380px) {
+	body.flclash-advanced-active .cbi-page-actions :is(.btn, .cbi-button, button):not(ul) {
+		padding: 5px 4px !important;
+		font-size: 11.5px !important;
+	}
+}
+
+/* ------------------------------- Status --------------------------------- */
+
+.flclash-status {
+	box-sizing: border-box;
+	max-width: 100%;
+}
+
+.flclash-status h2 {
+	margin-bottom: 6px;
+}
+
+.flclash-status > .cbi-map-descr {
+	margin-bottom: 14px;
+	font-size: .9em;
+	opacity: .78;
+}
+
+.flclash-status .fls-card {
+	box-sizing: border-box;
+	min-width: 0;
+	margin: 0 !important;
+	padding: 14px 18px 15px !important;
+	border: 1px solid rgba(127, 127, 127, .15);
+	border-radius: 12px;
+	background: var(--s1, rgba(127, 127, 127, .035));
+	box-shadow: 0 1px 4px rgba(0, 0, 0, .03);
+}
+
+.flclash-status .fls-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin-bottom: 10px;
+}
+
+.flclash-status .fls-card-title {
+	margin: 0;
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.flclash-status .fls-hero {
+	padding: 15px 18px !important;
+}
+
+.flclash-status .fls-hero-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 14px;
+	margin-bottom: 10px;
+}
+
+.flclash-status .fls-hero-title-wrap {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.flclash-status .fls-hero-title {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.flclash-status .fls-status-dot {
+	display: inline-block;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: rgba(127, 127, 127, .45);
+	flex: 0 0 auto;
+}
+
+.flclash-status .fls-status-dot.is-on {
+	background: #22a06b;
+	box-shadow: 0 0 0 4px rgba(34, 160, 107, .15);
+}
+
+.flclash-status .fls-status-dot.is-off {
+	background: #d9534f;
+	box-shadow: 0 0 0 4px rgba(217, 83, 79, .12);
+}
+
+.flclash-status .fls-hero-uptime {
+	font-size: 12.5px;
+	opacity: .7;
+	font-variant-numeric: tabular-nums;
+}
+
+.flclash-status .fls-hero .flclash-badges {
+	gap: 6px;
+}
+
+.flclash-status .fls-hero .flclash-badges .label {
+	display: inline-block;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: normal;
+}
+
+.flclash-status .fls-hero-actions {
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid rgba(127, 127, 127, .1);
+}
+
+.flclash-status .fls-hero-actions .flclash-actions-inner {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-start;
+	gap: 8px;
+}
+
+.flclash-status .fls-hero-actions .btn {
+	margin: 0;
+	min-height: 34px;
+	padding: 5px 13px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.flclash-status .fls-grid-top {
+	display: grid;
+	grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+	align-items: start;
+	gap: 14px;
+	margin-top: 14px;
+}
+
+.flclash-status .fls-side-col {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	min-width: 0;
+}
+
+/* Connectivity rows */
+.flclash-status .flclash-conn-head {
+	padding-bottom: 7px;
+	font-size: 11.5px;
+}
+
+.flclash-status .flclash-conn-row {
+	grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem;
+	padding: 8px 6px;
+	gap: 4px 8px;
+}
+
+.flclash-status .flclash-conn-name {
+	font-size: 13px;
+}
+
+.flclash-status .flclash-conn-url {
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.flclash-status .flclash-conn-state {
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.flclash-status .flclash-conn-latency {
+	font-size: 12px;
+}
+
+.flclash-status .flclash-conn-state.is-ok {
+	color: #1f9254;
+}
+
+.flclash-status .flclash-conn-state.is-fail {
+	color: #d9534f;
+}
+
+.flclash-status .flclash-conn-state.is-testing {
+	opacity: .55;
+	font-weight: 400;
+}
+
+.flclash-status .fls-conn-card > .fls-card-head .btn {
+	margin: 0;
+	white-space: nowrap;
+}
+
+/* Outbound KV & trace */
+.flclash-status .fls-outbound .flclash-kv,
+.flclash-status .fls-version-card .flclash-kv {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 16px;
+}
+
+.flclash-status .fls-outbound .flclash-k {
+	margin-bottom: 2px;
+}
+
+.flclash-status .fls-outbound .flclash-v {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.flclash-status .fls-outbound details {
+	margin-top: 12px;
+	padding-top: 8px;
+	border-top: 1px solid rgba(127, 127, 127, .12);
+}
+
+.flclash-status .fls-outbound summary {
+	cursor: pointer;
+	font-size: 12.5px;
+	font-weight: 500;
+	user-select: none;
+}
+
+.flclash-status .fls-outbound details .flclash-kv {
+	margin-top: 8px !important;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 14px;
+}
+
+.flclash-status .fls-outbound details .flclash-kv > div {
+	padding: 6px 8px;
+	border-radius: 8px;
+	background: rgba(127, 127, 127, .045);
+}
+
+/* Environment: health checks + memory side-by-side on wide screens */
+.flclash-status .fls-env-card {
+	margin-top: 14px !important;
+}
+
+.flclash-status .fls-env-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+	align-items: start;
+	gap: 16px 32px;
+}
+
+.flclash-status .fls-health-grid {
+	min-width: 0;
+}
+
+.flclash-status .flclash-health {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0 26px;
+}
+
+.flclash-status .flclash-health-row {
+	padding: 7px 2px;
+	gap: 8px;
+}
+
+.flclash-status .flclash-health-label {
+	font-size: 12.5px;
+}
+
+.flclash-status .flclash-health-row .label {
+	padding: 1px 8px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	white-space: nowrap;
+	flex: 0 0 auto;
+}
+
+.flclash-status .fls-mem-box {
+	box-sizing: border-box;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: rgba(127, 127, 127, .05);
+}
+
+/* Logs */
+.flclash-status .fls-log-card {
+	margin-top: 14px !important;
+}
+
+.flclash-status .flclash-logview {
+	height: 380px;
+	max-height: 58vh;
+	border-radius: 10px;
+}
+
+@media (max-width: 1080px) {
+	.flclash-status .fls-grid-top {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.flclash-status .fls-side-col {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		align-items: start;
+		gap: 14px;
+	}
+}
+
+@media (max-width: 860px) {
+	.flclash-status h2 {
+		font-size: 20px;
+		margin-top: 4px;
+	}
+	.flclash-status .fls-card {
+		padding: 12px !important;
+	}
+	.flclash-status .fls-side-col {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+	}
+	.flclash-status .fls-grid-top {
+		gap: 12px;
+		margin-top: 12px;
+	}
+	.flclash-status .fls-hero-actions .flclash-actions-inner {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+	}
+	.flclash-status .fls-hero-actions .btn {
+		width: 100%;
+		box-sizing: border-box;
+		min-height: 36px;
+		padding: 6px 6px;
+		font-size: 12.5px;
+	}
+	.flclash-status .fls-conn-card > .fls-card-head .btn {
+		padding: 5px 10px;
+		font-size: 12px;
+	}
+	.flclash-status .flclash-conn-head {
+		display: none;
+	}
+	.flclash-status .flclash-conn-row {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+		align-items: center;
+		padding: 8px 2px;
+	}
+	.flclash-status .flclash-conn-latency {
+		min-width: 52px;
+		text-align: right;
+		padding-right: 4px;
+	}
+	.flclash-status .flclash-conn-state {
+		min-width: 44px;
+	}
+	.flclash-status .flclash-conn-url {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.flclash-status .fls-outbound .flclash-kv,
+	.flclash-status .fls-outbound details .flclash-kv {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.flclash-status .fls-env-card {
+		margin-top: 12px !important;
+	}
+	.flclash-status .fls-env-grid {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 14px;
+	}
+	.flclash-status .flclash-health {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.flclash-status .fls-log-card {
+		margin-top: 12px !important;
+	}
+	.flclash-status .flclash-log-tools {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.flclash-status .flclash-log-filter {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+		flex: none;
+	}
+	.flclash-status .flclash-log-search {
+		grid-column: 1 / -1;
+	}
+	.flclash-status .flclash-log-source-select,
+	.flclash-status .flclash-log-level-select {
+		width: 100% !important;
+		min-width: 0 !important;
+		max-width: 100% !important;
+		box-sizing: border-box;
+	}
+	.flclash-status .flclash-log-actions {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+	}
+	.flclash-status .flclash-log-actions .btn {
+		width: 100%;
+		box-sizing: border-box;
+		margin: 0;
+		min-height: 34px;
+		padding: 6px 4px;
+		font-size: 12px;
+		white-space: nowrap;
+	}
+	.flclash-status .flclash-logview {
+		height: 46vh;
+		max-height: 52vh;
+	}
+}
+
+/* Round 2: tight alignment fixes (profiles buttons, advanced lazy tabs,
+ * status card balance, single-line connectivity, aligned health badges) */
+
+/* Profiles card action buttons: fixed-height grid, never stretched */
+.flclash-profiles .flp-card-actions {
+	align-items: center;
+}
+
+.flclash-profiles .flp-card-actions .btn {
+	box-sizing: border-box;
+	height: 32px !important;
+	min-height: 32px !important;
+	max-height: 32px !important;
+	padding: 0 11px !important;
+	line-height: 1.25 !important;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+@media (max-width: 860px) {
+	.flclash-profiles .flp-card-actions {
+		display: flex !important;
+		flex-wrap: nowrap !important;
+		flex-direction: row !important;
+		height: auto !important;
+		min-height: 0 !important;
+		max-height: none !important;
+		align-items: center !important;
+		align-content: flex-start !important;
+		justify-content: flex-start !important;
+		gap: 6px;
+	}
+	.flclash-profiles .flp-card-actions .btn {
+		flex: 1 1 0 !important;
+		width: auto !important;
+		min-width: 0 !important;
+		height: 34px !important;
+		min-height: 34px !important;
+		max-height: 34px !important;
+		padding: 0 3px !important;
+		font-size: 12px;
+	}
+	.flclash-profiles .flp-url {
+		flex: 1 1 auto;
+		white-space: nowrap !important;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		overflow-wrap: normal;
+		word-break: normal;
+	}
+}
+
+/* Advanced tables: stop 1-char squeezing of tags/categories and ms units */
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table td.td {
+	overflow-wrap: break-word !important;
+	word-break: normal !important;
+}
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table td.td:first-child,
+.flclash-advanced #cbi-flclash .fla-scroll-table table.flclash-table th.th:first-child {
+	white-space: nowrap !important;
+	overflow-wrap: normal !important;
+	min-width: 56px;
+}
+.flclash-advanced #cbi-flclash .fla-upstream-table table.flclash-table td.td:not(:last-child),
+.flclash-advanced #cbi-flclash .fla-upstream-table table.flclash-table th.th:not(:last-child) {
+	white-space: nowrap !important;
+}
+.flclash-advanced #cbi-flclash .fla-source-table table.flclash-table td.td:nth-child(1),
+.flclash-advanced #cbi-flclash .fla-source-table table.flclash-table td.td:nth-child(3),
+.flclash-advanced #cbi-flclash .fla-source-table table.flclash-table td.td:nth-child(4) {
+	white-space: nowrap !important;
+}
+
+/* Status: balanced top grid and compact hero */
+.flclash-status .fls-hero {
+	padding: 12px 16px !important;
+}
+.flclash-status .fls-hero-head {
+	margin-bottom: 8px;
+}
+.flclash-status .fls-hero-actions {
+	margin-top: 9px;
+	padding-top: 9px;
+}
+
+.flclash-status .fls-grid-top {
+	grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
+	align-items: stretch;
+	gap: 14px;
+	margin-top: 14px;
+}
+.flclash-status .fls-side-col {
+	gap: 14px;
+	min-height: 0;
+}
+.flclash-status .fls-conn-card {
+	display: flex;
+	flex-direction: column;
+}
+.flclash-status .fls-conn-card > .flclash-conn {
+	flex: 1 1 auto;
+}
+
+/* Status card header right-side tool group (Refresh IP info / Geo update) */
+.flclash-status .fls-head-tools {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.flclash-status .fls-head-tools .fls-sampled {
+	font-size: 11.5px;
+	opacity: .65;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.flclash-status .fls-head-btn,
+.flclash-status .fls-card-head > .btn {
+	box-sizing: border-box;
+	height: 30px !important;
+	min-height: 30px !important;
+	margin: 0 !important;
+	padding: 0 10px !important;
+	font-size: 12px !important;
+	line-height: 1.2 !important;
+	white-space: nowrap;
+}
+
+/* Connectivity: single-line rows with ellipsized URL and aligned status pill */
+.flclash-status .flclash-conn-head {
+	display: grid !important;
+	grid-template-columns: minmax(0, 1fr) 4.6rem 4.8rem;
+	gap: 8px;
+	align-items: center;
+	padding: 0 4px 6px;
+	font-size: 11.5px;
+	white-space: nowrap;
+}
+.flclash-status .flclash-conn-head > span:nth-child(2) {
+	text-align: right;
+	padding-right: 0;
+}
+.flclash-status .flclash-conn-head > span:nth-child(3) {
+	text-align: right;
+	padding-right: 4px;
+}
+.flclash-status .flclash-conn-row {
+	display: grid !important;
+	grid-template-columns: minmax(0, 1fr) 4.6rem 4.8rem;
+	gap: 8px;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 32px;
+	padding: 4px 4px;
+}
+.flclash-status .flclash-conn-name {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	min-width: 0;
+	font-size: 12.5px;
+	white-space: nowrap;
+}
+.flclash-status .flclash-conn-url {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: block;
+	margin-top: 0;
+	font-size: 11px;
+	white-space: nowrap !important;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+.flclash-status .flclash-conn-latency {
+	text-align: right;
+	padding-right: 0;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.flclash-status .flclash-conn-state {
+	justify-self: end;
+	box-sizing: border-box;
+	min-width: 50px;
+	padding: 1px 8px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 500;
+	line-height: 1.5;
+	text-align: center !important;
+}
+.flclash-status .flclash-conn-state.is-ok {
+	background: rgba(34, 160, 107, .12);
+}
+.flclash-status .flclash-conn-state.is-fail {
+	background: rgba(217, 83, 79, .12);
+}
+.flclash-status .flclash-conn-state.is-testing {
+	background: rgba(127, 127, 127, .12);
+}
+
+/* Outbound: compact 2-col KV with no duplicate long ISP caption */
+.flclash-status .fls-outbound .flclash-kv.fls-kv-compact {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 18px;
+	margin-bottom: 4px;
+}
+.flclash-status .fls-outbound .flclash-k {
+	font-size: 11.5px;
+	text-transform: none;
+	letter-spacing: 0;
+	margin-bottom: 3px;
+}
+.flclash-status .fls-outbound .flclash-v {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	overflow-wrap: normal;
+	word-break: normal;
+	font-size: 13px;
+}
+.flclash-status .fls-outbound .fls-subval {
+	display: block;
+	margin-top: 2px;
+	font-size: 11.5px;
+	opacity: .68;
+}
+.flclash-status .fls-outbound details {
+	margin-top: 8px !important;
+	padding-top: 7px;
+}
+.flclash-status .fls-outbound details:not([open]) > *:not(summary) {
+	display: none !important;
+}
+
+/* Environment: real 3-col grid with fixed-width badges (badges line up) */
+.flclash-status .fls-env-grid {
+	grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+	align-items: stretch;
+	gap: 16px 24px;
+}
+.flclash-status .flclash-health {
+	display: grid !important;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px 10px;
+}
+.flclash-status .flclash-health-row {
+	display: flex !important;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	box-sizing: border-box;
+	min-height: 32px;
+	padding: 5px 10px !important;
+	border: 0 !important;
+	border-radius: 8px;
+	background: rgba(127, 127, 127, .055);
+}
+.flclash-status .flclash-health-label {
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	overflow-wrap: normal;
+	min-width: 0;
+}
+.flclash-status .flclash-health-row .label {
+	display: inline-flex !important;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 50px !important;
+	min-width: 50px !important;
+	flex: 0 0 50px !important;
+	padding: 1px 4px !important;
+	font-size: 11.5px;
+	line-height: 1.45;
+	text-align: center !important;
+}
+.flclash-status .fls-mem-box {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+}
+
+@media (max-width: 1240px) {
+	.flclash-status .flclash-health {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+@media (max-width: 1080px) {
+	.flclash-status .fls-env-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.flclash-status .flclash-health {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+@media (max-width: 860px) {
+	.flclash-status .fls-grid-top {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.flclash-status .flclash-conn-head {
+		grid-template-columns: minmax(0, 1fr) 3.8rem 4.2rem;
+		gap: 6px;
+	}
+	.flclash-status .flclash-conn-row {
+		grid-template-columns: minmax(0, 1fr) 3.8rem 4.2rem;
+		gap: 6px;
+		min-height: 31px;
+		padding: 4px 2px;
+	}
+	.flclash-status .flclash-conn-name {
+		gap: 6px;
+		font-size: 12px;
+	}
+	.flclash-status .flclash-conn-url {
+		font-size: 10.5px;
+	}
+	.flclash-status .flclash-conn-latency {
+		min-width: 0;
+		padding-right: 0;
+		font-size: 11.5px;
+	}
+	.flclash-status .flclash-conn-state {
+		min-width: 44px;
+		padding: 1px 6px;
+		font-size: 11px;
+	}
+	.flclash-status .fls-head-tools .fls-sampled {
+		display: none;
+	}
+	.flclash-status .flclash-health {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 5px 8px;
+	}
+	.flclash-status .flclash-health-row {
+		padding: 5px 8px !important;
+		gap: 6px;
+	}
+	.flclash-status .flclash-health-label {
+		font-size: 11.5px;
+	}
+	.flclash-status .flclash-health-row .label {
+		width: 44px !important;
+		min-width: 44px !important;
+		flex-basis: 44px !important;
+		font-size: 11px;
+	}
+}
+@media (max-width: 370px) {
+	.flclash-status .flclash-health {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Final polish pass */
+.flclash-status .fls-version-card .flclash-k {
+	text-transform: none;
+}
+.flclash-status .fls-hero .flclash-badges .label {
+	text-transform: none;
+}
+@media (max-width: 380px) {
+	.flclash-profiles .flp-card-actions {
+		grid-template-columns: none !important;
+		display: flex !important;
+		flex-wrap: nowrap !important;
+	}
+}
+
+/* active bar natural width */
+.flclash-profiles .flp-active-card {
+	justify-content: start;
+}
