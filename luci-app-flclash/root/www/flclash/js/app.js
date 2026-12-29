@@ -488,7 +488,7 @@
         '<span class="stat-pill is-primary"><span class="stat-count" data-role="conn-count">' + ui.count(stats.connections || 0) + '</span>' +
           '<span class="stat-label">实时连接</span></span>' +
       '</div>' +
-      '<div class="table-wrap is-scrollable" data-role="connections-table">' + ui.empty('暂无连接', 'requests') + '</div>' +
+      '<div class="table-wrap" data-role="connections-table">' + ui.empty('暂无连接', 'requests') + '</div>' +
     '</section>';
   }
 
@@ -747,7 +747,9 @@
     const copyButton = ui.$('[data-act="copy-ip"]', node);
     if (copyButton) copyButton.addEventListener('click', function () { copy((state.status && state.status.localIp) || ''); });
 
-    ui.$$('[data-go]', node).forEach(function (item) {
+    const goTargets = ui.$$('[data-go]', node);
+    if (node.hasAttribute && node.hasAttribute('data-go')) goTargets.unshift(node);
+    goTargets.forEach(function (item) {
       ui.pressable(item, function () { navigate(item.getAttribute('data-go')); });
     });
   }

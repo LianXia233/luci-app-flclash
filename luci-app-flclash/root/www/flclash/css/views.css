@@ -504,12 +504,15 @@
   flex: 1;
   justify-content: space-evenly;
   align-content: stretch;
-  max-height: 380px;
-  overflow-y: auto;
 }
-.dash-row.is-tables .connections-card,
 .dash-row.is-tables .card[data-role="connections"] { display: flex; flex-direction: column; }
-.dash-row.is-tables .card[data-role="connections"] .table-wrap.is-scrollable { max-height: 380px; flex: 1; }
+/* Dashboard summary cards never create nested scroll containers: wheel and
+ * touch gestures anywhere on them must scroll the page itself. */
+.card[data-role="connections"] .table-wrap[data-role="connections-table"] {
+  overflow: visible;
+  max-height: none;
+  flex: 0 0 auto;
+}
 
 /* Shared connection tables */
 .conn-table td.c-target { white-space: normal; }
