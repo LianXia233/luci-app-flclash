@@ -1,140 +1,109 @@
-# Rust Native Async Probe Engine — 源码审计与实现说明
+# Rust 原生异步探针引擎
 
-> **2.0 状态**：mihomo 内核已从本仓库移除，探针只服务 sing-box。下文保留的是当时的实测记录（含与 mihomo 的对比），作为"为什么选 sing-box"的论据，不代表现存代码路径（当前版本中 `flclash-api` 默认监听 `0.0.0.0:9098`，`sing-box` 控制器监听 `127.0.0.1:9097`）。
+> 对应代码：`flclash-api/src/probe/`。仅服务 `sing-box` 内核；节点延迟、直连诊断与批量测速共用同一套调度与错误模型。
 
+---
 
-版本：`1.7.5`
-审计时间：2026-12-02  
-项目：`luci-app-flclash`
+## 1. 设计目标
 
-## 1. 现有架构（基于仓库与设备源码）
+早期 WebUI 测速由前端直接发起 `/proxies/{name}/delay` 或 group-delay，后端把请求透传给 sing-box 控制器。这带来几个问题：并发无上限、没有统一取消与任务上下文、控制器在 keep-alive 下返回 `Content-Length` 但不关闭连接时 `read_to_end` 会误判超时、失败原因被压成单一 `timeout`，且无法把代理链路与直连网络故障区分开。
 
-```text
-LuCI 视图 (status.js / proxies.js / tools.js)
-        │
-        ▼
-/www/flclash/js/api.js  →  /flclash/api/*（前端静态 API 客户端）
-        │
-        ▼
-flclash-api（Tokio + axum，127.0.0.1:9099 或 unix socket）
-        │
-        ├── profiles.rs / coremgmt.rs  →  /etc/init.d/flclash → 内核进程
-        ├── ctrl.rs                  →  控制器 HTTP（现支持 Content-Length/chunked/EOF）
-        ├── api.rs                   →  auth + 原有 API
-        └── probe/                   →  新增统一探测引擎
-```
+原生探针引擎把测速收敛为后端统一调度：有界并发、可取消、按内核代际隔离结果，并保留分阶段的结构化错误。
 
-两套内核都不是“另一个代理二进制”的简单别名：它们各自有独立的配置格式、启动参数、控制器行为与节点表示。
-
-| 项目 | mihomo | sing-box |
-|---|---|---|
-| 设备版本 | `v1.19.34` | `1.15.0-alpha.13` |
-| 配置 | `/etc/flclash/config.yaml` | `/etc/flclash/config.yaml.singbox.json` |
-| 控制器 | Clash controller `/version`、`/proxies`、`/proxies/{name}/delay` | 同路径的 Clash API 兼容层 |
-| 节点稳定 ID | `/proxies` 返回 `id`（UUID） | 部分版本不返回 `id`，使用配置指纹回退 |
-| 组延迟 | `/group/{name}/delay` 可用 | selector/urltest 组只健康检查当前成员；统一引擎逐节点测试 |
-| 节点名称 | 来自配置 `proxies[].name` | 来自 `outbounds[].tag` |
-| 切换 | `coremgmt::switch` 生成 config.yaml | 转换为 `config.yaml.singbox.json` 后启动 |
-
-## 2. 原测速调用链与瓶颈
-
-原 WebUI 的测速是前端发起多次 `/proxies/{name}/delay` 或 group-delay，后端 `ctrl_req` 直接转发控制器。问题：
-
-1. 前端并发无统一上限，节点多时同时打控制器。
-2. 没有队列超时、没有统一取消、没有任务上下文；切换内核时旧请求仍可能回来。
-3. `ctrl_req` 使用 `read_to_end`，在 SSH 隧道/keep-alive 下控制器返回 `Content-Length` 但不关闭连接，健康检查误判超时。
-4. 失败原因被压缩成单一超时，无法区分代理握手、节点不存在、API 不可用。
-5. 没有统一的直连 DNS/TCP/TLS/HTTP/ICMP 诊断，无法与代理延迟区分。
-
-## 3. 新引擎架构
+## 2. 架构
 
 ```text
-POST /flclash/api/probe/batch
+POST /flclash/api/probe/batch  ·  /probe/cancel  ·  /probe/direct
         │
         ▼
-ProbeEngine（单实例，Arc<AppState>.probe）
-  ├── TaskManager / EventBus（复用原有任务与事件）
-  ├── epoch（内核切换代际）
-  ├── Semaphore（并发上限，默认 8，最大 16）
-  ├── JoinSet（有界批量调度，边完成边回收）
-  ├── CancellationToken（整批取消）
+ProbeEngine（Arc<AppState>.probe，单实例）
+  ├── epoch（内核代际栅栏）+ CancellationToken（整批/单任务取消）
+  ├── Semaphore（并发上限）+ JoinSet（有界批量调度，边完成边回收）
+  ├── TaskManager / EventBus（任务进度与 proxy.delay 事件）
+  ├── Adapter → sing-box Clash API（127.0.0.1:9097）
+  │     ├── GET /version                 → 内核识别与可用性
+  │     ├── GET /proxies                 → UnifiedNode 列表
+  │     └── GET /proxies/{name}/delay    → 真实代理链路延迟
+  └── net::direct（直连 TCP / TLS / HTTP / HTTPS / DNS / ICMP）
         │
         ▼
-KernelAdapter（按 coremgmt 实际内核选择）
-  ├── /version 与控制器可用性
-  ├── /proxies 解析 → UnifiedNode
-  ├── /proxies/{name}/delay?timeout&url（真实代理链路）
-  └── 原生错误 + 统一错误
-        │
-        ▼
-ProbeResult → stats → event `proxy.delay` → WebUI 节点卡片
+ProbeResult → 统计 → 事件 `proxy.delay` → WebUI 节点卡片 / LuCI 状态页
 ```
 
-### 3.1 节点身份
+核心文件：
 
-- mihomo：优先 `kind:id`（控制器 UUID），稳定且不受重命名影响。
-- sing-box：控制器无 `id` 时，使用 `config.yaml.singbox.json` 的 `outbounds` 配置指纹（FNV-1a 64，凭据参与哈希但不输出）；最后才退回 `name+type`。
-- 所有节点结果都带 `kernel`，不会与另一内核结果混用。
+| 文件 | 职责 |
+| --- | --- |
+| `engine.rs` | `ProbeEngine`、`BatchRequest`、批量调度、epoch 与取消 |
+| `kernel.rs` | `detect` / `capabilities` / `Adapter`，与 sing-box 控制器交互 |
+| `node.rs` | 节点身份指纹与回退 ID |
+| `net.rs` | 直连诊断传输层（TCP / TLS / HTTP / DNS / ICMP） |
+| `types.rs` | `UnifiedNode`、`ProbeOptions`、`ProbeResult`、`ProbeError` 等统一模型 |
 
-### 3.2 错误模型
+### 2.1 调度与生命周期
 
-`ProbeError` 保留 `code`、`stage`、`message`、`native`。控制器错误原样保留（脱敏后），不会把 DNS/TCP/TLS/HTTP/代理失败统一改写成 timeout。
+- **单批互斥**：同一时刻只允许一个批量任务在跑；重复点击复用正在进行的 `taskId`，不叠加控制器负载。
+- **有界并发**：并发数由 `probe.concurrency`（默认 8，最大 16）或按 `/proc/meminfo` 自动推导（<128 MB → 4，<512 MB → 6，其余 → 8）；`Semaphore` 限制并发，`JoinSet` 边完成边回收结果，不会创建无界 future。
+- **代际隔离**：`begin_kernel_switch()` 递增 `epoch` 并取消所有 token；晚到的旧任务结果因 epoch 不匹配被丢弃，不会写入新内核的节点视图。
+- **取消**：`POST /probe/cancel` 按任务 ID 取消，返回被取消的批次数；已完成的结果保留，整批取消不丢已测出的数据。
 
-### 3.3 生命周期
+### 2.2 节点身份
 
-`profiles::service()` 的 stop/restart 与 `coremgmt::switch()` 在切换前调用 `ProbeEngine::begin_kernel_switch()`：递增 epoch 并取消所有 token。晚到的旧任务结果因 epoch 不匹配被丢弃，不会写入新内核节点视图。
+sing-box 的 Clash API 可能不返回稳定的 `id`，因此节点身份按以下顺序确定：
 
-## 4. 能力矩阵
+1. 控制器返回的稳定 ID（若存在）。
+2. `config.yaml.singbox.json` 中 `outbounds` 的配置指纹（FNV-1a 64，凭据参与哈希但不输出）。
+3. 回退到 `name + type` 的派生 ID。
 
-| 功能 | mihomo | sing-box | 统一适配层 |
-|---|---|---|---|
-| 内核识别 | `coremgmt::active` + `/version` | 同左；API banner 兜底 | `KernelInfo` |
-| 版本 | `/version` | `/version` | 统一字段 |
-| 节点列表 | `/proxies` | `/proxies` | `UnifiedNode` |
-| 节点唯一标识 | 控制器 `id` | 配置指纹回退 | `nodeId` |
-| 节点延迟 | `/proxies/{name}/delay` | 同路径 | `probe_node` |
-| 组延迟 | 原生 `/group/{name}/delay` | 不信任整组，逐节点 | 统一逐节点 |
-| TCP 直连 | 引擎 socket2/Tokio | 同左 | `probe_direct(tcp)` |
-| TLS 直连 | 引擎 rustls | 同左 | `probe_direct(tls)` |
-| HTTP/HTTPS 直连 | 引擎手写 HTTP/1.1 | 同左 | `probe_direct(http/https)` |
-| DNS 直连 | 引擎 UDP/TCP | 同左 | `probe_direct(dns)` |
-| ICMP | ping socket（需权限） | 同左 | `probe_direct(icmp)` |
-| 批量 | 统一 JoinSet/Semaphore | 同左 | `probe_batch` |
-| 取消 | CancellationToken | 同左 | `probe_cancel` |
-| 超时 | 控制器 timeout + 引擎阶段超时 | 同左 | 分阶段错误 |
+所有结果都带 `kernel` 字段，不与其它来源的结果混用。
 
-## 5. 直连测试语义
+### 2.3 错误模型
 
-- `tcp`：DNS → TCP connect，只报告 TCP，不标记为代理延迟。
-- `tls`：DNS → TCP → TLS 握手 + 证书验证，不关闭证书校验。
-- `http`：仅接受 `http://`；`https`：仅接受 `https://`。
-- `dns`：支持 A/AAAA/CNAME/MX/TXT/NS/SRV/PTR，UDP 失败/截断时 TCP 回退。
-- `icmp`：ICMPv4/ICMPv6 echo，统计 min/max/avg/jitter/丢包；无权限时明确返回错误，不伪装成功。
-- 直连结果 UI 明确标注“不经过当前代理节点”。
+`ProbeError` 保留 `code`、`stage`、`message`、`native` 四层信息：控制器错误在脱敏后原样保留，不把 DNS / TCP / TLS / HTTP / 代理失败统一改写成 `timeout`。这样前端能区分「节点不存在」「代理握手失败」「上游不可用」与「网络超时」。
 
-## 6. 真实测试记录
+## 3. 能力矩阵
 
-- `cargo test`：126 项通过（含 10 项 probe 单测）。
-- 本地 mihomo（设备隧道）：4 节点批量成功，`SGP 71ms / HKG 105ms / TWN 145ms / USA 219ms`，总任务约 1.4s，P50 125ms、P90 196.8ms、P95 207.9ms。
-- 取消：并发 1、超时 5000，启动后立即取消，任务 `done`、`cancelled:true`，保留已完成结果。
-- 设备切换 sing-box 后 `capabilities` 正确识别 `kind=sing-box`、`apiVersion=sing-box 1.15.0-alpha.13`，epoch 自增。首次切换时逐节点 `/delay` 返回 HTTP 503，日志为 `dial tcp 155.103.116.238:32001: connect: no route to host`。排查确认：节点带 `mptcp: true`，mihomo 实际连接的是 `172.236.139.17` 等 MPTCP peer，而系统 DNS 只返回不可达的 `155.103.116.238`；sing-box 没有 MPTCP outbound，因此仍拨死地址。引擎把 503 归一化为 `proxy_handshake_error`，没有伪造延迟。
-- 修复：切换到 sing-box 前在 mihomo 仍运行时触发组延迟，从 `/proc/net/tcp` 学习每个节点端口的真实 peer，再按 `server_port` 改写 sing-box JSON 的 `server`（1.9+ 由 `peer::patch_singbox_peers` 纯 Rust 实现，转换器和 `coremgmt::switch` 调用）。实测批量 4 节点得到 `SGP 239ms / HKG 292ms / TWN 380ms` 成功、`USA 503` 失败（success 3/4）；代理出口与 mihomo 一致为 `58.96.192.65`。USA 的 503 是该节点上游不可用，不是 Adapter 或 sing-box 识别错误。
-- sing-box-only 兜底实测（活动内核 sing-box、主 mihomo 未运行）：临时 mihomo 在 19097 启动，组延迟实际拨通 HKG/SGP/TWN/USA（596/636/524/829ms），从 `/proc/net/tcp` 学到 `3.0.61.224` 等真实 peer；临时进程退出后，sing-box 用这些 peer 批量得到 3/4 成功（SGP 296、HKG 356、TWN 372ms，USA 仍 503）。未写入 fake-ip。
-- 直连本地 VM：`https://example.com/` 200（DNS 3ms/TCP 144ms/TLS 147ms/TTFB 333ms/总 629ms）；`https://www.baidu.com/` 200；`http://example.com/` 200；ICMP `1.1.1.1` 平均 92ms；`https://httpbingo.org/redirect/2` 200，`redirects=2`。
+`GET /probe/capabilities` 返回的当前能力：
 
-## 6.1 设备实测补充（1.7.0 首包与 1.7.1 peer 修复）
+| 能力 | 支持 | 说明 |
+| --- | --- | --- |
+| `nodeList` | ✅ | 从 `/proxies` 解析节点 |
+| `nativeNodeDelay` | ✅ | `/proxies/{name}/delay` 测真实代理链路 |
+| `nativeGroupDelay` | ❌ | sing-box 的 `/group/{name}/delay` 只健康检查 selector/urltest 的**当前选中成员**，因此引擎逐节点显式探测 |
+| `proxyHttp` / `proxyHttps` | ✅ | 经代理的 HTTP / HTTPS 探测 |
+| `tcp` / `tls` / `dns` / `icmp` | ✅ | 原生直连诊断 |
+| `batch` / `cancel` | ✅ | 有界批量与取消 |
 
-- 设备 `1.7.0` 安装后，`/flclash/api/probe/capabilities` 返回 `running:true`、`apiVersion:v1.19.34`。
-- 设备直连 `https://example.com/` 当时返回 `198.18.0.4`（内核 fake-ip）和 1ms TCP；这是 TUN/fake-ip 路径，不能当作公网直连结果。随后加入 fake-ip 检测：`198.18.0.0/15` 会改用 `flclash.probe.dns`（默认 `223.5.5.5:53`）重新解析，避免把 TUN 路径当成直连。
-- 设备 ICMP 首包返回 `permission_denied`（`SOCK_DGRAM` ping socket 被 `ping_group_range` 拒绝）；已加入 `SOCK_RAW` 回退，RAW IPv4 接收会跳过 IP 头。需要新包复测。
+## 4. 直连测试语义
 
-## 7. 已知限制
+`net::direct` 的结果与代理延迟严格区分，UI 明确标注「不经过当前代理节点」。
 
-- ICMPv6 代码路径已实现，但当前设备/网络未做独立实机验证。
-- HTTP 重定向默认最多跟随 3 次（请求可用 `followRedirects` 调整，最大 5），次数在 `nativeResult.redirects` 返回。
-- 500 节点压力测试需要构造配置或 mock 控制器，尚未在真机执行。
-- sing-box 的稳定 ID 依赖 `config.yaml.singbox.json` 指纹；长期订阅更新后的 ID 变化仍需观察。
-- `1.7.5`–`2.2.5` 曾由 `peer::patch_singbox_peers` 在转换阶段查询机场私有 DoH 并把节点 `server` 改写为字面量 IP。该做法在机场轮换节点 IP（或地址族变化）后会让所有节点拨向过期地址而超时，`2.2.6` 起已移除该模块（`2.2.7` 起启动时重新应用路由器不变式，升级前生成的 config.yaml 也会自动补上新的分流规则）：节点域名原样保留，由 sing-box 通过 `domain_resolver: dns-provider-local`（本地 DNS 引擎守卫端口）在拨号时按 TTL 重新解析，`ip-version: ipv6-prefer` 的节点使用 `prefer_ipv6` 策略；DNS 引擎并发竞速订阅下发的全部机场私有 DoH（`proxy-server-nameserver`，带熔断与失败切换），全部不可用时回退国内解析器，单个私有 DoH 超时不会导致所有节点失联。
-- `mptcp` 节点会在转换器中补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这不是 Adapter 伪造，需按节点能力如实展示。
-- 节点上游整体异常时（mihomo 与 sing-box 同时出现 TLS EOF），sing-box 批量同样失败；这是节点网络问题，不能归因于内核兼容。
-- 直连 DNS 在本地 VM 的 `127.0.0.1:1053` 不是设备 DNS；设备上 `127.0.0.1:1053` 是内核 fake-ip DNS，返回 `198.18.x.x`，DNS 诊断模式会如实显示该结果。
+| `mode` | 流程 | 说明 |
+| --- | --- | --- |
+| `tcp` | DNS → TCP connect | 只报告 TCP 连通性，不标记为代理延迟 |
+| `tls` | DNS → TCP → TLS 握手 + 证书验证 | 不关闭证书校验 |
+| `http` / `https` | 完整 HTTP 事务 | 协议前缀严格匹配；默认最多跟随 3 次重定向（可调，最大 5），次数在 `nativeResult.redirects` 返回 |
+| `dns` | UDP/TCP 查询 | 支持 A / AAAA / CNAME / MX / TXT / NS / SRV / PTR，UDP 失败或截断时回退 TCP |
+| `icmp` | ICMPv4 / ICMPv6 echo | 统计 min / max / avg / jitter / 丢包；无权限时明确返回 `permission_denied`，不伪装成功 |
+
+直连诊断遇到 `198.18.0.0/15`（内核 fake-ip 段）时会改用 `flclash.probe.dns`（默认 `223.5.5.5:53`）重新解析，避免把 TUN/fake-ip 路径当成公网直连结果；`SOCK_DGRAM` ping socket 被 `ping_group_range` 拒绝时回退 `SOCK_RAW`。
+
+## 5. API
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /probe/capabilities` | 内核识别与能力矩阵（`KernelInfo` / `KernelCapabilities`） |
+| `POST /probe/batch` | 启动批量探测；支持 `group`、`nodes`、`mode`、`url`、`timeoutMs`、`concurrency`、`label` |
+| `POST /probe/cancel` | 取消进行中的探测任务 |
+| `POST /probe/direct` | 单次直连诊断（`DirectRequest`：`target`、`mode`、`timeoutMs`、`dnsServer`、`qtype`、`downloadLimit`、`followRedirects`） |
+
+批量探测结果通过 `proxy.delay` 事件推送到 WebUI 节点卡片与 LuCI 状态视图；任务进度可通过 `/tasks` 与 `/tasks/{id}` 查询。
+
+## 6. 已知限制
+
+- ICMPv6 代码路径已实现，但尚未在真机网络独立验证。
+- HTTP 重定向默认最多跟随 3 次，上限 5 次。
+- 500 节点压力测试尚未在真机执行（需要构造大配置或 mock 控制器）。
+- 节点域名由 sing-box 在拨号时按 TTL 重新解析，不再把节点 `server` 改写为字面量 IP；机场轮换节点 IP 或地址族变化时，依赖订阅侧解析结果与 DNS 引擎的故障转移。
+- 节点带 `mptcp: true` 时转换器会补 `tcp_multi_path: true`，但节点端若只接受完整 MPTCP 多子流，单路径 sing-box 仍可能返回 502；这是节点能力限制，按实际错误展示。
+- 节点上游整体异常时，代理链路探测与直连探测会如实反映失败，不做结果伪造。
