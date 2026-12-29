@@ -257,20 +257,62 @@ fn validate_rendered_yaml(yaml: &str) -> Result<(), String> {
 /// may intentionally reference policy groups that only exist in the active
 /// subscription, so it must not block background updates of other profiles.
 fn render_core_yaml(st: &AppState, yaml: &str) -> Result<(String, Vec<String>), String> {
-    let (merged, touched) = crate::mixin::apply_mixin(&st.data_dir, yaml)
+    let (merged, touched, dropped) = crate::mixin::apply_mixin_for_switch(&st.data_dir, yaml)
         .map_err(|e| format!("应用 mixin 失败: {e}"))?;
-    let final_yaml = enforce_router_layer(&merged)?;
-    if let Err(errors) = validate_rendered_yaml(&final_yaml) {
-        let mut message = format!("配置校验失败: {errors}");
-        if touched.iter().any(|key| key == "rules") && errors.contains("规则指向不存在的出口") {
-            message.push_str(
-                "。全局「配置混入」的 rules 可能引用了当前订阅不存在的策略组；\
-                 后台更新其他订阅不会再被它阻断，但启用该订阅前需要调整混入规则。",
-            );
-        }
-        return Err(message);
+    if !dropped.is_empty() {
+        // Never block a subscription switch on a global mixin that was written
+        // for another airport's policy groups; mixin.yaml is left intact.
+        eprintln!(
+            "flclash: 全局混入出口（{}）不存在于当前订阅，本次应用已跳过对应混入规则",
+            dropped.join("、")
+        );
+        st.bus.publish(
+            "system",
+            "config.mixin.skipped",
+            serde_json::json!({"droppedTargets": dropped}),
+        );
     }
+    let final_yaml = enforce_router_layer(&merged)?;
+    validate_rendered_yaml(&final_yaml).map_err(|errors| format!("配置校验失败: {errors}"))?;
     Ok((final_yaml, touched))
+}
+
+/// Every subscription's node names for group-less pickers, so users can tell
+/// which subscription a node belongs to while still picking directly.
+pub fn node_catalog(st: &AppState) -> Value {
+    let mut active_profile = String::new();
+    let mut sources = Vec::new();
+    for item in load_profiles(st) {
+        if item.active {
+            active_profile = item.id.clone();
+        }
+        let mut nodes: Vec<String> = Vec::new();
+        if let Ok(text) = std::fs::read_to_string(profile_file(st, &item.id)) {
+            if let Ok(doc) = serde_yaml::from_str::<Value>(&text) {
+                if let Some(list) = doc.get("proxies").and_then(|v| v.as_array()) {
+                    for entry in list {
+                        let Some(name) = entry.get("name").and_then(|n| n.as_str()) else {
+                            continue;
+                        };
+                        if name.is_empty() || nodes.iter().any(|n| n == name) {
+                            continue;
+                        }
+                        nodes.push(name.to_string());
+                    }
+                }
+            }
+        }
+        sources.push(serde_json::json!({
+            "id": item.id,
+            "name": item.name,
+            "active": item.active,
+            "nodes": nodes,
+        }));
+    }
+    serde_json::json!({
+        "activeProfile": active_profile,
+        "sources": sources,
+    })
 }
 
 /// Builds the offline cached sing-box document for a stored profile.
@@ -1297,11 +1339,17 @@ rules:
   - MATCH,选择节点
 ";
 
-        let apply_error = render_core_yaml(&st, yaml).unwrap_err();
+        let (applied, touched) = render_core_yaml(&st, yaml)
+            .expect("global mixin groups missing from the target subscription must not block switching");
+        assert_eq!(touched, vec!["rules".to_string()]);
+        assert!(applied.contains("MATCH,选择节点"), "{applied}");
         assert!(
-            apply_error.contains("节点选择☁"),
-            "active apply should still validate global mixin: {apply_error}"
+            !applied.contains("example.com"),
+            "unresolved mixin rule must be skipped: {applied}"
         );
+        // Original mixin file is untouched so other subscriptions keep it.
+        let saved = std::fs::read_to_string(dir.join("mixin.yaml")).unwrap();
+        assert!(saved.contains("节点选择☁"));
 
         let cached = render_stored_profile_yaml(yaml)
             .expect("background cache generation must not require another profile's group");

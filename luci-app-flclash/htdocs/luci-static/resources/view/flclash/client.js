@@ -170,62 +170,22 @@ function webuiSecretBox(controller) {
 
 /* ---------------------------------------------------------------- manual node
  *
- * The service tab used to only expose the on/off switch, so choosing a node
- * meant hopping to the "Proxy Groups" page. This picker keeps the authoritative
- * state in the core: it lists the selector groups, lists the members of the
- * selected group, and pushes the choice through the same REST call the group
- * page uses. Picking an auto group (fallback / load-balance) hands control back
- * to the core, which is what "undo my manual choice" means.
+ * Group-less, source-less picker: one flat list of every node across every
+ * subscription. Nodes are grouped visually under an <optgroup> label naming
+ * their subscription so it is always clear which subscription a node belongs
+ * to — but the user never has to pick a group or a subscription first.
+ * Selecting a node from another subscription switches to that subscription
+ * (skipping global mixin rules that target absent groups) and then selects
+ * the node by name.
  */
-const NODE_GROUP_KEY = 'flclash.nodegroup';
-
-function pickerGroups(state) {
-	const globalMode = !!(state && state.mode === 'global');
-	return ((state && state.groups) || []).filter((g) =>
-		(g.name !== 'GLOBAL' || globalMode) &&
-		g.selectable !== false && [ 'selector', 'select' ].includes(String(g.type || '').toLowerCase()));
-}
-
-function pickerMembers(state, group) {
-	if (!group)
-		return [];
-	return ((state && state.nodes) || []).filter((n) =>
-		(n.groups || []).includes(group.name) || n.group === group.name);
-}
-
 function manualNodePicker(state, controller) {
-	const profSel = E('select', { 'class': 'cbi-input-select' });
-	const groupSel = E('select', { 'class': 'cbi-input-select' });
 	const nodeSel = E('select', { 'class': 'cbi-input-select' });
 	const note = E('span', { 'class': 'cbi-section-descr flclash-node-note' });
 	let current = state || { groups: [], nodes: [] };
-	let groupName = null;
-	let profiles = [];
+	let sources = [];
+	let activeProfileId = '';
+	let choices = [];
 
-	/* 节点列表只反映正在运行的那份配置；这里多给一个“配置”下拉：选了别的
-	 * 配置就先应用它，核心重载后自动刷新成那份配置的组和节点，再挑节点。 */
-	function paintProfiles() {
-		const options = [ E('option', { 'value': '' }, _('运行中的配置')) ];
-		for (const profile of profiles) {
-			options.push(E('option', {
-				'value': profile.id,
-				'selected': profile.active ? 'selected' : null
-			}, (profile.name || profile.id) + (profile.active ? '  ✓' : '')));
-		}
-		dom.content(profSel, options);
-		const active = profiles.find((p) => p.active);
-		if (active)
-			profSel.value = active.id;
-	}
-
-	/* Long actions disable their button while in flight: no double submit and
-	 * immediate feedback instead of a click that appears to do nothing.
-	 *
-	 * Do NOT use `btn.disabled` as the re-entry guard: LuCI's
-	 * ui.createHandlerFn() adds `spinning` and sets disabled=true *before*
-	 * calling the handler, so the guard was always true and every click was a
-	 * silent no-op (profile switch and node pre-selection never reached the
-	 * backend). A private flag tracks our own in-flight call instead. */
 	function withBusy(btn, label, fn) {
 		if (btn._flclashBusy)
 			return Promise.resolve();
@@ -239,153 +199,132 @@ function manualNodePicker(state, controller) {
 		});
 	}
 
-	/* 下拉只改变选择，不落盘：切换配置是一个显式动作，交给旁边的按钮，
-	 * 其余表单项仍旧只在“保存并应用”时提交。 */
-	const profBtn = E('button', {
-		'type': 'button',
-				'class': 'btn',
-		'click': ui.createHandlerFn(controller, () => withBusy(profBtn, _('切换'), () => {
-			const id = profSel.value;
-			const profile = profiles.find((p) => p.id === id);
-			if (!profile) {
-				fc.notifyError(_('请先选择一个配置。'));
-				return;
-			}
-			if (profile.active) {
-				fc.notifyOk(_('该配置已在运行。'));
-				return;
-			}
-			fc.notifyOk(_('正在切换到配置 %s…').format(profile.name || profile.id));
-			return Promise.resolve(fc.run(fc.applyProfile, { id: id }, 180000))
-				.then(() => fc.proxies())
-				.then((res) => {
-					update(res);
-					return fc.profiles();
-				})
-				.then((res) => {
-					profiles = (res && res.profiles) || [];
-					paintProfiles();
-				});
-		}))
-	}, [ _('切换') ]);
-
-	function groupByName(name) {
-		return pickerGroups(current).find((g) => g.name === name) || null;
-	}
-
-	function preferredGroup() {
-		const groups = pickerGroups(current);
-		const stored = groupName || (window.localStorage ? window.localStorage.getItem(NODE_GROUP_KEY) : null);
-		const hit = groups.find((g) => g.name === stored);
-		if (hit)
-			return hit;
-		const named = groups.find((g) => /节点选择|selector|proxy/i.test(g.name) && g.name !== 'GLOBAL');
-		return named || groups.find((g) => g.name !== 'GLOBAL') || groups[0] || null;
-	}
-
-	function paintGroups() {
-		const groups = pickerGroups(current);
-		dom.content(groupSel, groups.length
-			? groups.map((g) => E('option', { 'value': g.name }, [ g.name ]))
-			: [ E('option', { 'value': '' }, _('No selectable group.')) ]);
-		if (groupName && !groups.some((g) => g.name === groupName))
-			groupName = null;
-		if (!groupName) {
-			const fallback = preferredGroup();
-			groupName = fallback ? fallback.name : null;
-		}
-		if (groupName)
-			groupSel.value = groupName;
+	function currentNodeName() {
+		if (current.running === false && current.pending && current.pending.name)
+			return current.pending.name;
+		const groups = (current.groups || []).filter((g) =>
+			g.selectable !== false && [ 'selector', 'select' ].includes(String(g.type || '').toLowerCase()));
+		const main = groups.find((g) => g.name !== 'GLOBAL' && /节点选择|selector|proxy/i.test(g.name)) ||
+			groups.find((g) => g.name !== 'GLOBAL') || groups[0];
+		return (main && main.now) || '';
 	}
 
 	function paintNodes() {
-		const group = groupByName(groupName);
-		const members = pickerMembers(current, group);
-		dom.content(nodeSel, members.length
-			? members.map((n) => E('option', { 'value': n.name }, [ (n.isGroup ? '⇢ ' : '') + n.name ]))
-			: [ E('option', { 'value': '' }, _('No node in this group.')) ]);
-		dom.content(note, group
-			? (current.running === false
-				? (group.now
-					? _('Pre-selected: %s; it applies when the core starts.').format(group.name + ' → ' + group.now)
-					: _('The core is stopped; choose a node to pre-select.'))
-				: _('Current: %s').format(group.name + ' → ' + (group.now || '—')))
-			/* No selectable group says nothing about the core's state: it
-			 * usually means the active profile is an empty placeholder. The
-			 * old "core is not running" text was shown while the core was
-			 * demonstrably running, which sent users to the wrong page. */
-			: _('The active profile has no selectable group.'));
-		if (group && group.now)
-			nodeSel.value = group.now;
-	}
-
-	let lastPickerSig = '';
-	function update(next) {
-		if (next && Array.isArray(next.groups)) {
-			const sig = JSON.stringify([ !!next.running, next.groups ]);
-			if (sig === lastPickerSig)
-				return;
-			lastPickerSig = sig;
-			current = next;
-			if (!groupName) {
-				const group = preferredGroup();
-				groupName = group ? group.name : null;
-			}
-			paintGroups();
-			paintNodes();
+		const prevChoice = choices[Number(nodeSel.value)];
+		const defaultName = currentNodeName();
+		const nodesHtml = [];
+		choices = [];
+		for (const src of sources) {
+			const list = src.nodes || [];
+			if (!list.length)
+				continue;
+			const label = (src.name || src.id) + (src.active ? ' ✓' : '');
+			const opts = list.map((name) => {
+				const idx = choices.length;
+				choices.push({ profileId: src.id, sourceName: label, name: name });
+				return E('option', { 'value': String(idx) }, name);
+			});
+			nodesHtml.push(E('optgroup', { 'label': label }, opts));
 		}
+		if (!nodesHtml.length && (current.nodes || []).length) {
+			const opts = current.nodes.filter((n) => !n.isGroup).map((n) => {
+				const idx = choices.length;
+				choices.push({ profileId: activeProfileId, sourceName: '', name: n.name });
+				return E('option', { 'value': String(idx) }, n.name);
+			});
+			nodesHtml.push(...opts);
+		}
+		dom.content(nodeSel, nodesHtml.length
+			? nodesHtml
+			: [ E('option', { 'value': '' }, _('No nodes parsed from this profile.')) ]);
+
+		// Keep a user's in-progress dropdown pick across background polls; track
+		// by (subscription, node) identity so deletions never shift the pick.
+		const kept = prevChoice
+			? choices.findIndex((c) => c.profileId === prevChoice.profileId && c.name === prevChoice.name)
+			: -1;
+		if (kept >= 0)
+			nodeSel.value = String(kept);
+		else {
+			const hit = choices.findIndex((c) => c.name === defaultName && (!activeProfileId || c.profileId === activeProfileId));
+			const fallback = hit >= 0 ? hit : choices.findIndex((c) => c.name === defaultName);
+			if (fallback >= 0)
+				nodeSel.value = String(fallback);
+		}
+
+		const cur = currentNodeName();
+		dom.content(note, cur
+			? (current.running === false
+				? _('Pre-selected: %s. It applies when the core starts.').format(cur)
+				: _('Current: %s').format(cur))
+			: _('Current: %s').format('—'));
 	}
 
-	groupSel.addEventListener('change', () => {
-		groupName = groupSel.value || null;
-		if (window.localStorage)
-			window.localStorage.setItem(NODE_GROUP_KEY, groupName || '');
+	let lastSig = '';
+	function update(next) {
+		if (!next || !Array.isArray(next.groups))
+			return;
+		current = next;
+		paint();
+	}
+
+	function paint() {
+		const sig = JSON.stringify([
+			!!current.running,
+			(current.groups || []).map((g) => [ g.name, g.now, g.selectable ]),
+			(current.nodes || []).map((n) => n.name),
+			sources.map((s) => [ s.id, s.active, (s.nodes || []).length, (s.nodes || []).join(',') ])
+		]);
+		if (sig === lastSig)
+			return;
+		lastSig = sig;
 		paintNodes();
-	});
+	}
+
+	function refreshCatalog() {
+		return Promise.resolve(fc.nodeCatalog()).then((cat) => {
+			if (cat && Array.isArray(cat.sources)) {
+				sources = cat.sources;
+				activeProfileId = cat.activeProfile || (sources.find((s) => s.active) || {}).id || '';
+				paint();
+			}
+		}).catch(() => {});
+	}
 
 	const applyBtn = E('button', {
 		'type': 'button',
-				'class': 'btn cbi-button cbi-button-action',
+		'class': 'btn cbi-button cbi-button-action',
 		'click': ui.createHandlerFn(controller, () => withBusy(applyBtn, _('Apply'), () => {
-			const group = groupByName(groupName);
-			const name = nodeSel.value;
-			if (!group || !name) {
-				fc.notifyError(_('Pick a proxy group and a node first.'));
-				return;
+			const choice = choices[Number(nodeSel.value)];
+			if (!choice || !choice.name) {
+				fc.notifyError(_('No nodes parsed from this profile.'));
+				return Promise.resolve();
 			}
-			/* selectProxy's backend already closed stale connections before replying. */
-			return Promise.resolve(fc.run(fc.selectProxy, { group: group.name, name: name }))
+			const needProfileSwitch = choice.profileId && choice.profileId !== activeProfileId;
+			let chain = Promise.resolve();
+			if (needProfileSwitch) {
+				fc.notifyOk(_('正在切换到配置 %s…').format(choice.sourceName || choice.profileId));
+				chain = Promise.resolve(fc.run(fc.applyProfile, { id: choice.profileId }, 180000));
+			}
+			return chain
+				.then(() => fc.run(fc.selectProxy, { group: '', name: choice.name }, 60000))
 				.then((result) => {
-					if (result && result.pending)
-						fc.notifyOk(_('Pre-selected: %s. It applies when the core starts.').format(name));
-					return fc.proxies();
-				})
-				.then((res) => {
-					update(res);
-					if (!(res && res.running === false))
-						fc.notifyOk(_('Node switched: %s').format(group.name + ' → ' + name));
+					return Promise.resolve(fc.proxies()).then((res) => {
+						update(res);
+						if (result && result.pending)
+							fc.notifyOk(_('Pre-selected: %s. It applies when the core starts.').format(choice.name));
+						else if (!(res && res.running === false))
+							fc.notifyOk(_('Node switched: %s').format(choice.name));
+					}).then(() => refreshCatalog());
 				});
 		}))
 	}, [ _('Apply') ]);
 
-	update(state);
-	paintProfiles();
-	Promise.resolve(fc.profiles()).then((res) => {
-		profiles = (res && res.profiles) || [];
-		paintProfiles();
-	}).catch(() => {});
+	paint();
+	refreshCatalog();
 
 	return {
 		element: E('div', { 'class': 'flclash-node-picker' }, [
-			E('div', { 'class': 'flclash-node-row' }, [
-				E('span', { 'class': 'flclash-node-label' }, _('配置')),
-				profSel,
-				profBtn
-			]),
-			E('div', { 'class': 'flclash-node-row' }, [
-				E('span', { 'class': 'flclash-node-label' }, _('Proxy group')),
-				groupSel
-			]),
 			E('div', { 'class': 'flclash-node-row' }, [
 				E('span', { 'class': 'flclash-node-label' }, _('Node')),
 				nodeSel,
@@ -393,7 +332,8 @@ function manualNodePicker(state, controller) {
 			]),
 			E('div', { 'class': 'flclash-node-row is-note' }, note)
 		]),
-		update: update
+		update: update,
+		refreshCatalog: refreshCatalog
 	};
 }
 
@@ -486,8 +426,7 @@ return view.extend({
 		 * Apply. It sits right below the on/off switch because that is where
 		 * "the core is on, but which node is it using?" gets asked. */
 		picker = manualNodePicker(proxies, this);
-		o = s.taboption('service', form.DummyValue, '_manual_node', _('Manual node selection'),
-			_('Pick a group and a node; it applies immediately, and an auto group hands selection back to the core.'));
+		o = s.taboption('service', form.DummyValue, '_manual_node', _('Manual node selection'));
 		o.cfgvalue = function () {
 			return picker.element;
 		};
@@ -808,6 +747,9 @@ return view.extend({
 				return L.resolveDefault(fc.proxies(), null).then((px) => {
 					if (px && !px.error)
 						picker.update(px);
+					// Also refresh per-subscription sources so deleting a
+					// subscription removes its nodes from this list promptly.
+					return picker.refreshCatalog();
 				});
 			});
 			poll.add(refresh, 5);

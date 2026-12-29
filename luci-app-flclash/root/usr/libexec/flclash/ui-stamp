@@ -22,7 +22,7 @@ RES=/www/luci-static/resources
 VDIR=$RES/view/flclash
 WEB=/www/flclash
 MENU=/usr/share/luci/menu.d/luci-app-flclash.json
-VIEWS="client profiles node advanced status"
+VIEWS="client profiles advanced status"
 
 ver=${1:-dev}
 rel=${2:-0}
@@ -81,7 +81,7 @@ if [ -d "$VDIR" ]; then
 	done
 
 	if [ -f "$MENU" ]; then
-		sed -i -E "s#\"flclash/(client|profiles|node|advanced|status)(_[A-Za-z0-9._-]+)?\"#\"flclash/\1_${tag}\"#g" "$MENU"
+		sed -i -E "s#\"flclash/(client|profiles|advanced|status)(_[A-Za-z0-9._-]+)?\"#\"flclash/\1_${tag}\"#g" "$MENU"
 	fi
 fi
 

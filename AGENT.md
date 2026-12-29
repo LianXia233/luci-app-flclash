@@ -8,7 +8,7 @@ FlClash 的 OpenWrt / ImmortalWrt 移植，**单个包（`.apk` / `.ipk`）**同
 
 | 组成 | 位置 | 技术栈 |
 | --- | --- | --- |
-| LuCI 原生五视图（`client` / `profiles` / `node` / `advanced` / `status`） | `luci-app-flclash/htdocs/luci-static/resources/` | 纯 JS（LuCI Client-side MVC，无构建步骤） |
+| LuCI 原生四视图（`client` / `profiles` / `advanced` / `status`） | `luci-app-flclash/htdocs/luci-static/resources/` | 纯 JS（LuCI Client-side MVC，无构建步骤） |
 | HTML5 WebUI（`:9098/flclash/`） | `luci-app-flclash/root/www/flclash/` | 原生 ES5/ES6 + CSS，无框架、无打包 |
 | 后端 `flclash-api`（REST/WS、规则与 DNS 引擎、状态机、转换器、探针） | `flclash-api/src/` | Rust / Tokio + Axum + reqwest（进程内流式采样） |
 
@@ -23,7 +23,7 @@ luci-app-flclash/
     flclash.css                  所有 LuCI 视图共用样式（§6 约定都在这里）
     flclash.js                   LuCI rpcd/ubus 封装与通用 UI 辅助
     flclash/compat.js            FLCLASH_UI_VERSION 与资源缓存戳注入
-    view/flclash/*.js            五视图：client / profiles / node / advanced / status
+    view/flclash/*.js            四视图：client / profiles / advanced / status
   po/zh_Hans/flclash.po          中文翻译源（po/templates/flclash.pot 为模板）
   root/
     etc/config/flclash           7 个 UCI section：main / probe / proxy / dns / api / webui / update
@@ -83,7 +83,7 @@ sh -n luci-app-flclash/root/etc/init.d/flclash
 sh -n luci-app-flclash/root/etc/uci-defaults/luci-flclash
 sh -n luci-app-flclash/root/usr/libexec/flclash/ui-stamp
 
-# Rust 检查与测试（有工具链时）
+# Rust 检查与测试（须在 Linux/WSL 下运行；flclash-api 使用 Unix libc/权限 API，不能直接在 Windows 主机编译测试）
 cargo check --manifest-path flclash-api/Cargo.toml
 cargo test --manifest-path flclash-api/Cargo.toml --locked
 ```
@@ -93,7 +93,7 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
 
 ## 5. 版本与前端缓存（`ui-stamp`）
 
-- `postinst` 会调用 `/usr/libexec/flclash/ui-stamp "$(PKG_VERSION)" "$(PKG_RELEASE)"`，对所有前端资源（5 个 LuCI 视图、`flclash.css`、`flclash.js`、`compat.js` 以及 `/www/flclash/` 下全部 `.js`/`.css`）计算 md5，生成 `版本_r版本_哈希` 标签。
+- `postinst` 会调用 `/usr/libexec/flclash/ui-stamp "$(PKG_VERSION)" "$(PKG_RELEASE)"`，对所有前端资源（4 个 LuCI 视图、`flclash.css`、`flclash.js`、`compat.js` 以及 `/www/flclash/` 下全部 `.js`/`.css`）计算 md5，生成 `版本_r版本_哈希` 标签。新增/删除 LuCI 视图时须同步修改 `ui-stamp` 的 `VIEWS` 列表与菜单正则。
 - 该标签自动写入 `compat.js` 的 `FLCLASH_UI_VERSION`、版本化副本文件名、LuCI 菜单 `path`、`flclash.css?v=` 及 WebUI 的 `__FLCLASH_VER__` 占位符。
 - **不要为了刷前端缓存而手动 bump 版本号**：内容变化则哈希自动变化；`PKG_RELEASE` 仅按发包语义调整。
 - 手工拷贝前端文件到路由器调试后，执行一次即可刷新缓存（幂等）：
@@ -118,7 +118,8 @@ cargo test --manifest-path flclash-api/Cargo.toml --locked
 - **WebUI 无框架**：使用字符串模板 + 原生 DOM，事件通过 `ui.$` 绑定 `addEventListener`，不要引入第三方前端库。
 - **DNS 分区展示**：机场下发的 `proxy-server-nameserver` 用独立区块逐条展示（状态徽标 + 完整 URL），不要再重复输出 `Proxy-server-nameserver` 小标题；动态 DNS 列表新增行用占位输入框，不要预填看起来像已生效配置的值。
 - **错误与长 URL**：DNS 规则更新失败等错误在 LuCI/WebUI 中按中文短句逐行展示并留出行距，不直接铺原始多层错误链；长 URL 使用 `overflow-wrap: anywhere` 自然折行，避免在 `dns-` 等片段中间生硬截断或撑破 label。
-- **手动节点选择器**：LuCI 客户端设置里的手动指定节点保持“配置 / 代理组 / 节点”三行结构，下拉框与操作按钮等宽对齐，不要把下拉框拉成整行。
+- **手动节点选择器**：LuCI 客户端设置里的手动指定节点保持单行（节点下拉 + 应用按钮）结构，下拉与按钮等宽对齐、底部单独一行状态提示；不恢复策略组或订阅源前置选择。数据源来自 `/node-catalog`，按订阅 `<optgroup>` 区分归属，轮询刷新须按 `(profileId, name)` 保留用户未提交的选中项，不抢下拉框。
+- **跨订阅选节点契约**：后端 `/proxies/select` 的 `group` 允许为空或过期（仅作提示），`resolve_selector` 在指定组不匹配时自动回退到包含目标节点的 selector；前端跨订阅选节点必须先 `applyProfile` 完成（等待 `taskId`）再 `selectProxy`。全局 `mixin.yaml` 的缺失出口规则只在 `apply_mixin_for_switch` 应用时剔除（不写回 mixin 文件），订阅自身规则仍严格校验。
 - **轮询渲染**：WebUI 的 DNS 引擎页轮询只更新变化字段，长列表（机场 DoH / 规则源）缓存渲染结果，避免整页闪烁与重复请求。
 
 ## 7. i18n

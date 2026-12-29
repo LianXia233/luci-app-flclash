@@ -1438,12 +1438,18 @@ const methods = {
 		}
 	},
 
+	node_catalog: {
+		call: function (req) {
+			return task_result(api_get('/node-catalog'));
+		}
+	},
+
 	select_proxy: {
 		args: { group: 'group', name: 'name' },
 		call: function (req) {
-			const group = (req != null && req.args != null) ? '' + req.args.group : '';
-			const name = (req != null && req.args != null) ? '' + req.args.name : '';
-			if (length(group) == 0 || length(name) == 0 || length(group) > 256 || length(name) > 256)
+			const group = (req != null && req.args != null && req.args.group != null) ? '' + req.args.group : '';
+			const name = (req != null && req.args != null && req.args.name != null) ? '' + req.args.name : '';
+			if (length(name) == 0 || length(group) > 256 || length(name) > 256)
 				return { error: 'invalid proxy group or node' };
 			return task_result(api_body('/proxies/select', { group: group, name: name }));
 		}

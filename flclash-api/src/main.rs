@@ -399,6 +399,7 @@ async fn main() {
                 .patch(api::config_put),
         )
         .route("/proxies", get(api::proxies))
+        .route("/node-catalog", get(api::node_catalog))
         .route("/proxies/select", post(api::proxies_select))
         .route("/proxies/delay", post(api::proxies_delay))
         .route("/proxies/group-delay", post(api::proxies_group_delay))

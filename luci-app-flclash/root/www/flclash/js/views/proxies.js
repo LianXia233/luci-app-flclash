@@ -27,6 +27,9 @@
     let activeGroup = '';
     let keyword = '';
     let sortByDelay = false;
+    let catalog = { activeProfile: '', sources: [] };
+    let selectedSource = '';
+    let switching = false;
     let testing = false;
     let probeTask = '';
     let probeStartedAt = 0;
@@ -35,8 +38,9 @@
     root.innerHTML =
       '<div class="page-toolbar">' +
         '<div class="search">' + icon('search', 16) +
-          '<input class="input" type="search" placeholder="搜索节点 / 策略组" aria-label="搜索节点">' +
+          '<input class="input" type="search" placeholder="搜索节点 / 订阅 / 策略组" aria-label="搜索节点">' +
         '</div>' +
+        '<select class="select" data-role="source" aria-label="按订阅筛选"></select>' +
         '<button class="btn" data-act="delay" type="button">' + icon('bolt', 16) + '测速</button>' +
         '<button class="btn is-ghost" data-act="sort" type="button">' + icon('swap', 16) + '按延迟</button>' +
       '</div>' +
@@ -84,9 +88,9 @@
         noteBox.innerHTML = '<div class="group-note is-quiet">' + icon('info', 16) +
           '<span>内核未启动 · ' + pending + '点击节点会先预存，启动内核后自动生效。</span></div>';
       } else if (activeGroup && group && !selectableOf(group)) {
-        noteBox.innerHTML = '<div class="group-note">' + icon('info', 16) +
+        noteBox.innerHTML = '<div class="group-note is-quiet">' + icon('info', 16) +
           '<span>「' + ui.esc(group.name) + '」由内核自动挑选节点（' + ui.esc(group.type || 'url-test') +
-          '），不能手动切换。切到「节点选择」等手动策略组后再选择节点。</span></div>';
+          '）；仍可点击节点，会自动切换到包含它的手动策略组。</span></div>';
       } else if (activeGroup) {
         const count = (state.proxies && state.proxies.nodes || []).filter(function (node) {
           return (node.groups || [node.group]).indexOf(activeGroup) !== -1;
@@ -146,16 +150,74 @@
       return INFO_PREFIXES.some(function (prefix) { return text.indexOf(prefix) === 0; });
     }
 
+    function sourceLabel(src) {
+      return (src && (src.name || src.id)) || '';
+    }
+
+    function sourceOfLiveNode(name) {
+      if (selectedSource) {
+        const chosen = (catalog.sources || []).filter(function (s) { return s.id === selectedSource; })[0];
+        if (chosen) return chosen;
+      }
+      const list = (catalog.sources || []).filter(function (s) {
+        return (s.nodes || []).indexOf(name) !== -1;
+      });
+      return list.filter(function (s) { return s.active; })[0] || list[0] || null;
+    }
+
     function nodesOf() {
       const data = state.proxies || { nodes: [] };
+      const chosenSource = selectedSource
+        ? (catalog.sources || []).filter(function (s) { return s.id === selectedSource; })[0]
+        : null;
       let nodes = (data.nodes || []).filter(function (node) {
-        return !isPlaceholder(node.name);
+        return !isPlaceholder(node.name) && !node.isGroup;
+      }).map(function (node) {
+        const src = sourceOfLiveNode(node.name);
+        return Object.assign({}, node, {
+          sourceId: src ? src.id : (catalog.activeProfile || ''),
+          sourceName: src ? sourceLabel(src) : ''
+        });
       }).filter(function (node) {
+        if (chosenSource) {
+          const inSource = (chosenSource.nodes || []).indexOf(node.name) !== -1;
+          if (!inSource && !node.sourceId) return false;
+          if (!inSource && chosenSource.id !== catalog.activeProfile) return false;
+        }
         if (activeGroup && (node.group !== activeGroup && (node.groups || []).indexOf(activeGroup) === -1)) return false;
         if (!keyword) return true;
-        const haystack = (node.name + ' ' + (node.type || '') + ' ' + (node.group || '')).toLowerCase();
+        const haystack = (node.name + ' ' + (node.sourceName || '') + ' ' + (node.type || '') + ' ' + (node.group || '')).toLowerCase();
         return haystack.indexOf(keyword.toLowerCase()) !== -1;
       });
+
+      // Non-active subscription sources also list their nodes so users can
+      // distinguish and pick any node directly; clicking one switches to its
+      // subscription first and then selects the node by name.
+      if (!activeGroup) {
+        (catalog.sources || []).forEach(function (src) {
+          if (src.id === catalog.activeProfile && (!chosenSource || chosenSource.id === src.id)) return;
+          if (chosenSource && chosenSource.id !== src.id) return;
+          (src.nodes || []).forEach(function (name) {
+            if (isPlaceholder(name)) return;
+            if (chosenSource && nodes.some(function (n) { return n.name === name; })) return;
+            if (!keyword) {
+              nodes.push({
+                name: name, type: '', delay: 0, tested: false,
+                group: '', groups: [], sourceId: src.id, sourceName: sourceLabel(src), fromCatalogOnly: true
+              });
+              return;
+            }
+            const haystack = (name + ' ' + sourceLabel(src)).toLowerCase();
+            if (haystack.indexOf(keyword.toLowerCase()) !== -1) {
+              nodes.push({
+                name: name, type: '', delay: 0, tested: false,
+                group: '', groups: [], sourceId: src.id, sourceName: sourceLabel(src), fromCatalogOnly: true
+              });
+            }
+          });
+        });
+      }
+
       if (sortByDelay) {
         nodes = nodes.slice().sort(function (a, b) {
           const av = a.delay > 0 ? a.delay : 99999;
@@ -193,25 +255,24 @@
     }
 
     function nodeCard(node) {
-      const manual = node.selectable !== false && (node.selectable === true ||
-        (node.groups || [node.group]).some(function (name) { return selectableOf(groupInfo(name)); }));
       const active = groupList().some(function (group) {
         // GLOBAL's `now` mirrors a node even in rule mode; ignoring it keeps
         // the "active" badge tied to the group that actually routes traffic.
         if (!activeGroup && group.name === 'GLOBAL') return false;
         return group.now === node.name && (activeGroup ? group.name === activeGroup : selectableOf(group));
       });
-      const group = targetGroup(node);
-      const locked = activeGroup ? !selectableOf(groupInfo(activeGroup)) : !manual;
-      return '<div class="node-card' + (active ? ' is-active' : '') + (locked ? ' is-locked' : '') +
-        '" data-node="' + ui.esc(node.name) + '" data-group="' + ui.esc(group) + '" role="button" tabindex="0"' +
-        ' aria-pressed="' + (active ? 'true' : 'false') + '">' +
+      const group = targetGroup(node) || '';
+      const activeCard = active && (!node.sourceId || node.sourceId === catalog.activeProfile);
+      return '<div class="node-card' + (activeCard ? ' is-active' : '') +
+        '" data-node="' + ui.esc(node.name) + '" data-group="' + ui.esc(group) + '" data-source="' + ui.esc(node.sourceId || '') + '" role="button" tabindex="0"' +
+        ' aria-pressed="' + (activeCard ? 'true' : 'false') + '">' +
         '<div class="node-top"><span class="node-name" title="' + ui.esc(node.name) + '">' + ui.esc(node.name) + '</span></div>' +
-        '<div class="node-meta"><span class="chip chip-plain">' + ui.esc(node.type || 'node') + '</span>' +
+        '<div class="node-meta"><span class="chip chip-plain">' + ui.esc(node.sourceName || node.type || 'node') + '</span>' +
+          (node.sourceName ? '<span class="chip chip-plain" title="类型">' + ui.esc(node.type || 'node') + '</span>' : '') +
           familyChip(node) +
           delayChip(node) +
-          (activeGroup ? '' : '<span class="node-group" title="点击将切换到「' + ui.esc(group) + '」">' + ui.esc(group) + '</span>') +
-          (node.isGroup ? '' : '<button class="icon-button" data-test="' + ui.esc(node.name) + '" type="button" aria-label="测试此节点延迟">' + icon('bolt', 14) + '</button>') +
+          (!activeGroup && group ? '<span class="node-group">' + ui.esc(group) + '</span>' : '') +
+          (node.fromCatalogOnly ? '' : '<button class="icon-button" data-test="' + ui.esc(node.name) + '" type="button" aria-label="测试此节点延迟">' + icon('bolt', 14) + '</button>') +
         '</div></div>';
     }
 
@@ -243,40 +304,50 @@
       ui.$$('.node-card', grid).forEach(function (node) {
         const activate = function () {
           const name = node.getAttribute('data-node');
-          const group = node.getAttribute('data-group');
-          const info = groupInfo(group);
-          if (!group) {
-            ui.toast(activeGroup ? '该节点不在「' + activeGroup + '」中' : '找不到可用策略组', 'error');
-            return;
+          const group = node.getAttribute('data-group') || '';
+          const srcId = node.getAttribute('data-source') || '';
+          const info = group ? groupInfo(group) : null;
+          if (!busy) {
+            const activeSrc = srcId && catalog.activeProfile && srcId === catalog.activeProfile;
+            if (activeSrc && info && info.now === name && selectableOf(info)) {
+              ui.toast('当前已在使用 ' + name, 'ok');
+              return;
+            }
           }
-          if (!selectableOf(info)) {
-            ui.toast('「' + group + '」由内核自动选择节点，无法手动切换', 'error');
-            return;
-          }
-          if (info.now === name) { ui.toast('已在「' + group + '」选择 ' + name, 'ok'); return; }
-          if (busy) { ui.toast('节点切换中，请稍候'); return; }
+          if (busy || switching) { ui.toast('节点切换中，请稍候'); return; }
           busy = true;
           node.classList.add('is-pending');
-          api.selectProxy(group, name, { requestId: 'ui-' + Date.now() })
+          let chain = Promise.resolve();
+          // Node belongs to another subscription: switch to that subscription
+          // first (global mixin rules targeting absent groups are skipped), then
+          // select the node by name without requiring a group.
+          if (srcId && catalog.activeProfile && srcId !== catalog.activeProfile) {
+            switching = true;
+            ui.toast('正在切换到该节点所属订阅…', 'ok');
+            chain = api.applyProfile(srcId).then(settleTask);
+          }
+          chain
+            .then(function () {
+              return api.selectProxy(group, name, { requestId: 'ui-' + Date.now() });
+            })
             .then(function (result) {
-              /* 后端 proxies_select 已在响应前同步关闭在途连接（close_all_connections），
-               * 无需前端再发一次 DELETE /connections —— 省一轮完整往返。 */
-              // Auto groups are resolved server-side to a real selector;
-              // merge the group the backend actually applied, not the one
-              // guessed from the node card.
               const applied = (result && result.group) || group;
-              mergeGroupNow(applied, name);
+              if (applied) mergeGroupNow(applied, name);
               if (result && result.pending)
-                ui.toast('已预选「' + applied + '」→ ' + name + '，内核启动后自动生效', 'ok');
+                ui.toast('已预选「' + name + '」，内核启动后自动生效', 'ok');
               else
-                ui.toast('已在「' + applied + '」切换到 ' + name, 'ok');
-              return ctx.reloadProxies();
+                ui.toast('已切换到 ' + name, 'ok');
+              return Promise.all([
+                ctx.reloadProxies ? ctx.reloadProxies() : Promise.resolve(),
+                loadCatalog()
+              ]);
             })
             .catch(function (error) {
               ui.toast('切换失败: ' + (error.message || error), 'error');
             })
             .then(function () {
               busy = false;
+              switching = false;
               node.classList.remove('is-pending');
             });
         };
@@ -305,6 +376,45 @@
       state.proxies = Object.assign({}, state.proxies, { nodes: nodes });
       renderNodes();
     }
+
+    const sourceSel = ui.$('[data-role="source"]', root);
+    function settleTask(reply) {
+      if (reply && reply.taskId && ctx.comm) {
+        return ctx.comm.waitTask(reply.taskId).then(function (task) {
+          if (task && task.state === 'failed') throw new Error(task.error || '任务失败');
+          return task || reply;
+        });
+      }
+      return reply;
+    }
+
+    function renderSources() {
+      const sources = catalog.sources || [];
+      if (!sources.some(function (s) { return s.id === selectedSource; })) selectedSource = '';
+      sourceSel.innerHTML = '<option value="">全部订阅节点</option>' + sources.map(function (s) {
+        const label = (s.name || s.id) + (s.active ? '（使用中）' : '');
+        return '<option value="' + ui.esc(s.id) + '"' + (s.id === selectedSource ? ' selected' : '') + '>' + ui.esc(label) + '</option>';
+      }).join('');
+      sourceSel.value = selectedSource;
+    }
+
+    function loadCatalog() {
+      return api.nodeCatalog().then(function (data) {
+        if (data && Array.isArray(data.sources)) {
+          catalog = data;
+          renderSources();
+          renderNodes();
+        }
+      }).catch(function () { sourceSel.hidden = true; });
+    }
+
+    sourceSel.addEventListener('change', function () {
+      selectedSource = sourceSel.value || '';
+      if (selectedSource && selectedSource !== catalog.activeProfile) activeGroup = '';
+      renderGroups();
+      renderNote();
+      renderNodes();
+    });
 
     search.addEventListener('input', ui.debounce(function () {
       keyword = search.value.trim();
@@ -412,6 +522,13 @@
     if (ctx.onTeardown) ctx.onTeardown(off);
 
     ctx.onProxies = function () { renderGroups(); renderNote(); renderNodes(); };
+    loadCatalog();
+    if (ctx.watch) {
+      const offProfiles = ctx.watch('profiles', function () {
+        loadCatalog();
+      });
+      if (ctx.onTeardown && typeof offProfiles === 'function') ctx.onTeardown(offProfiles);
+    }
     // Proxy providers (mihomo /providers/proxies). Hidden when the core has
     // none or does not support the API — never a fake list.
     const ppCard = ui.$('[data-role="pp-card"]', root);

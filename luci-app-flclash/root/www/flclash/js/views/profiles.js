@@ -197,6 +197,7 @@
           const item = (ctx.state.profiles || []).find(function (p) { return p.id === id; }) || {};
           ui.confirmSheet('删除配置', '确定删除「' + (item.name || id) + '」吗?该操作不可撤销。', function () {
             api.deleteProfile(id)
+              .then(settle)
               .then(function () { ui.toast('配置已删除'); return ctx.reloadProfiles(); })
               .catch(function (error) { ui.toast('删除失败: ' + error.message, 'error'); });
           }, true, button);

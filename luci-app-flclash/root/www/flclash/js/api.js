@@ -309,6 +309,7 @@ window.FlClashAPI = (function () {
     /* ---- proxy providers & geo data ----
        sing-box has no rule-provider API; rule-provider endpoints were removed. */
     proxyProviders: function () { return live('providers', '/providers/proxies'); },
+    nodeCatalog: function () { return live('nodeCatalog', '/node-catalog'); },
     updateProxyProvider: function (name) {
       return live('updateProxyProvider', { path: '/providers/proxies/' + encodeURIComponent(name) + '/update', method: 'POST' }, {});
     },

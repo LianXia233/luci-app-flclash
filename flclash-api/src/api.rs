@@ -428,9 +428,8 @@ fn offline_proxies_payload(st: &AppState) -> Option<Value> {
                 })
                 .filter_map(|g| g.get("name").and_then(|v| v.as_str()).map(str::to_string))
                 .collect();
-            if groups_of.is_empty() {
-                continue;
-            }
+            // Ungrouped nodes are still selectable: group membership is not a
+            // precondition for picking a node directly.
             let first = groups_of
                 .iter()
                 .find(|g| {
@@ -480,26 +479,27 @@ fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String,
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let entry = groups
-        .iter()
-        .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(group))
-        .ok_or_else(|| format!("策略组「{}」不存在于当前配置", group))?;
-    let has_member = entry
-        .get("nodes")
-        .and_then(|v| v.as_array())
-        .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
-        .unwrap_or(false);
-    if !has_member {
-        return Err(format!("节点「{}」不属于策略组「{}」", name, group));
+    if !group.is_empty() {
+        if let Some(entry) = groups
+            .iter()
+            .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(group))
+        {
+            let has_member = entry
+                .get("nodes")
+                .and_then(|v| v.as_array())
+                .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
+                .unwrap_or(false);
+            if has_member
+                && entry
+                    .get("selectable")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            {
+                return Ok((group.to_string(), false));
+            }
+        }
     }
-    if entry
-        .get("selectable")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        return Ok((group.to_string(), false));
-    }
-    let mut fallback = None;
+    // Group omitted, stale or auto: find any selector containing the node.
     for item in &groups {
         if item.get("name").and_then(|v| v.as_str()) == Some("GLOBAL") {
             continue;
@@ -517,20 +517,12 @@ fn offline_selector(payload: &Value, group: &str, name: &str) -> Result<(String,
             .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
             .unwrap_or(false)
         {
-            fallback = item
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            break;
+            if let Some(target) = item.get("name").and_then(|v| v.as_str()) {
+                return Ok((target.to_string(), true));
+            }
         }
     }
-    match fallback {
-        Some(target) => Ok((target, true)),
-        None => Err(format!(
-            "策略组「{}」由内核自动选择节点，且该节点不在任何手动策略组中，无法预选",
-            group
-        )),
-    }
+    Err(format!("节点「{}」不存在或内核已重载配置", name))
 }
 
 /// Applies a previously staged node once the controller is reachable. Shared
@@ -696,6 +688,40 @@ pub(crate) fn build_proxies(proxies: &serde_json::Map<String, Value>) -> Value {
         }
     }
 
+    // Nodes that no policy group references still belong to the node list:
+    // picking a node must not depend on group membership.
+    for (name, item) in proxies {
+        if node_index.contains_key(name.as_str()) || is_placeholder_node(name) {
+            continue;
+        }
+        let kind = proxy_type(item);
+        if item.get("all").is_some()
+            || matches!(
+                kind.as_str(),
+                "selector" | "urltest" | "fallback" | "loadbalance" | "load-balance"
+                    | "relay" | "direct" | "reject" | "rejectdrop" | "reject-drop"
+                    | "compatible" | "pass"
+            )
+        {
+            continue;
+        }
+        let server = item.get("server").and_then(|v| v.as_str()).unwrap_or("");
+        node_index.insert(name.clone(), nodes.len());
+        nodes.push(json!({
+            "name": name,
+            "type": kind,
+            "delay": proxy_delay(item),
+            "tested": proxy_tested(item),
+            "serverFamily": server_family(&server),
+            "serverHost": server_host(&server),
+            "group": "",
+            "groups": [],
+            "selectable": true,
+            "isGroup": false,
+            "provider": item.get("provider").and_then(|v| v.as_str()),
+        }));
+    }
+
     json!({
         "groups": groups,
         "nodes": nodes,
@@ -711,23 +737,22 @@ pub(crate) fn resolve_selector(
     group: &str,
     name: &str,
 ) -> Result<(String, bool), String> {
-    let entry = proxies
-        .get(group)
-        .ok_or_else(|| format!("策略组「{}」不存在或内核已重载配置", group))?;
-    let members = entry.get("all").and_then(|v| v.as_array());
-    let has_member = members
-        .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
-        .unwrap_or(false);
-    if !has_member {
-        return Err(format!("节点「{}」不属于策略组「{}」", name, group));
+    // Exact match when the caller names a selector that actually contains the node.
+    if !group.is_empty() {
+        if let Some(entry) = proxies.get(group) {
+            let has_member = entry
+                .get("all")
+                .and_then(|v| v.as_array())
+                .map(|list| list.iter().any(|m| m.as_str() == Some(name)))
+                .unwrap_or(false);
+            if has_member && is_selector(&proxy_type(entry)) {
+                return Ok((group.to_string(), false));
+            }
+        }
     }
-    if is_selector(&proxy_type(entry)) {
-        return Ok((group.to_string(), false));
-    }
-    // Legacy or ambiguous callers may address an auto group (url-test /
-    // fallback / load-balance). Manual selection still has a well-defined
-    // meaning: switch the first *routing* selector that contains the node.
-    // GLOBAL only applies when nothing else does (mode: global).
+    // Group omitted, stale (left over from another subscription) or an auto
+    // group / non-member group: never block on the group name — resolve a
+    // manual selector that contains `name` directly.
     let mut preferred: Vec<String> = Vec::new();
     let mut global: Option<String> = None;
     for (other, proxy) in proxies {
@@ -745,16 +770,30 @@ pub(crate) fn resolve_selector(
             }
         }
     }
+    // Deterministic pick: prefer a main-selector-looking group over an
+    // arbitrary service group when several contain the node.
+    preferred.sort_by_key(|g| {
+        let lower = g.to_lowercase();
+        if lower.contains("节点选择") || lower.contains("proxy") || lower.contains("selector") {
+            0
+        } else {
+            1
+        }
+    });
     if let Some(first) = preferred.into_iter().next() {
         return Ok((first, true));
     }
     if let Some(only_global) = global {
         return Ok((only_global, true));
     }
-    Err(format!(
-        "策略组「{}」由内核自动选择节点，且该节点不在任何手动策略组中，无法手动切换",
-        group
-    ))
+    if proxies.contains_key(name) {
+        Err(format!(
+            "节点「{}」所在策略组由内核自动选择，无法手动切换",
+            name
+        ))
+    } else {
+        Err(format!("节点「{}」不存在或内核已重载配置", name))
+    }
 }
 
 /// days-from-civil for RFC3339 timestamps (inverse of Howard Hinnant's
@@ -1507,6 +1546,11 @@ pub async fn config_put(State(st): State<Arc<AppState>>, body: Bytes) -> Respons
     }
 }
 
+/// GET /node-catalog → per-subscription node names for group-less pickers.
+pub async fn node_catalog(State(st): State<Arc<AppState>>) -> Response {
+    ok_json(profiles::node_catalog(&st))
+}
+
 pub async fn proxies(State(st): State<Arc<AppState>>) -> Response {
     match proxies_payload(&st).await {
         Ok(mut payload) => {
@@ -1544,21 +1588,20 @@ pub async fn proxies_select(State(st): State<Arc<AppState>>, body: Bytes) -> Res
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    if group.is_empty() || name.is_empty() {
-        return fail_json(StatusCode::BAD_REQUEST, "group and name are required");
+    if name.is_empty() {
+        return fail_json(StatusCode::BAD_REQUEST, "name is required");
     }
     if group.len() > 256 || name.len() > 256 {
         return fail_json(StatusCode::BAD_REQUEST, "group or name too long");
     }
-    // GLOBAL contains every proxy/group but is only the routing selector in
-    // global mode. Accepting a click there in rule/direct mode produced a
-    // successful response with no traffic change — the classic "切不过去".
-    if is_global_group(group) && uci_value("flclash.main.mode") != "global" {
-        return fail_json(
-            StatusCode::CONFLICT,
-            "GLOBAL 仅在全局模式下有效；规则/直连模式请选择「节点选择」等手动策略组",
-        );
-    }
+    // `group` is optional: a group omitted by a group-less picker, or left over
+    // from another subscription, is resolved by node name below. GLOBAL only
+    // routes in global mode, so in rule/direct mode resolve a real selector.
+    let group = if is_global_group(group) && uci_value("flclash.main.mode") != "global" {
+        ""
+    } else {
+        group
+    };
     let request_id = data
         .get("requestId")
         .and_then(|v| v.as_str())
@@ -2405,11 +2448,44 @@ pub async fn profiles_edit(
 }
 
 pub async fn profiles_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    // Snapshot before removal: if the active subscription is deleted, its
+    // nodes must not stay in the live config / on-disk config.yaml either —
+    // switch to a remaining subscription and drop the stale node selection.
+    let before = profiles::load_profiles(&st);
+    let was_active = before.iter().any(|p| p.id == id && p.active);
+    let fallback = before
+        .iter()
+        .find(|p| p.id != id)
+        .map(|p| p.id.clone());
     match profiles::delete_profile(&st, &id) {
         Ok(()) => {
             st.bus
                 .publish("profiles", "profiles.changed", profiles::list_payload(&st));
-            ok_json(json!({"ok": true, "id": id}))
+            if !was_active {
+                return ok_json(json!({"ok": true, "id": id}));
+            }
+            let handle = st.tasks.begin("profile.apply", "删除当前订阅后切换后备配置", None);
+            let task_id = handle.id().to_string();
+            let st_bg = st.clone();
+            tokio::spawn(async move {
+                let _ = clear_pending_selection().await;
+                if let Some(fallback_id) = fallback {
+                    match profiles::apply_profile(&st_bg, &fallback_id).await {
+                        Ok(()) => {
+                            st_bg.bus.publish(
+                                "profiles",
+                                "profiles.changed",
+                                profiles::list_payload(&st_bg),
+                            );
+                            handle.succeed(json!({"ok": true, "id": id, "fallback": fallback_id}));
+                        }
+                        Err(err) => handle.fail(&format!("删除已完成，但切换后备订阅失败: {err}")),
+                    }
+                } else {
+                    handle.succeed(json!({"ok": true, "id": id}));
+                }
+            });
+            accepted(task_id)
         }
         Err(err) => bad_gateway(&err),
     }
@@ -3436,7 +3512,16 @@ mod proxy_tests {
         assert!(resolve_selector(&map, "节点选择", "香港 01").is_ok());
         assert!(resolve_selector(&map, "节点选择", "直连").is_err());
         assert!(resolve_selector(&map, "自动选择", "香港 01").is_ok());
-        assert!(resolve_selector(&map, "不存在", "香港 01").is_err());
+        // A stale or omitted group never blocks selection by node name.
+        assert_eq!(
+            resolve_selector(&map, "不存在", "香港 01").unwrap(),
+            ("节点选择".to_string(), true)
+        );
+        assert_eq!(
+            resolve_selector(&map, "", "香港 01").unwrap(),
+            ("节点选择".to_string(), true)
+        );
+        assert!(resolve_selector(&map, "不存在", "不存在的节点").is_err());
     }
 
     #[test]

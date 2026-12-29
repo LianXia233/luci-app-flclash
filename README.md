@@ -23,11 +23,10 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 
 ## 功能
 
-- **HTML5 WebUI**（`:9098/flclash/`，与 LuCI 共享同一后端）：主导航包含 **仪表盘 / 代理 / 配置 / 连接 / 工具**，工具页内含 **DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制** 子视图。DNS 引擎页分组展示机场 DoH、规则预设说明与运行错误，长 URL 自动折行并缓存轮询渲染结果。
-- **原生 LuCI 应用**（Client-side MVC，五视图）：
-  - **客户端设置**：总开关、手动指定节点（配置 / 代理组 / 节点三行选择）、运行模式（rule / global / direct）、透明代理模式（启用代理时默认 TPROXY；off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
-  - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。
-  - **代理组与节点**：组切换、单节点/整组测速、按延迟排序；切换时并行关闭在途连接并清空 fake-ip 缓存。手动切换前留出约 400ms 的 DNS 排空窗口，让经旧节点发出的在途 DoH 查询先结束，避免出站重建时的 `use of closed network connection` 瞬时报错。
+- **HTML5 WebUI**（`:9098/flclash/`，与 LuCI 共享同一后端）：主导航包含 **仪表盘 / 代理 / 配置 / 连接 / 工具**，工具页内含 **DNS 查询 / DNS 引擎 / 日志 / 规则 / 设置 / 备份与恢复 / 配置混入 / 访问控制** 子视图。DNS 引擎页分组展示机场 DoH、规则预设说明与运行错误，长 URL 自动折行并缓存轮询渲染结果。代理页保留策略组标签（仅作筛选，不阻断点击）并标注节点所属订阅，支持按订阅过滤与跨订阅直接点选节点。
+- **原生 LuCI 应用**（Client-side MVC，四视图）：
+  - **客户端设置**：总开关、手动指定节点（单一下拉跨订阅列出全部节点，按 `<optgroup>` 标注订阅归属；选中其他订阅的节点时先自动切换所属订阅再按名称选节点）、运行模式（rule / global / direct）、透明代理模式（启用代理时默认 TPROXY；off / redirect / tproxy / tun）、**代理端口范围**、IPv6 策略、QUIC 策略、监听端口、LAN ACL（all / allow / block，IP·CIDR·MAC）、绕过网段与端口、路由器本机接管、硬件卸载自动关闭、分流 DNS。
+  - **订阅与配置**：订阅 URL / 分享链接（ss / ssr / vmess / vless / trojan / hysteria / hysteria2 / tuic / anytls）导入、本地导入、自动更新周期、流量与到期展示、配置切换与应用、原始 YAML 编辑与校验。每份订阅保存 `p<id>.yaml` 源与 `p<id>.singbox.json` 离线转换缓存；缓存不预先合并全局 mixin，显式应用订阅时再做最终合并与预检。订阅卡片直接展示最近一次更新错误。删除当前使用的订阅会清除残留预选并自动切换到剩余订阅，删除后对应订阅的节点即从可选列表移除。
   - **高级设置**：分五页签——**运行时**（GOMEMLIMIT / GOGC）、**DNS 引擎**（分流/缓存/规则源/审计/手动解析与内核 DNS 生成；机场下发 DoH 独立区块逐条展示、动态列表占位提示、运行错误短句逐行排版）、**配置混入**（`mixin.yaml` 深合并）、**规则与 Geo**（规则检索与 Geo 规则集；sing-box 使用本地 `.srs`，无 rule provider；表格窄屏无多余横向滚动条）、**快照备份**（创建/下载/恢复/删除/上传）。
   - **服务状态**：内核/API/接管状态轮询、站点连通性测试、双栈出口 IP 与归属、内核版本与版本门槛、环境体检（kmod/TUN/IPv6/CA/时钟/fw4/dnsmasq/tmpfs）、内核关键端口占用预检（mixed/redir/tproxy/DNS 被占用时写 daemon.warn 日志，便于定位 sing-box 启动失败）、结构化实时日志（常规直连重试按 WARN 呈现）、免密跳转 Dashboard/WebUI。日志默认按北京时间显示完整日期与时间，最新一行在最上面，文件缓冲上限固定 256 KiB；冷启动时内置 SNTP 兜底校时（依次查询 ntp.tencent.com、time.cloudflare.com、ntp.aliyun.com），时钟明显偏差才写入系统时间，校时结果按 INFO/WARN 分类写入日志而不计入 ERROR；常规时钟漂移交给系统 `sysntpd` 维护，避免重复校时与误报。**订阅更新**由后端统一执行：手动“全部更新”与自动更新都会逐条写入带 `profile.update` / `profile.auto` 分类的日志，可在日志页按“订阅更新”筛选；批量更新采用有限并发一次完成全部订阅，并实时上报任务进度。代理启用状态以 `proxy.enabled` 为准：旧配置若把运行模式（rule / global / direct）误写入 `proxy.mode`，UBUS 与 LuCI 状态页会自动回退为 `tproxy` 显示，不会把运行中的代理误报为关闭。
 - **三种接管路径统一收敛**：默认 TPROXY（TCP + UDP），兼容 REDIRECT / TUN，由 Rust 规则引擎（`flclash-api --rules sync`）幂等收敛；硬件卸载按原值快照并还原；核心异常退出自动清理残留。
@@ -40,12 +39,14 @@ FlClash 的 OpenWrt 移植：把 **[SagerNet/sing-box](https://github.com/SagerN
 - **切换后出口校验与兜底**：显式切换订阅后会经 mixed 端口实测外网连通性；失败不会自动回滚（保持强制切语义），但会写入带 `profile.apply` 分类的告警并指明 `config.yaml.last-good` 手动回退路径，避免“切了却上不了网”无从排查。
 - **WAN 侧收口**：`fw4` include 永久拒绝非 LAN 访问 `7892/7893/7894/7895/1053/1055/9098`；`webui.wan_access=0` 时 `flclash-api` 同时绑定 LAN 地址（无 LAN 地址则 `127.0.0.1`），不监听 `0.0.0.0`，WAN 开关打开后才绑定全部接口。
 - **`sysupgrade` 保留**：订阅、mixin、`api.secret`、UCI 与 Geo 规则集跨升级保留。
-- **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。全局 mixin 中引用当前订阅不存在策略组的规则，会在**应用该订阅时**明确报错并给出提示，但不会再阻断其他未启用订阅的后台更新、导入和离线缓存生成。
+- **域名规则优先级**：`mixin.yaml` 的 `rules` 会在合并时前置于订阅规则；固定层仍会注入 `GEOSITE,cn,DIRECT` 兜底，但只插在**显式 DOMAIN/DOMAIN-SUFFIX/DOMAIN-KEYWORD/DOMAIN-REGEX/DOMAIN-SET 规则之后**，因此 `rules: [ {DOMAIN-SUFFIX,googlevideo.com,节点选择} ]` 这类手写覆盖可以真正生效；广义 `GEOSITE` / `GEOIP` / `MATCH` 代理规则仍位于 CN 兜底之后，避免订阅中的宽泛规则误吞国内流量。全局 mixin 中指向当前订阅不存在出口的 `rules` 仅在本次应用时自动跳过并发布 `config.mixin.skipped` 事件（不改写 `mixin.yaml`，切回原订阅仍恢复生效），不再阻断切换订阅，也不影响其他订阅的后台更新、导入和离线缓存生成；订阅自身规则的出口校验保持严格。
 - **诊断包脱敏**：公共 DNS 地址保持可读；机场私有 DNS、节点 `server` 域名/IP、订阅与节点链接会按上下文脱敏，并清理 URL userinfo、查询凭据以及路径中的 UUID/长 token。已识别的机场主机会在后续日志中一并替换，避免同一域名或 IP 从连接日志再次泄露。
 
 ## 最近更新
 
 ### 2.2.19
+
+- **节点选择与订阅切换解耦**：LuCI 移除独立代理组页并改为按订阅分组的单下拉直选；WebUI 支持跨订阅直选与订阅筛选；切换时自动跳过指向缺失出口的全局混入规则；删除当前订阅自动切换后备订阅。
 
 - **兼容上游 dnsmasq 后台 DHCP 冲突探测，消除 LAN IPv4 静默丢失（r4/r5）**：上游新版 `dnsmasq.init`（`64bac47f4b` 等）改为后台 `udhcpc` 探测网段内是否有其它 DHCP 服务器，探测完成并 reload 后才写入 `dhcp-range`，而 `stop_service` 会清空探测目录、非开机首次启动也不再保留 `DHCPBOOTMAX` 自愈定时器。此前插件在 `converge` 收敛、UCI 提交后补拉、profile 切换清缓存三条路径上会叠加多次 `/etc/init.d/dnsmasq restart`，打断/作废刚拉起的探测，导致 dnsmasq 只在 TCP `:53` 监听却永久不写 `dhcp-range`（设备连上 WiFi 只有 IPv6、拿不到 IPv4）。现在：① 所有 FlClash 触发的 dnsmasq 重启统一走专用跨进程文件锁（`/var/run/flclash/dnsmasq-restart.lock`）与 10 秒冷却，冷却期内推迟的配置变更写入 `pending` 标记由后续 converge 补做；② 重启前先等待在途探测（最长 4 秒）自然完成并清理死进程孤儿 `.probing`；③ 健康判定不再只看 TCP 53，在 UCI LAN 段启用 DHCPv4（未设 `ignore=1` 且 `dhcpv4` 非 `disabled`）时同时核验 UDP 67 监听与运行配置 IPv4 `dhcp-range`，converge 每轮轻量巡检、缺失时串行做一次带 45 秒冷却的有界自愈重启（不修改用户 `force` 等 UCI 配置；可通过 `flclash.proxy.dhcp_guard='0'` 关闭自愈）；④ profile 切换清 DNS 缓存改走同一锁与冷却入口（刚重启过则直接跳过），去掉 15 秒 `kill_on_drop` 强杀 init 脚本的路径。
 
@@ -259,6 +260,7 @@ GET  /proxy/acl                  PUT /proxy/acl
 GET  /profiles                   POST /profiles/import /profiles/import-local /profiles/update-all
 POST /profiles/{id}/apply /profiles/{id}/update
 PATCH/PUT/DELETE /profiles/{id}  GET/PUT /profiles/{id}/raw
+# DELETE 删除当前激活订阅时返回 202 {taskId}：先清预选再自动应用剩余的第一份订阅
 
 通过 `POST /profiles/{id}/apply` 切换订阅属于**显式操作**：候选配置先经预检，旧配置会备份到
 `/etc/flclash/config.yaml.last-good`。与配置保存/自动更新路径不同，订阅切换不会因内核冷启动慢
@@ -268,6 +270,8 @@ PATCH/PUT/DELETE /profiles/{id}  GET/PUT /profiles/{id}/raw
 
 # 代理组、测速与探针
 GET  /proxies                    POST /proxies/select /proxies/delay /proxies/group-delay
+GET  /node-catalog               # 各订阅 id/名称/active 及其节点名列表（跨订阅直选用）
+# POST /proxies/select 的 group 可留空：后端按节点名自动定位包含它的 selector
 GET  /probe/capabilities         POST /probe/batch /probe/cancel /probe/direct
 
 # 规则、连接与日志
@@ -356,7 +360,7 @@ curl -s -X POST -H "Authorization: Bearer $SECRET" http://127.0.0.1:9098/flclash
 ```text
 luci-app-flclash/
 ├── Makefile                     # 单包定义 + feed 依赖
-├── htdocs/luci-static/resources # 原生 LuCI 五视图 + rpcd/ubus 封装
+├── htdocs/luci-static/resources # 原生 LuCI 四视图 + rpcd/ubus 封装
 ├── po/                          # 中文翻译
 └── root/
     ├── etc/{config,init.d,uci-defaults,capabilities}

@@ -29,7 +29,7 @@ PKG_LICENSE_FILES:=LICENSE
 
 LUCI_TITLE:=FlClash — sing-box transparent proxy (native LuCI app)
 LUCI_DESCRIPTION:=\
-	Native multi-view LuCI app (client / profiles / groups / advanced / status) \
+	Native multi-view LuCI app (client / profiles / advanced / status) \
 	for the FlClash OpenWrt stack: the feed's sing-box core, Rust/Tokio REST+WS \
 	bridge and native rules/DNS engine, Clash-to-sing-box converter, unified \
 	procd service and fw4/nft takeover.

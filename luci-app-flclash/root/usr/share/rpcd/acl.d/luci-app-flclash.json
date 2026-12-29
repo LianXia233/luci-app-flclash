@@ -10,7 +10,7 @@
 					"get_connectivity", "get_outbound", "get_versions",
 					"get_config", "get_system_proxy",
 					"list_profiles", "get_profile_raw",
-					"list_proxies", "list_rules", "list_rule_providers",
+					"list_proxies", "node_catalog", "list_rules", "list_rule_providers",
 					"get_dns_config", "query_dns", "list_dns_queries",
 					"get_dns_engine", "dns_engine_queries", "resolve_dns_engine",
 					"list_snapshots", "get_mixin", "get_task",

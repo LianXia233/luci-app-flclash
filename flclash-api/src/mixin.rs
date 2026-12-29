@@ -142,6 +142,79 @@ pub fn apply_mixin(data_dir: &str, yaml: &str) -> Result<(String, Vec<String>), 
     Ok((out, touched))
 }
 
+/// Applies the stored mixin for switching/applying a subscription, ignoring
+/// mixin `rules` whose target group / outbound does not exist in that
+/// subscription. `mixin.yaml` itself is left untouched, so switching back to
+/// another subscription restores the rules that target its groups.
+/// Returns `(merged_yaml, touched_keys, dropped_targets)`.
+pub fn apply_mixin_for_switch(
+    data_dir: &str,
+    yaml: &str,
+) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let Some(mut mixin) = load_mixin(data_dir)? else {
+        return Ok((yaml.to_string(), Vec::new(), Vec::new()));
+    };
+    strip_denied(&mut mixin);
+    let mut doc: Value = serde_yaml::from_str(yaml).map_err(|e| format!("配置解析失败: {}", e))?;
+    let mut touched: Vec<String> = mixin
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    touched.sort();
+    let mixin_rules: Vec<&str> = mixin
+        .get("rules")
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().filter_map(|r| r.as_str()).collect())
+        .unwrap_or_default();
+    deep_merge(&mut doc, &mixin);
+
+    let mut known: Vec<String> = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for key in ["proxies", "proxy-groups"] {
+        if let Some(items) = doc.get(key).and_then(|v| v.as_array()) {
+            for item in items {
+                if let Some(name) = item.get("name").and_then(|n| n.as_str()) {
+                    if !known.iter().any(|k| k == name) {
+                        known.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut dropped: Vec<String> = Vec::new();
+    if let Some(rules) = doc.get_mut("rules").and_then(|v| v.as_array_mut()) {
+        rules.retain(|rule| {
+            let Some(text) = rule.as_str() else { return true };
+            // Only filter mixin entries; subscription rules stay strictly checked.
+            if !mixin_rules.contains(&text) {
+                return true;
+            }
+            let mut parts: Vec<&str> = text.split(',').map(|s| s.trim()).collect();
+            while parts.len() > 2 && ["no-resolve", "no-ech"].contains(&parts[parts.len() - 1]) {
+                parts.pop();
+            }
+            if parts.len() < 2 {
+                return true;
+            }
+            let target = parts[parts.len() - 1];
+            if known.iter().any(|k| k == target) {
+                true
+            } else {
+                if !dropped.iter().any(|d| d == target) {
+                    dropped.push(target.to_string());
+                }
+                false
+            }
+        });
+    }
+    dropped.sort();
+    let out = serde_yaml::to_string(&doc).map_err(|e| format!("配置序列化失败: {}", e))?;
+    Ok((out, touched, dropped))
+}
+
 /// Structural validation used by both the editor preview and apply.
 /// Returns `(errors, warnings)`; an empty error list means applicable.
 pub fn validate(yaml: &str) -> (Vec<String>, Vec<String>) {
@@ -373,5 +446,46 @@ mod tests {
         assert!(errors.iter().any(|e| e.contains("不存在的节点")));
         let ok = "mixed-port: 7892\nproxies:\n  - name: A\n    type: ss\nproxy-groups:\n  - name: G\n    type: select\n    proxies: [A]\nrules:\n  - MATCH,G\n";
         assert!(validate(ok).0.is_empty());
+    }
+
+    #[test]
+    fn switch_mixin_skips_only_missing_mixin_targets() {
+        let dir = std::env::temp_dir().join(format!("flclash-mixin-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_string_lossy().to_string();
+        let mixin_text = concat!(
+            "rules:\n",
+            "  - DOMAIN-SUFFIX,googlevideo.com,节点选择☁\n",
+            "  - DOMAIN,keep.example,DIRECT\n",
+            "  - IP-CIDR,1.1.1.1/32,代理,no-resolve\n"
+        );
+        save_mixin(&path, mixin_text).unwrap();
+
+        let yaml = concat!(
+            "proxies:\n  - name: A\n    type: ss\n",
+            "proxy-groups:\n  - name: 代理\n    type: select\n    proxies: [A]\n",
+            "rules:\n  - DOMAIN-SUFFIX,sub.example,订阅缺失出口\n"
+        );
+        let (merged, touched, dropped) = apply_mixin_for_switch(&path, yaml).unwrap();
+        assert_eq!(touched, vec!["rules".to_string()]);
+        assert_eq!(dropped, vec!["节点选择☁".to_string()]);
+        assert!(merged.contains("keep.example,DIRECT"), "{merged}");
+        assert!(merged.contains("IP-CIDR,1.1.1.1/32,代理,no-resolve"), "{merged}");
+        assert!(merged.contains("googlevideo.com") == false, "{merged}");
+        // Subscription's own invalid target is left untouched for strict validation.
+        assert!(merged.contains("订阅缺失出口"), "{merged}");
+        assert!(validate(&merged).0.iter().any(|e| e.contains("订阅缺失出口")));
+
+        // Subscription that actually has the target group keeps the mixin rule.
+        let yaml2 = concat!(
+            "proxy-groups:\n  - name: 节点选择☁\n    type: select\n  - name: 代理\n    type: select\n",
+            "rules:\n  - MATCH,DIRECT\n"
+        );
+        let (merged2, _, dropped2) = apply_mixin_for_switch(&path, yaml2).unwrap();
+        assert!(dropped2.is_empty(), "{dropped2:?}");
+        assert!(merged2.contains("googlevideo.com,节点选择☁"), "{merged2}");
+        // On-disk mixin file was never rewritten.
+        assert_eq!(std::fs::read_to_string(dir.join("mixin.yaml")).unwrap(), mixin_text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
