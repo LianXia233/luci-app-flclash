@@ -82,53 +82,88 @@ impl Cache {
         self.inner.lock().map(|inner| inner.map.len()).unwrap_or(0)
     }
 
+    // Used by unit tests and kept as the single-key public helper; the DNS
+    // answer path calls `lookup_any` to count multi-group checks once.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn lookup(&self, key: &Key) -> Lookup {
-        self.lookup_at(key, Instant::now())
+        self.lookup_at(key, Instant::now(), true)
     }
 
-    fn lookup_at(&self, key: &Key, now: Instant) -> Lookup {
+    /// Look up several candidate keys for one DNS question and record a
+    /// single cache outcome (one hit, one stale hit or one miss) regardless
+    /// of how many candidate groups were checked internally.
+    pub fn lookup_any(&self, keys: &[Key]) -> (Option<usize>, Lookup) {
+        let now = Instant::now();
+        for (index, key) in keys.iter().enumerate() {
+            let found = self.lookup_at(key, now, false);
+            if !matches!(found, Lookup::Miss) {
+                match &found {
+                    Lookup::Fresh(_) => {
+                        self.stats.hits.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Lookup::Stale(_) => {
+                        self.stats.stale_hits.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Lookup::Miss => {}
+                }
+                return (Some(index), found);
+            }
+        }
+        self.stats.misses.fetch_add(1, Ordering::Relaxed);
+        (None, Lookup::Miss)
+    }
+
+    fn lookup_at(&self, key: &Key, now: Instant, count_stats: bool) -> Lookup {
         let Ok(inner) = self.inner.lock() else {
             return Lookup::Miss;
         };
         let Some(entry) = inner.map.get(key) else {
-            self.stats.misses.fetch_add(1, Ordering::Relaxed);
+            if count_stats {
+                self.stats.misses.fetch_add(1, Ordering::Relaxed);
+            }
             return Lookup::Miss;
         };
         let elapsed = now.saturating_duration_since(entry.stored);
         let mut response = entry.response.clone();
         wire::age_response(&mut response, elapsed.as_secs());
         if now < entry.expires {
-            self.stats.hits.fetch_add(1, Ordering::Relaxed);
+            if count_stats {
+                self.stats.hits.fetch_add(1, Ordering::Relaxed);
+            }
             Lookup::Fresh(response)
         } else if now < entry.stale_until {
-            self.stats.stale_hits.fetch_add(1, Ordering::Relaxed);
+            if count_stats {
+                self.stats.stale_hits.fetch_add(1, Ordering::Relaxed);
+            }
             Lookup::Stale(response)
         } else {
-            self.stats.misses.fetch_add(1, Ordering::Relaxed);
+            if count_stats {
+                self.stats.misses.fetch_add(1, Ordering::Relaxed);
+            }
             Lookup::Miss
         }
     }
 
-    /// Upper bound for how long any answer may stay cacheable (fresh + lazy).
-    /// A short cap keeps dead CDN A records from being served for minutes after
-    /// their upstream has already dropped them; see `dns.cache_lazy_ttl`.
+    /// Upper bound for fresh TTL and, independently, for the stale-while-
+    /// refresh window (`CACHE_TTL_CAP` = 120 s each, so an entry can live at
+    /// most 240 s total). A short fresh cap still prevents dead CDN A records
+    /// from being served as fresh for minutes.
     pub const CACHE_TTL_CAP: Duration = Duration::from_secs(120);
 
     /// TTL comes from the answer section; empty/NXDOMAIN answers get a short
     /// negative TTL so a temporary failure is not pinned for minutes.
     ///
-    /// Both the fresh TTL and the optimistic (stale) window are clamped so the
-    /// total time a record can be served never exceeds `CACHE_TTL_CAP`. Without
-    /// clamping the answer TTL, upstream records with a 300–86400 s TTL would
-    /// still outlive the cap even with a short lazy window.
+    /// Fresh TTL is capped at `CACHE_TTL_CAP`; the lazy (stale) window is
+    /// `lazy_ttl` clamped to `CACHE_TTL_CAP` measured AFTER expiry. Previously
+    /// it was computed as `CAP - ttl`, which squeezed lazy to zero for every
+    /// record with an upstream TTL >= 120 s and turned SWR into a hard miss.
     pub fn store(&self, key: Key, response: Vec<u8>, lazy_ttl: Duration) {
         let ttl = wire::min_ttl(&response)
             .map(|ttl| ttl as u64)
             .unwrap_or(30)
             .clamp(1, Self::CACHE_TTL_CAP.as_secs());
         let ttl = Duration::from_secs(ttl);
-        // Leave room for the lazy window so ttl + lazy <= CACHE_TTL_CAP.
-        let lazy = Self::CACHE_TTL_CAP.saturating_sub(ttl).min(lazy_ttl);
+        let lazy = lazy_ttl.min(Self::CACHE_TTL_CAP);
         self.store_for(key, response, ttl, lazy);
     }
 
@@ -141,11 +176,7 @@ impl Cache {
         // Defence in depth: store_for is also reachable from tests and future
         // callers with explicit durations, so clamp here as well.
         let ttl = ttl.min(Self::CACHE_TTL_CAP);
-        let lazy = if lazy_ttl.is_zero() {
-            Duration::ZERO
-        } else {
-            lazy_ttl.min(Self::CACHE_TTL_CAP.saturating_sub(ttl))
-        };
+        let lazy = lazy_ttl.min(Self::CACHE_TTL_CAP);
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
@@ -292,20 +323,52 @@ mod tests {
     }
 
     #[test]
-    fn store_caps_fresh_and_lazy_to_two_minutes() {
-        // Upstream advertises a 1-hour TTL; UCI asks for a 7-day lazy window.
-        // The engine must cap both so a dead CDN A record cannot be served for
-        // longer than CACHE_TTL_CAP (120 s).
+    fn store_caps_fresh_and_lazy_windows_independently() {
+        // Upstream advertises a 1-hour TTL; caller asks for a 7-day lazy window.
+        // Fresh TTL stays capped at 120 s and the stale window gets its own
+        // bounded 120 s after expiry (total <= 240 s), never squeezing lazy to 0.
         let cache = Cache::new(16);
         cache.store(key(), response(3600), Duration::from_secs(604_800));
         let inner = cache.inner.lock().unwrap();
         let entry = inner.map.get(&key()).unwrap();
         let fresh = entry.expires.saturating_duration_since(entry.stored);
         let total = entry.stale_until.saturating_duration_since(entry.stored);
-        assert!(fresh <= Cache::CACHE_TTL_CAP, "fresh TTL must be capped at 120s");
-        assert!(total <= Cache::CACHE_TTL_CAP, "fresh + lazy must be capped at 120s");
         assert_eq!(fresh, Cache::CACHE_TTL_CAP, "fresh TTL clamped to the full cap");
-        assert_eq!(total, Cache::CACHE_TTL_CAP, "no lazy window beyond the cap");
+        assert_eq!(
+            total,
+            Cache::CACHE_TTL_CAP * 2,
+            "lazy window is independent of fresh TTL and bounded by CAP"
+        );
+        drop(inner);
+        cache.store_aged(
+            key(),
+            response(3600),
+            Duration::from_secs(150),
+            Cache::CACHE_TTL_CAP,
+            Cache::CACHE_TTL_CAP,
+        );
+        assert!(
+            matches!(cache.lookup(&key()), Lookup::Stale(_)),
+            "long-TTL record must serve stale inside the lazy window"
+        );
+    }
+
+    #[test]
+    fn lookup_any_counts_one_outcome_per_question() {
+        let cache = Cache::new(16);
+        let mut k1 = key();
+        k1.group = 1;
+        let miss_keys = vec![key(), k1.clone()];
+        let (idx, res) = cache.lookup_any(&miss_keys);
+        assert_eq!(idx, None);
+        assert!(matches!(res, Lookup::Miss));
+        assert_eq!(cache.stats.misses.load(Ordering::Relaxed), 1);
+        cache.store(k1.clone(), response(60), Duration::from_secs(30));
+        let (idx, res) = cache.lookup_any(&[key(), k1]);
+        assert_eq!(idx, Some(1));
+        assert!(matches!(res, Lookup::Fresh(_)));
+        assert_eq!(cache.stats.hits.load(Ordering::Relaxed), 1);
+        assert_eq!(cache.stats.misses.load(Ordering::Relaxed), 1);
     }
 
     #[test]

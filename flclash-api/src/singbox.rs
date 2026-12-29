@@ -2044,7 +2044,7 @@ fn dns_object(
             rules.push(json!({
                 "action": "evaluate",
                 "server": foreign,
-                "timeout": "3s",
+                "timeout": "1500ms",
             }));
             for rcode in ["SERVFAIL", "REFUSED"] {
                 rules.push(json!({

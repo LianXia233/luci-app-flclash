@@ -313,7 +313,7 @@ fn split_host_port(value: &str, default_port: u16) -> Result<(String, u16), Stri
 /// exclusive head start before the rest of the list is raced as fallback.
 /// Short enough that a dead primary costs only a fraction of the query
 /// timeout, long enough for a warm DoT handshake to answer first.
-const PRIORITY_HEAD_START: Duration = Duration::from_millis(300);
+const PRIORITY_HEAD_START: Duration = Duration::from_millis(200);
 
 pub struct Group {
     pub entries: Vec<Arc<Upstream>>,
@@ -373,10 +373,11 @@ impl Group {
             Some((ip, prefix)) => wire::with_ecs(wire, ip, prefix).unwrap_or_else(|| wire.to_vec()),
             None => wire.to_vec(),
         };
-        // Race `concurrent` entries at a time. The order matters: with
-        // `foreign_via=core` the core entries sit first and the configured
-        // foreign resolvers are only tried after the core failed, so a direct
-        // resolver can never leak ahead of the proxy path.
+        // Race up to `concurrent` entries at a time and refill the window as
+        // soon as ANY attempt finishes (failure, bad rcode or timeout). The
+        // previous batch barrier only refilled when `in_flight` was empty, so
+        // one stalled upstream held up fresh candidates for a whole timeout
+        // period even after the other slots had already failed.
         //
         // The breaker skips upstreams mid-cooldown so a dead resolver
         // neither delays the batch nor multiplies its error across every
@@ -392,12 +393,13 @@ impl Group {
         if racing.is_empty() {
             racing = self.entries.clone();
         }
+        let window = self.concurrent.max(1);
         let mut last_error = String::new();
         let mut next = 0usize;
         let mut in_flight: tokio::task::JoinSet<(String, Result<Vec<u8>, String>)> =
             tokio::task::JoinSet::new();
-        let mut priority_deadline = if self.prioritize_first && racing.len() > 1 {
-            let upstream = racing[0].clone();
+        let spawn_one = |in_flight: &mut tokio::task::JoinSet<(String, Result<Vec<u8>, String>)>, idx: usize| {
+            let upstream = racing[idx].clone();
             let packet = packet.clone();
             let bootstrap = bootstrap.to_vec();
             in_flight.spawn(async move {
@@ -406,58 +408,44 @@ impl Group {
                     upstream.query(&packet, &bootstrap).await,
                 )
             });
+        };
+        let mut priority_deadline = if self.prioritize_first && racing.len() > 1 {
+            spawn_one(&mut in_flight, 0);
             next = 1;
             Some(tokio::time::Instant::now() + PRIORITY_HEAD_START)
         } else {
             None
         };
         loop {
+            if priority_deadline.is_none() {
+                while in_flight.len() < window && next < racing.len() {
+                    spawn_one(&mut in_flight, next);
+                    next += 1;
+                }
+            }
             if in_flight.is_empty() {
-                if next >= racing.len() {
-                    break;
-                }
-                let end = (next + self.concurrent).min(racing.len());
-                for upstream in &racing[next..end] {
-                    let upstream = upstream.clone();
-                    let packet = packet.clone();
-                    let bootstrap = bootstrap.to_vec();
-                    in_flight.spawn(async move {
-                        (
-                            upstream.tag.clone(),
-                            upstream.query(&packet, &bootstrap).await,
-                        )
-                    });
-                }
-                next = end;
+                break;
             }
             let joined = if let Some(deadline) = priority_deadline {
                 tokio::select! {
                     joined = in_flight.join_next() => joined,
-                    _ = tokio::time::sleep_until(deadline) => {
-                        if next < racing.len() {
-                            let end = (next + self.concurrent).min(racing.len());
-                            for upstream in &racing[next..end] {
-                                let upstream = upstream.clone();
-                                let packet = packet.clone();
-                                let bootstrap = bootstrap.to_vec();
-                                in_flight.spawn(async move {
-                                    (
-                                        upstream.tag.clone(),
-                                        upstream.query(&packet, &bootstrap).await,
-                                    )
-                                });
-                            }
-                            next = end;
-                        }
-                        in_flight.join_next().await
-                    }
+                    _ = tokio::time::sleep_until(deadline) => None,
                 }
             } else {
                 in_flight.join_next().await
             };
-            // The preferred upstream produced a result (or its head start
-            // expired): either way the rest of the group may now race freely.
-            priority_deadline = None;
+            if priority_deadline.is_some() {
+                // Preferred upstream either answered or its head start
+                // elapsed: open the rest of the racing window immediately.
+                priority_deadline = None;
+                while in_flight.len() < window && next < racing.len() {
+                    spawn_one(&mut in_flight, next);
+                    next += 1;
+                }
+                if joined.is_none() {
+                    continue;
+                }
+            }
             match joined {
                 Some(Ok((tag, Ok(response)))) if !wire::is_bad_response(&response) => {
                     in_flight.abort_all();
@@ -501,7 +489,13 @@ impl Upstream {
             Kind::Https { url } => self.query_doh(wire, url, bootstrap).await,
         };
         match &result {
-            Ok(_) => self.health.record_ok(started.elapsed()),
+            // DNS-level SERVFAIL/REFUSED/FORMERR must trip the breaker too:
+            // counting transport-Ok only left sick resolvers in the first
+            // batch on every query even while they kept returning errors.
+            Ok(reply) if !wire::is_bad_response(reply) => {
+                self.health.record_ok(started.elapsed())
+            }
+            Ok(_) => self.health.record_error("DNS error rcode (SERVFAIL/REFUSED/FORMERR)"),
             Err(error) => self.health.record_error(error),
         }
         result
@@ -911,5 +905,78 @@ mod tests {
             *cooling = Some(Instant::now() - Duration::from_secs(1));
         }
         assert!(!health.is_cooling());
+    }
+
+    async fn local_udp_server(mode: u8) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        // mode 0: never answer (blackhole); mode 1: instant SERVFAIL;
+        // mode 2: NOERROR after 25 ms.
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            loop {
+                let Ok((n, peer)) = sock.recv_from(&mut buf).await else {
+                    break;
+                };
+                if mode == 0 {
+                    continue;
+                }
+                let req = buf[..n].to_vec();
+                if mode == 2 {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                let reply = wire::build_reply(&req, wire::RCODE_SERVFAIL);
+                let good = wire::build_reply(&req, wire::RCODE_NOERROR);
+                let pkt = if mode == 1 { reply } else { good };
+                if !pkt.is_empty() {
+                    let _ = sock.send_to(&pkt, peer).await;
+                }
+            }
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn servfail_replies_count_as_failures_for_breaker() {
+        let (addr, handle) = local_udp_server(1).await;
+        let upstream = Arc::new(parse_upstream(&format!("udp://{addr}"), 500).unwrap());
+        let query = wire::make_query(7, "example.com", wire::TYPE_A);
+        for _ in 0..FAIL_THRESHOLD {
+            assert!(upstream.query(&query, &[]).await.is_ok());
+        }
+        assert!(upstream.health.is_cooling(), "SERVFAIL replies must open the breaker");
+        assert_eq!(upstream.health.failure.load(Ordering::Relaxed), FAIL_THRESHOLD);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn failed_slot_refills_immediately_without_batch_barrier() {
+        let (blackhole, h0) = local_udp_server(0).await;
+        let (servfail, h1) = local_udp_server(1).await;
+        let (good, h2) = local_udp_server(2).await;
+        let entries = vec![
+            Arc::new(parse_upstream(&format!("udp://{blackhole}"), 400).unwrap()),
+            Arc::new(parse_upstream(&format!("udp://{servfail}"), 400).unwrap()),
+            Arc::new(parse_upstream(&format!("udp://{good}"), 400).unwrap()),
+        ];
+        let tags = (entries[2].tag.clone(), entries[0].tag.clone());
+        let group = Group {
+            entries,
+            concurrent: 2,
+            errors: Vec::new(),
+            prioritize_first: false,
+        };
+        let query = wire::make_query(11, "example.com", wire::TYPE_A);
+        let started = Instant::now();
+        let (_reply, tag) = group.query(&query, None, &[]).await.unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(tag, tags.0, "fast good third upstream should win once slot frees");
+        assert!(
+            elapsed < Duration::from_millis(180),
+            "third upstream must start before the 400 ms blackhole timeout, took {elapsed:?}"
+        );
+        h0.abort();
+        h1.abort();
+        h2.abort();
     }
 }

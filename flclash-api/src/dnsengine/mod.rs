@@ -138,7 +138,7 @@ impl Default for Settings {
             failed_ip_ttl_secs: 300,
             concurrent: 2,
             timeout_ms: 1_800,
-            learn_ttl_secs: 259_200,
+            learn_ttl_secs: 3_600,
             rules_dir: PathBuf::from("/etc/flclash/dns-rules"),
             custom_rules: PathBuf::from("/etc/flclash/dns-rules.conf"),
             cn_srs: PathBuf::from("/etc/flclash/geosite-cn.srs"),
@@ -220,9 +220,9 @@ impl Settings {
             .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(settings.cache_size)
             .clamp(64, 500_000);
-        // Hard cap at 120 s (cache::Cache::CACHE_TTL_CAP): a longer optimistic
-        // window would keep a dead CDN IP in rotation long after upstream
-        // removed it, producing repeated direct-dial timeouts.
+        // Fresh TTL and stale window are each capped at 120 s by the cache
+        // (total <= 240 s) so stale answers are served only briefly while a
+        // background refresh fetches a clean answer.
         settings.cache_lazy_secs = flclash
             .get("dns", "cache_lazy_ttl")
             .and_then(|value| value.trim().parse::<u64>().ok())
@@ -247,7 +247,7 @@ impl Settings {
             .get("dns", "learn_ttl")
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(settings.learn_ttl_secs)
-            .clamp(0, 30 * 86_400);
+            .clamp(0, 86_400);
         settings.rule_update_hours = flclash
             .get("dns", "rule_update_hours")
             .and_then(|value| value.trim().parse::<u64>().ok())
@@ -431,12 +431,29 @@ impl Settings {
                 specs.push(format!("tcp://{core}"));
             }
         }
+        // Explicit proxy_dns resolvers belong to the proxy group when set.
+        for entry in &self.proxy_dns {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let spec = if trimmed.contains("://") {
+                trimmed.to_string()
+            } else {
+                format!("udp://{trimmed}")
+            };
+            if !specs.contains(&spec) {
+                specs.push(spec);
+            }
+        }
         for entry in &self.foreign {
             if !specs.contains(entry) {
                 specs.push(entry.clone());
             }
         }
-        append_fallback_specs(&mut specs, &self.fallbacks);
+        // Do NOT append domestic guard fallbacks (plain UDP 223.5.5.5 etc.)
+        // here: they bypass the proxy, risk DNS pollution on foreign names
+        // and were logged under the "proxy" group label when they answered.
         specs
     }
 }
@@ -766,6 +783,23 @@ enum Route {
     Compat,
 }
 
+impl Route {
+    fn flight_tag(self) -> u8 {
+        match self {
+            Route::Domestic => 0,
+            Route::Foreign => 1,
+            Route::Compat => 2,
+        }
+    }
+}
+
+struct FlightAnswer {
+    result: Result<Vec<u8>, String>,
+    upstream_tag: String,
+    group_id: u8,
+    used_rule: String,
+}
+
 struct Answer {
     reply: Vec<u8>,
     group: &'static str,
@@ -796,6 +830,15 @@ pub struct Engine {
     /// domain → unix expiry for names the compat path decided to proxy.
     learned: Mutex<HashMap<String, i64>>,
     refresh_inflight: Mutex<HashSet<String>>,
+    /// In-flight cold upstream resolutions, keyed by (name, qtype, qclass,
+    /// route). Coalesces client A/AAAA bursts and UDP retransmissions onto
+    /// one upstream fetch instead of multiplying upstream queries under load.
+    query_inflight: Mutex<
+        HashMap<
+            (String, u16, u16, u8),
+            tokio::sync::watch::Receiver<Option<Arc<FlightAnswer>>>,
+        >,
+    >,
     last_error: Mutex<String>,
     started: Instant,
     listening: AtomicBool,
@@ -893,6 +936,7 @@ pub fn spawn(state: Arc<crate::state::AppState>) {
         bootstrap: RwLock::new(bootstrap),
         learned: Mutex::new(HashMap::new()),
         refresh_inflight: Mutex::new(HashSet::new()),
+        query_inflight: Mutex::new(HashMap::new()),
         last_error: Mutex::new(String::new()),
         started: Instant::now(),
         listening: AtomicBool::new(false),
@@ -1008,11 +1052,17 @@ impl Engine {
             settings.concurrent,
         )
         .with_priority_first();
-        let foreign = Group::new(
+        let mut foreign = Group::new(
             &settings.foreign_specs(),
             settings.timeout_ms,
             settings.concurrent,
         );
+        if settings.foreign_via == "core" {
+            // With core routing, udp://core sits first in foreign_specs():
+            // give sing-box's DNS listener the head start so proxied DoH and
+            // other fallbacks only race when the core is slow or failing.
+            foreign = foreign.with_priority_first();
+        }
         let (provider_domains, provider_specs) = active_airport_resolvers();
         let provider = Group::new(&provider_specs, settings.timeout_ms, settings.concurrent);
         let mut errors = Vec::new();
@@ -1448,21 +1498,28 @@ impl Engine {
             Route::Foreign => [1, 1],
             Route::Compat => [0, 1],
         };
-        for group_id in keys {
-            let key = CacheKey {
+        let lookup_keys: Vec<CacheKey> = keys
+            .iter()
+            .map(|&group| CacheKey {
                 name: name.clone(),
                 qtype,
                 qclass: query.question.qclass,
-                group: group_id,
-            };
-            match self.cache.lookup(&key) {
+                group,
+            })
+            .collect();
+        let (matched_idx, lookup) = self.cache.lookup_any(&lookup_keys);
+        let matched_group = matched_idx
+            .map(|idx| lookup_keys[idx].group)
+            .unwrap_or(keys[0]);
+        {
+            match lookup {
                 Lookup::Fresh(reply) => {
                     let mut reply = self.filter_failed_ips(reply, &settings);
                     if reply.len() >= 2 {
                         wire::set_id(&mut reply, query.id);
                         return Some(self.finish(
                             reply,
-                            if group_id == 0 { "direct" } else { "proxy" },
+                            if matched_group == 0 { "direct" } else { "proxy" },
                             String::new(),
                             if rule.is_empty() {
                                 "cache".into()
@@ -1485,7 +1542,7 @@ impl Engine {
                         name.clone(),
                         qtype,
                         query.question.qclass,
-                        group_id,
+                        matched_group,
                         wire_bytes.to_vec(),
                     );
                     let mut reply = self.filter_failed_ips(reply, &settings);
@@ -1493,7 +1550,7 @@ impl Engine {
                         wire::set_id(&mut reply, query.id);
                         return Some(self.finish(
                             reply,
-                            if group_id == 0 { "direct" } else { "proxy" },
+                            if matched_group == 0 { "direct" } else { "proxy" },
                             String::new(),
                             if rule.is_empty() {
                                 "stale".into()
@@ -1515,60 +1572,68 @@ impl Engine {
             }
         }
 
-        // Upstream resolution.
-        let bootstrap = self.bootstrap_snapshot();
-        let ecs = settings.ecs;
-        let (result, group_id, used_rule) = match route {
-            Route::Domestic => (
-                self.group(false).query(wire_bytes, None, &bootstrap).await,
-                0u8,
-                if rule.is_empty() {
-                    "default-direct".into()
-                } else {
-                    rule.clone()
-                },
-            ),
-            Route::Foreign => (
-                self.group(true).query(wire_bytes, ecs, &bootstrap).await,
-                1u8,
-                if rule.is_empty() {
-                    "default-proxy".into()
-                } else {
-                    rule.clone()
-                },
-            ),
-            Route::Compat => {
-                self.resolve_compat(wire_bytes, &settings, &rules, &bootstrap)
-                    .await
+        // Upstream resolution (coalesced across concurrent identical misses).
+        let flight_key = (
+            name.clone(),
+            qtype,
+            query.question.qclass,
+            route.flight_tag(),
+        );
+        let existing_rx = self
+            .query_inflight
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&flight_key).cloned());
+        let outcome: Arc<FlightAnswer> = if let Some(mut rx) = existing_rx {
+            // Follower: wait for the leader's upstream answer. If the leader
+            // task was dropped/aborted before sending, fall back to resolving
+            // ourselves so a cancelled leader can never strand waiters.
+            let mut got = None;
+            loop {
+                let snap = rx.borrow().clone();
+                if let Some(value) = snap {
+                    got = Some(value);
+                    break;
+                }
+                if rx.changed().await.is_err() {
+                    break;
+                }
             }
+            match got {
+                Some(value) => value,
+                None => Arc::new(
+                    self.resolve_upstream(wire_bytes, &name, qtype, query.id, query.question.qclass, &settings, &rules, route, &rule)
+                        .await,
+                ),
+            }
+        } else {
+            // Leader.
+            let (tx, rx_new) = tokio::sync::watch::channel(None::<Arc<FlightAnswer>>);
+            if let Ok(mut map) = self.query_inflight.lock() {
+                map.insert(flight_key.clone(), rx_new);
+            }
+            let value = Arc::new(
+                self.resolve_upstream(wire_bytes, &name, qtype, query.id, query.question.qclass, &settings, &rules, route, &rule)
+                    .await,
+            );
+            let _ = tx.send(Some(value.clone()));
+            if let Ok(mut map) = self.query_inflight.lock() {
+                map.remove(&flight_key);
+            }
+            value
         };
 
-        match result {
-            Ok((reply, upstream_tag)) => {
-                let mut reply = self.filter_failed_ips(reply, &settings);
+        match &outcome.result {
+            Ok(cached_reply) => {
+                let mut reply = cached_reply.clone();
                 if reply.len() >= 2 {
                     wire::set_id(&mut reply, query.id);
                 }
-                // Only cache real answers; a truncated reply must be retried
-                // over TCP by the client and is not a cache candidate.
-                let truncated = reply.len() >= 4 && (reply[2] & 0x02) != 0;
-                if !truncated {
-                    self.cache.store(
-                        CacheKey {
-                            name: name.clone(),
-                            qtype,
-                            qclass: query.question.qclass,
-                            group: group_id,
-                        },
-                        reply.clone(),
-                        Duration::from_secs(settings.cache_lazy_secs),
-                    );
-                }
                 Some(self.finish(
                     reply,
-                    if group_id == 0 { "direct" } else { "proxy" },
-                    upstream_tag,
-                    used_rule,
+                    if outcome.group_id == 0 { "direct" } else { "proxy" },
+                    outcome.upstream_tag.clone(),
+                    outcome.used_rule.clone(),
                     false,
                     false,
                     started,
@@ -1588,7 +1653,7 @@ impl Engine {
                     reply,
                     "error",
                     String::new(),
-                    used_rule,
+                    outcome.used_rule.clone(),
                     false,
                     false,
                     started,
@@ -1596,9 +1661,81 @@ impl Engine {
                     transport,
                     &name,
                     qtype,
-                    error,
+                    error.clone(),
                 ))
             }
+        }
+    }
+
+    async fn resolve_upstream(
+        &self,
+        wire_bytes: &[u8],
+        name: &str,
+        qtype: u16,
+        query_id: u16,
+        qclass: u16,
+        settings: &Settings,
+        rules: &Arc<RuleStore>,
+        route: Route,
+        rule: &str,
+    ) -> FlightAnswer {
+        let bootstrap = self.bootstrap_snapshot();
+        let ecs = settings.ecs;
+        let (result, group_id, used_rule) = match route {
+            Route::Domestic => (
+                self.group(false).query(wire_bytes, None, &bootstrap).await,
+                0u8,
+                if rule.is_empty() {
+                    "default-direct".into()
+                } else {
+                    rule.to_string()
+                },
+            ),
+            Route::Foreign => (
+                self.group(true).query(wire_bytes, ecs, &bootstrap).await,
+                1u8,
+                if rule.is_empty() {
+                    "default-proxy".into()
+                } else {
+                    rule.to_string()
+                },
+            ),
+            Route::Compat => self.resolve_compat(wire_bytes, settings, rules, &bootstrap).await,
+        };
+        match result {
+            Ok((reply, upstream_tag)) => {
+                let mut reply = self.filter_failed_ips(reply, settings);
+                if reply.len() >= 2 {
+                    wire::set_id(&mut reply, query_id);
+                }
+                // Only cache real answers; a truncated reply must be retried
+                // over TCP by the client and is not a cache candidate.
+                let truncated = reply.len() >= 4 && (reply[2] & 0x02) != 0;
+                if !truncated {
+                    self.cache.store(
+                        CacheKey {
+                            name: name.to_string(),
+                            qtype,
+                            qclass,
+                            group: group_id,
+                        },
+                        reply.clone(),
+                        Duration::from_secs(settings.cache_lazy_secs),
+                    );
+                }
+                FlightAnswer {
+                    result: Ok(reply),
+                    upstream_tag,
+                    group_id,
+                    used_rule,
+                }
+            }
+            Err(error) => FlightAnswer {
+                result: Err(error),
+                upstream_tag: String::new(),
+                group_id,
+                used_rule,
+            },
         }
     }
 
@@ -2830,7 +2967,9 @@ mod tests {
         assert_ne!(sig_a, a.compute_signature());
 
         a.fallbacks = vec!["192.168.1.1:53".into()];
-        assert!(a
+        // Domestic fallbacks stay in the domestic group only: plain domestic
+        // UDP must never answer foreign-group queries and get labelled proxy.
+        assert!(!a
             .foreign_specs()
             .iter()
             .any(|spec| spec == "udp://192.168.1.1:53"));
@@ -2838,5 +2977,22 @@ mod tests {
             .domestic_specs()
             .iter()
             .any(|spec| spec == "udp://192.168.1.1:53"));
+    }
+
+    #[test]
+    fn foreign_specs_keep_core_first_and_include_explicit_proxy_dns() {
+        let mut s = Settings::default();
+        s.foreign_via = "core".into();
+        s.core = Some("127.0.0.1:1053".into());
+        s.proxy_dns = vec!["https://dns.example/proxy".into(), "223.5.5.5:5353".into()];
+        s.foreign = vec!["https://1.1.1.1/dns-query".into()];
+        s.fallbacks = vec!["119.29.29.29:53".into()];
+        let specs = s.foreign_specs();
+        assert_eq!(specs[0], "udp://127.0.0.1:1053");
+        assert_eq!(specs[1], "tcp://127.0.0.1:1053");
+        assert_eq!(specs[2], "https://dns.example/proxy");
+        assert_eq!(specs[3], "udp://223.5.5.5:5353");
+        assert_eq!(specs[4], "https://1.1.1.1/dns-query");
+        assert!(!specs.iter().any(|spec| spec.contains("119.29.29.29")));
     }
 }

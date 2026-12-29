@@ -110,7 +110,10 @@ esac
 uci -q get flclash.dns.failed_ip_ttl >/dev/null 2>&1 || uci set flclash.dns.failed_ip_ttl='300'
 uci -q get flclash.dns.concurrent >/dev/null 2>&1 || uci set flclash.dns.concurrent='2'
 uci -q get flclash.dns.timeout_ms >/dev/null 2>&1 || uci set flclash.dns.timeout_ms='1800'
-uci -q get flclash.dns.learn_ttl >/dev/null 2>&1 || uci set flclash.dns.learn_ttl='259200'
+# Previous package default learned compat-foreign names for 72h; shorten to
+# 1h so a one-off non-CN CDN answer self-heals quickly.
+[ "$(uci -q get flclash.dns.learn_ttl)" = "259200" ] 2>/dev/null && uci set flclash.dns.learn_ttl='3600'
+uci -q get flclash.dns.learn_ttl >/dev/null 2>&1 || uci set flclash.dns.learn_ttl='3600'
 uci -q get flclash.dns.rule_update_hours >/dev/null 2>&1 || uci set flclash.dns.rule_update_hours='12'
 uci -q get flclash.dns.rule_preset >/dev/null 2>&1 || uci set flclash.dns.rule_preset='loyalsoldier'
 uci -q get flclash.dns.block_qtypes >/dev/null 2>&1 || uci set flclash.dns.block_qtypes='1'

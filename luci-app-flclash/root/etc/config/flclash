@@ -116,10 +116,10 @@ config flclash 'dns'
 	# direct: use foreign_dns directly.
 	option foreign_via 'core'
 	option cache_size '20000'
-	option cache_lazy_ttl '604800'
+	option cache_lazy_ttl '120'
 	option concurrent '2'
 	option timeout_ms '1800'
-	option learn_ttl '259200'
+	option learn_ttl '3600'
 	option rule_update_hours '12'
 	# none | loyalsoldier | full. Presets fill only categories with no user
 	# list; switching a preset downloads its lists immediately.
