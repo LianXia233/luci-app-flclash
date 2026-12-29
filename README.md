@@ -4,7 +4,7 @@
 
 **单包 APK/IPK · 仅 sing-box（跟随 feed 版本） · Rust 原生规则/DNS 引擎 · 原生 LuCI 多视图 + HTML5 WebUI**
 
-<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.22-0f766e?style=flat-square"></a>
+<a href="https://github.com/LianXia233/luci-app-flclash/releases"><img alt="version" height="20" src="https://img.shields.io/badge/version-2.2.23-0f766e?style=flat-square"></a>
 <a href="LICENSE"><img alt="license" height="20" src="https://img.shields.io/badge/license-GPL--3.0--only-0f766e?style=flat-square"></a>
 <a href="#兼容性与限制"><img alt="arch" height="20" src="https://img.shields.io/badge/arch-aarch64__cortex--a53%20%7C%20x86__64-0891b2?style=flat-square"></a>
 <a href="https://github.com/SagerNet/sing-box"><img alt="sing-box" height="20" src="https://img.shields.io/badge/core-sing--box%20%3E%3D%201.15.0--alpha13-0891b2?style=flat-square"></a>

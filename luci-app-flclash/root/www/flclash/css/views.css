@@ -202,7 +202,7 @@
   min-height: 340px;
   max-height: 62vh;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tile-deep) transparent;
 }
@@ -360,7 +360,8 @@
   width: 100%;
   margin: 4px 0 12px;
   resize: vertical;
-  min-height: 74px;
+  min-height: 104px;
+  overscroll-behavior-y: auto;
   line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
@@ -419,7 +420,7 @@
   .settings-row > .segmented { flex: 1 1 100%; margin-left: 0; width: 100%; }
   .settings-row > .btn,
   .settings-row > .switch { margin-left: auto; }
-  .dns-area { min-height: 72px; }
+  .dns-area { min-height: 92px; }
   .settings-row.is-wrap { align-items: flex-start; }
   .settings-row.is-wrap .row-copy { flex: 1 1 100%; }
 }
@@ -530,7 +531,7 @@
     max-height: calc(100vh - 255px);
     min-height: 260px;
     overflow: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--tile-deep) transparent;
   }
@@ -633,7 +634,8 @@ textarea.editor-area.dns-area { min-height: 240px; }
   .dns-tabs { flex-wrap: wrap; overflow: visible; scroll-snap-type: none; padding-right: 0; padding-bottom: 2px; }
 
   /* DNS audit log: 2-row cards instead of 4 narrow columns */
-  .dns-query-wrap, .dns-engine-q-wrap { overflow-x: visible; max-height: 56vh; }
+  .table-wrap.is-scrollable.dns-query-wrap,
+  .table-wrap.is-scrollable.dns-engine-q-wrap { overflow: visible; max-height: none; }
   .dns-table, .dns-table tbody,
   .dq-table, .dq-table tbody { display: block; width: 100%; }
   .dns-table thead, .dq-table thead { display: none; }
@@ -752,3 +754,16 @@ table.data .chip { padding: 2px 7px; font-size: 10.5px; line-height: 1.35; }
   .node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .dash-conn-table td.c-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Mobile paged tables: show a bounded slice with a natural-flow expand bar */
+.table-more-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  font-size: 12px; color: var(--muted); background: var(--card);
+}
+.table-more-bar .btn { flex: 0 0 auto; }
+@media (max-width: 620px) {
+  .table-more-bar { flex-direction: column; align-items: stretch; text-align: center; padding: 10px 12px; }
+  .table-more-bar .btn { width: 100%; }
+}

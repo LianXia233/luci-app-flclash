@@ -20,6 +20,7 @@
     let tab = '全部';
     let keyword = '';
     let rows = [];
+    let mobileLimit = 60;
 
     root.innerHTML =
       '<div class="page-toolbar dns-query-toolbar">' +
@@ -66,6 +67,7 @@
       ui.$$('[data-tab]', tabsBar).forEach(function (button) {
         button.addEventListener('click', function () {
           tab = button.getAttribute('data-tab');
+          mobileLimit = 60;
           renderTabs();
           renderRows();
         });
@@ -84,10 +86,12 @@
         );
         return;
       }
+      const mobile = window.innerWidth <= 620;
+      const slice = mobile ? list.slice(0, mobileLimit) : list;
       table.innerHTML = '<table class="data dns-table"><thead><tr>' +
           '<th class="c-dns-time c-opt">时间</th><th class="c-dns-domain">域名</th><th class="c-dns-type">类型</th><th class="c-dns-origin c-opt">发起</th><th class="c-dns-result">结果</th><th class="c-dns-source c-opt">来源</th><th class="c-dns-elapsed num">耗时</th>' +
         '</tr></thead><tbody>' +
-        list.map(function (row) {
+        slice.map(function (row) {
           const cached = row.cached ? '<span class="cached-tag">缓存</span> ' : '';
           const fullResult = row.result || '—';
           const result = row.result ? ui.esc(row.result) : '—';
@@ -100,7 +104,9 @@
             '<td class="c-dns-source c-opt muted dns-source" title="' + ui.esc(row.source || '') + '">' + ui.esc(row.source || '—') + '</td>' +
             '<td class="c-dns-elapsed num">' + (row.elapsed || 0) + ' ms</td>' +
           '</tr>';
-        }).join('') + '</tbody></table>';
+        }).join('') + '</tbody></table>' +
+        (mobile ? '<div class="table-more-bar"><span>已显示 ' + slice.length + ' / ' + list.length + ' 条</span>' +
+          (list.length > slice.length ? '<button class="btn is-sm" data-act="more-dns" type="button">显示更多</button>' : '') + '</div>' : '');
     }
 
     /* In-flight guard: the 2 s timer and a 12 s request timeout meant up to
@@ -128,8 +134,16 @@
       });
     }
 
+    table.addEventListener('click', function (event) {
+      const btn = event.target && event.target.closest ? event.target.closest('[data-act="more-dns"]') : null;
+      if (!btn) return;
+      mobileLimit += 100;
+      renderRows();
+    });
+
     search.addEventListener('input', ui.debounce(function () {
       keyword = search.value.trim();
+      mobileLimit = 60;
       renderRows();
     }, 150));
 

@@ -996,7 +996,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .table-wrap.is-scrollable {
   overflow: auto;
   max-height: 520px;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tile-deep) transparent;
 }

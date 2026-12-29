@@ -50,6 +50,7 @@
     let status = {};
     let queries = [];
     let filter = '';
+    let queryLimit = 60;
     let formLoaded = false;
     let formDirty = false;
     let inflight = false;
@@ -224,9 +225,11 @@
       if (!queries.length) {
         return ui.empty('暂无 DNS 查询记录', 'dns');
       }
-      return '<table class="data dq-table">' +
+      const mobile = window.innerWidth <= 620;
+      const slice = mobile ? queries.slice(0, queryLimit) : queries;
+      const tableHtml = '<table class="data dq-table">' +
         '<thead><tr><th>时间</th><th>客户端</th><th>域名</th><th>类型</th><th>路径</th><th>规则</th><th>上游</th><th class="num">耗时</th><th>答案</th></tr></thead><tbody>' +
-        queries.map(function (row) {
+        slice.map(function (row) {
           const answer = (row.answers && row.answers.length)
             ? row.answers.join(', ')
             : (row.rcode === 3 ? 'NXDOMAIN' : (row.rcode === 2 ? 'SERVFAIL' : '—'));
@@ -245,6 +248,9 @@
             '<td class="dq-answer" title="' + ui.esc(answer) + '"><span class="dq-answer-text">' + cached + ui.esc(answer) + '</span></td>' +
           '</tr>';
         }).join('') + '</tbody></table>';
+      if (!mobile) return tableHtml;
+      return tableHtml + '<div class="table-more-bar"><span>已显示 ' + slice.length + ' / ' + queries.length + ' 条</span>' +
+        (queries.length > slice.length ? '<button class="btn is-sm" data-act="more-queries" type="button">显示更多</button>' : '') + '</div>';
     }
 
     function renderToggles() {
@@ -405,6 +411,13 @@
     function renderQueries() {
       queryBox.innerHTML = renderQueryTable();
     }
+
+    queryBox.addEventListener('click', function (event) {
+      const btn = event.target && event.target.closest ? event.target.closest('[data-act="more-queries"]') : null;
+      if (!btn) return;
+      queryLimit += 100;
+      renderQueries();
+    });
 
     function refresh() {
       if (inflight) return Promise.resolve();
